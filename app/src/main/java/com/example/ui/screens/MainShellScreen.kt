@@ -1,0 +1,859 @@
+package com.example.ui.screens
+
+import android.app.Application
+import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.DonutLarge
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.AddComment
+import androidx.compose.material.icons.rounded.AddIcCall
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.DonutLarge
+import androidx.compose.material.icons.rounded.FolderSpecial
+import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.R
+import com.example.data.model.CallRecord
+import com.example.data.model.CallType
+import com.example.data.model.ChatType
+import com.example.data.preferences.ThemePreferencesRepository
+import com.example.data.repository.AuthRepository
+import com.example.data.repository.CallRepository
+import com.example.data.repository.ChatRepository
+import com.example.data.repository.StatusRepository
+import com.example.ui.components.AuroraGlassBackground
+import com.example.ui.components.DockTabItem
+import com.example.ui.components.FloatingGlassBottomDock
+import com.example.ui.components.FrostedGlassSurface
+import com.example.ui.components.TopBarOverflowAction
+import com.example.ui.components.WhatsApp2026TopBar
+import com.example.ui.theme.LocalWesalColors
+import com.example.ui.viewmodel.ActiveCallViewModel
+import com.example.ui.viewmodel.CallsViewModel
+import com.example.ui.viewmodel.ChatRoomViewModel
+import com.example.ui.viewmodel.GlobalSearchViewModel
+import com.example.ui.viewmodel.HomeViewModel
+import com.example.ui.viewmodel.SettingsViewModel
+import com.example.ui.viewmodel.StatusViewModel
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
+
+object Routes {
+    const val HOME = "home"
+    const val CHAT = "chat/{chatId}"
+    const val CALL = "call/{callId}?autoAccept={autoAccept}"
+    const val CONTACT_INFO = "contact/{chatId}/{peerId}"
+    const val GROUP_INFO = "group/{chatId}"
+    const val GLOBAL_SEARCH = "global_search"
+    const val STORY_ARCHIVE = "story_archive"
+    const val ACCOUNT_BACKUP = "account_backup"
+    const val PRIVACY_SECURITY = "privacy_security"
+    const val STORAGE_DATA = "storage_data"
+    const val ABOUT_LANGUAGE = "about_language"
+
+    fun chatRoute(chatId: String): String = "chat/$chatId"
+    fun callRoute(callId: String, autoAccept: Boolean = false): String = "call/$callId?autoAccept=$autoAccept"
+    fun contactInfoRoute(chatId: String, peerId: String): String = "contact/$chatId/$peerId"
+    fun groupInfoRoute(chatId: String): String = "group/$chatId"
+}
+
+private data class BottomTab(
+    val titleRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String,
+)
+
+@Composable
+fun MainAppNavHost(
+    currentUserId: String,
+    themePreferencesRepository: ThemePreferencesRepository,
+) {
+    val context = LocalContext.current
+    val app = context.applicationContext as Application
+    val databaseId = remember(app) { app.getString(R.string.firestore_database_id) }
+    val db = remember(databaseId) { FirebaseFirestore.getInstance(databaseId) }
+    val authRepository = remember(db) { AuthRepository(db) }
+    val chatRepository = remember(db) { ChatRepository(db) }
+    val statusRepository = remember(db) { StatusRepository(db) }
+    val callRepository = remember(db) { CallRepository(db) }
+
+    val navController = rememberNavController()
+
+    val homeVm: HomeViewModel = viewModel(
+        key = "home_$currentUserId",
+        factory = viewModelFactory {
+            initializer {
+                HomeViewModel(chatRepository, authRepository, callRepository, currentUserId)
+            }
+        },
+    )
+    val statusVm: StatusViewModel = viewModel(
+        key = "status_$currentUserId",
+        factory = viewModelFactory {
+            initializer {
+                StatusViewModel(statusRepository, authRepository, chatRepository, currentUserId)
+            }
+        },
+    )
+    val callsVm: CallsViewModel = viewModel(
+        key = "calls_$currentUserId",
+        factory = viewModelFactory {
+            initializer {
+                CallsViewModel(callRepository, chatRepository, authRepository, currentUserId)
+            }
+        },
+    )
+    val settingsVm: SettingsViewModel = viewModel(
+        key = "settings_$currentUserId",
+        factory = viewModelFactory {
+            initializer {
+                SettingsViewModel(
+                    authRepository = authRepository,
+                    chatRepository = chatRepository,
+                    statusRepository = statusRepository,
+                    themePreferencesRepository = themePreferencesRepository,
+                    currentUserId = currentUserId,
+                )
+            }
+        },
+    )
+
+    NavHost(
+        navController = navController,
+        startDestination = Routes.HOME,
+        enterTransition = {
+            slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(280)) + fadeIn(tween(240))
+        },
+        exitTransition = {
+            fadeOut(tween(200))
+        },
+        popEnterTransition = {
+            fadeIn(tween(220))
+        },
+        popExitTransition = {
+            slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(260)) + fadeOut(tween(200))
+        },
+    ) {
+        composable(Routes.HOME) {
+            HomeTabsShell(
+                homeViewModel = homeVm,
+                statusViewModel = statusVm,
+                callsViewModel = callsVm,
+                settingsViewModel = settingsVm,
+                authRepository = authRepository,
+                onOpenChat = { chatId ->
+                    navController.navigate(Routes.chatRoute(chatId))
+                },
+                onOpenCall = { callId ->
+                    navController.navigate(Routes.callRoute(callId, autoAccept = false))
+                },
+                onAcceptCall = { callId ->
+                    navController.navigate(Routes.callRoute(callId, autoAccept = true))
+                },
+                onOpenGlobalSearch = {
+                    navController.navigate(Routes.GLOBAL_SEARCH)
+                },
+                onOpenStoryArchive = {
+                    navController.navigate(Routes.STORY_ARCHIVE)
+                },
+                onOpenAccountBackup = {
+                    navController.navigate(Routes.ACCOUNT_BACKUP)
+                },
+                onOpenPrivacySecurity = {
+                    navController.navigate(Routes.PRIVACY_SECURITY)
+                },
+                onOpenStorageData = {
+                    navController.navigate(Routes.STORAGE_DATA)
+                },
+                onOpenAboutLanguage = {
+                    navController.navigate(Routes.ABOUT_LANGUAGE)
+                },
+            )
+        }
+
+        composable(
+            route = Routes.CHAT,
+            arguments = listOf(navArgument("chatId") { type = NavType.StringType }),
+        ) { backStackEntry ->
+            val chatId = backStackEntry.arguments?.getString("chatId").orEmpty()
+            val chatRoomVm: ChatRoomViewModel = viewModel(
+                key = "chat_${currentUserId}_$chatId",
+                factory = viewModelFactory {
+                    initializer {
+                        val appCtx = checkNotNull(this[APPLICATION_KEY])
+                        val dbId = appCtx.getString(R.string.firestore_database_id)
+                        val firestore = FirebaseFirestore.getInstance(dbId)
+                        ChatRoomViewModel(
+                            chatRepository = ChatRepository(firestore),
+                            authRepository = AuthRepository(firestore),
+                            callRepository = CallRepository(firestore),
+                            chatId = chatId,
+                            currentUserId = currentUserId,
+                        )
+                    }
+                },
+            )
+            ChatRoomScreen(
+                viewModel = chatRoomVm,
+                onBack = { navController.popBackStack() },
+                onStartCall = { callId -> navController.navigate(Routes.callRoute(callId)) },
+                onOpenContactInfo = { peerId -> navController.navigate(Routes.contactInfoRoute(chatId, peerId)) },
+                onOpenGroupInfo = { id -> navController.navigate(Routes.groupInfoRoute(id)) },
+            )
+        }
+
+        composable(
+            route = Routes.CONTACT_INFO,
+            arguments = listOf(
+                navArgument("chatId") { type = NavType.StringType },
+                navArgument("peerId") { type = NavType.StringType },
+            ),
+        ) { backStackEntry ->
+            val chatId = backStackEntry.arguments?.getString("chatId").orEmpty()
+            val peerId = backStackEntry.arguments?.getString("peerId").orEmpty()
+            val chatRoomVm: ChatRoomViewModel = viewModel(
+                key = "chat_${currentUserId}_$chatId",
+                factory = viewModelFactory {
+                    initializer {
+                        val appCtx = checkNotNull(this[APPLICATION_KEY])
+                        val dbId = appCtx.getString(R.string.firestore_database_id)
+                        val firestore = FirebaseFirestore.getInstance(dbId)
+                        ChatRoomViewModel(
+                            chatRepository = ChatRepository(firestore),
+                            authRepository = AuthRepository(firestore),
+                            callRepository = CallRepository(firestore),
+                            chatId = chatId,
+                            currentUserId = currentUserId,
+                        )
+                    }
+                },
+            )
+            ContactProfileScreen(
+                peerId = peerId,
+                viewModel = chatRoomVm,
+                onBack = { navController.popBackStack() },
+                onStartCall = { callId -> navController.navigate(Routes.callRoute(callId)) },
+                onOpenChat = { nextChatId -> navController.navigate(Routes.chatRoute(nextChatId)) },
+            )
+        }
+
+        composable(
+            route = Routes.GROUP_INFO,
+            arguments = listOf(navArgument("chatId") { type = NavType.StringType }),
+        ) { backStackEntry ->
+            val chatId = backStackEntry.arguments?.getString("chatId").orEmpty()
+            val chatRoomVm: ChatRoomViewModel = viewModel(
+                key = "chat_${currentUserId}_$chatId",
+                factory = viewModelFactory {
+                    initializer {
+                        val appCtx = checkNotNull(this[APPLICATION_KEY])
+                        val dbId = appCtx.getString(R.string.firestore_database_id)
+                        val firestore = FirebaseFirestore.getInstance(dbId)
+                        ChatRoomViewModel(
+                            chatRepository = ChatRepository(firestore),
+                            authRepository = AuthRepository(firestore),
+                            callRepository = CallRepository(firestore),
+                            chatId = chatId,
+                            currentUserId = currentUserId,
+                        )
+                    }
+                },
+            )
+            GroupInfoScreen(
+                viewModel = chatRoomVm,
+                onBack = { navController.popBackStack() },
+                onOpenChat = { nextChatId -> navController.navigate(Routes.chatRoute(nextChatId)) },
+            )
+        }
+
+        composable(
+            route = Routes.CALL,
+            arguments = listOf(
+                navArgument("callId") { type = NavType.StringType },
+                navArgument("autoAccept") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                },
+            ),
+        ) { backStackEntry ->
+            val callId = backStackEntry.arguments?.getString("callId").orEmpty()
+            val autoAccept = backStackEntry.arguments?.getBoolean("autoAccept") ?: false
+            val callVm: ActiveCallViewModel = viewModel(
+                key = "call_${currentUserId}_$callId",
+                factory = viewModelFactory {
+                    initializer {
+                        val appCtx = checkNotNull(this[APPLICATION_KEY])
+                        ActiveCallViewModel(appCtx, callRepository, callId, currentUserId)
+                    }
+                },
+            )
+            ActiveCallScreen(
+                viewModel = callVm,
+                autoAccept = autoAccept,
+                onCallFinished = { navController.popBackStack() },
+            )
+        }
+
+        composable(Routes.GLOBAL_SEARCH) {
+            val searchVm: GlobalSearchViewModel = viewModel(
+                key = "search_$currentUserId",
+                factory = viewModelFactory {
+                    initializer {
+                        GlobalSearchViewModel(chatRepository, currentUserId)
+                    }
+                },
+            )
+            GlobalSearchScreen(
+                viewModel = searchVm,
+                onBack = { navController.popBackStack() },
+                onOpenChat = { chatId -> navController.navigate(Routes.chatRoute(chatId)) },
+                onStartDirectChat = { peer ->
+                    homeVm.startDirectChat(peer) { chatId ->
+                        navController.navigate(Routes.chatRoute(chatId))
+                    }
+                },
+                onSubscribeChannel = { channel ->
+                    homeVm.subscribeToChannel(channel) { chatId ->
+                        navController.navigate(Routes.chatRoute(chatId))
+                    }
+                },
+            )
+        }
+
+        composable(Routes.STORY_ARCHIVE) {
+            StoryArchiveScreen(
+                viewModel = statusVm,
+                onBack = { navController.popBackStack() },
+                onShowMessage = {},
+            )
+        }
+
+        composable(Routes.ACCOUNT_BACKUP) {
+            AccountAndBackupScreen(
+                viewModel = settingsVm,
+                authRepository = authRepository,
+                onBack = { navController.popBackStack() },
+                onShowMessage = {},
+            )
+        }
+
+        composable(Routes.PRIVACY_SECURITY) {
+            PrivacySecurityScreen(
+                viewModel = settingsVm,
+                onBack = { navController.popBackStack() },
+                onShowMessage = {},
+            )
+        }
+
+        composable(Routes.STORAGE_DATA) {
+            StorageAndDataScreen(
+                viewModel = settingsVm,
+                onBack = { navController.popBackStack() },
+                onShowMessage = { msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                },
+            )
+        }
+
+        composable(Routes.ABOUT_LANGUAGE) {
+            AboutAndLanguageScreen(
+                onBack = { navController.popBackStack() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeTabsShell(
+    homeViewModel: HomeViewModel,
+    statusViewModel: StatusViewModel,
+    callsViewModel: CallsViewModel,
+    settingsViewModel: SettingsViewModel,
+    authRepository: AuthRepository,
+    onOpenChat: (String) -> Unit,
+    onOpenCall: (String) -> Unit,
+    onAcceptCall: (String) -> Unit,
+    onOpenGlobalSearch: () -> Unit,
+    onOpenStoryArchive: () -> Unit,
+    onOpenAccountBackup: () -> Unit,
+    onOpenPrivacySecurity: () -> Unit,
+    onOpenStorageData: () -> Unit,
+    onOpenAboutLanguage: () -> Unit,
+) {
+    val tabs = remember {
+        listOf(
+            BottomTab(R.string.tab_chats, Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, "tab_chats"),
+            BottomTab(R.string.tab_status, Icons.Rounded.DonutLarge, Icons.Outlined.DonutLarge, "tab_status"),
+            BottomTab(R.string.tab_communities, Icons.Rounded.Groups, Icons.Outlined.Groups, "tab_communities"),
+            BottomTab(R.string.tab_calls, Icons.Rounded.Call, Icons.Outlined.Call, "tab_calls"),
+            BottomTab(R.string.tab_settings, Icons.Rounded.Settings, Icons.Outlined.Settings, "tab_settings"),
+        )
+    }
+    var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+    var newChatTrigger by remember { mutableIntStateOf(0) }
+    var openFoldersTrigger by remember { mutableIntStateOf(0) }
+    var openChannelsTrigger by remember { mutableIntStateOf(0) }
+    var photoStatusTrigger by remember { mutableIntStateOf(0) }
+    var createCommunityTrigger by remember { mutableIntStateOf(0) }
+    var joinInviteTrigger by remember { mutableIntStateOf(0) }
+    var communitiesSearchTrigger by remember { mutableIntStateOf(0) }
+    var callsSearchTrigger by remember { mutableIntStateOf(0) }
+    var newCallTrigger by remember { mutableIntStateOf(0) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val incomingCall by homeViewModel.incomingRingingCall.collectAsStateWithLifecycle()
+    val allChats by homeViewModel.allChats.collectAsStateWithLifecycle()
+    val glass = LocalWesalColors.current
+
+    val totalUnread = remember(allChats) {
+        allChats.sumOf { it.unreadCountFor(homeViewModel.currentUserId) }
+    }
+    val followedChannels = remember(allChats) {
+        allChats.filter { it.resolvedType() == ChatType.CHANNEL }
+    }
+
+    val showMessage: (String) -> Unit = remember {
+        { msg ->
+            scope.launch { snackbarHostState.showSnackbar(msg) }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        homeViewModel.events.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    AuroraGlassBackground {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (useRail) {
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
+                        containerColor = glass.glassHigh,
+                        elevation = 8.dp,
+                        modifier = Modifier.fillMaxHeight(),
+                    ) {
+                        NavigationRail(
+                            containerColor = Color.Transparent,
+                            modifier = Modifier.fillMaxHeight(),
+                        ) {
+                            Spacer(modifier = Modifier.weight(0.1f))
+                            tabs.forEachIndexed { index, tab ->
+                                val selected = selectedTabIndex == index
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { selectedTabIndex = index },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(id = tab.titleRes),
+                                            modifier = Modifier.size(24.dp),
+                                        )
+                                    },
+                                    label = { Text(stringResource(id = tab.titleRes)) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                    ),
+                                    modifier = Modifier.testTag(tab.testTag),
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                val dockItems = listOf(
+                    DockTabItem(stringResource(tabs[0].titleRes), tabs[0].selectedIcon, tabs[0].unselectedIcon, totalUnread, tabs[0].testTag),
+                    DockTabItem(stringResource(tabs[1].titleRes), tabs[1].selectedIcon, tabs[1].unselectedIcon, 0, tabs[1].testTag),
+                    DockTabItem(stringResource(tabs[2].titleRes), tabs[2].selectedIcon, tabs[2].unselectedIcon, 0, tabs[2].testTag),
+                    DockTabItem(stringResource(tabs[3].titleRes), tabs[3].selectedIcon, tabs[3].unselectedIcon, 0, tabs[3].testTag),
+                    DockTabItem(stringResource(tabs[4].titleRes), tabs[4].selectedIcon, tabs[4].unselectedIcon, 0, tabs[4].testTag),
+                )
+
+                val topBarTitle = if (selectedTabIndex == 0) {
+                    stringResource(id = R.string.app_name)
+                } else {
+                    stringResource(id = tabs[selectedTabIndex].titleRes)
+                }
+
+                val overflowActions = when (selectedTabIndex) {
+                    0 -> listOf(
+                        TopBarOverflowAction("مجموعة جديدة", Icons.Rounded.GroupAdd) {
+                            selectedTabIndex = 2
+                            createCommunityTrigger++
+                        },
+                        TopBarOverflowAction("استكشاف القنوات", Icons.Rounded.Campaign) {
+                            openChannelsTrigger++
+                        },
+                        TopBarOverflowAction("إدارة المجلدات", Icons.Rounded.FolderSpecial) {
+                            openFoldersTrigger++
+                        },
+                        TopBarOverflowAction("الرسائل المحفوظة", Icons.Rounded.Bookmark) {
+                            homeViewModel.openSavedMessages(onOpenChat)
+                        },
+                        TopBarOverflowAction("الإعدادات", Icons.Rounded.Settings) {
+                            selectedTabIndex = 4
+                        },
+                    )
+                    1 -> listOf(
+                        TopBarOverflowAction("أرشيف القصص", Icons.Rounded.Archive, onOpenStoryArchive),
+                        TopBarOverflowAction("خصوصية التحديثات", Icons.Rounded.Security, onOpenPrivacySecurity),
+                    )
+                    2 -> listOf(
+                        TopBarOverflowAction("إنشاء مجموعة", Icons.Rounded.GroupAdd) {
+                            createCommunityTrigger++
+                        },
+                        TopBarOverflowAction("انضمام برمز دعوة", Icons.Rounded.QrCode2) {
+                            joinInviteTrigger++
+                        },
+                    )
+                    4 -> listOf(
+                        TopBarOverflowAction("الحساب والنسخ الاحتياطي", Icons.Rounded.CloudDone, onOpenAccountBackup),
+                        TopBarOverflowAction("الخصوصية والأمان", Icons.Rounded.Security, onOpenPrivacySecurity),
+                    )
+                    else -> emptyList()
+                }
+
+                Scaffold(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    topBar = {
+                        val onSearchAction: (() -> Unit)? = when (selectedTabIndex) {
+                            0, 1, 4 -> onOpenGlobalSearch
+                            2 -> { { communitiesSearchTrigger++ } }
+                            3 -> { { callsSearchTrigger++ } }
+                            else -> null
+                        }
+                        val onSecondaryAction: (() -> Unit)? = when (selectedTabIndex) {
+                            2 -> { { createCommunityTrigger++ } }
+                            3 -> { { newCallTrigger++ } }
+                            else -> null
+                        }
+                        WhatsApp2026TopBar(
+                            title = topBarTitle,
+                            isBrandHome = selectedTabIndex == 0,
+                            onCameraClick = if (selectedTabIndex == 0 || selectedTabIndex == 1) {
+                                {
+                                    selectedTabIndex = 1
+                                    photoStatusTrigger++
+                                }
+                            } else null,
+                            onSearchClick = onSearchAction,
+                            secondaryActionIcon = when (selectedTabIndex) {
+                                2 -> Icons.Rounded.GroupAdd
+                                3 -> Icons.Rounded.AddIcCall
+                                else -> null
+                            },
+                            secondaryActionDescription = when (selectedTabIndex) {
+                                2 -> "مجموعة جديدة"
+                                3 -> "مكالمة جديدة"
+                                else -> null
+                            },
+                            onSecondaryActionClick = onSecondaryAction,
+                            overflowActions = overflowActions,
+                            extraContent = {
+                                AnimatedVisibility(visible = incomingCall != null) {
+                                    val ringing = incomingCall
+                                    if (ringing != null) {
+                                        IncomingCallGlassBanner(
+                                            call = ringing,
+                                            onAccept = {
+                                                homeViewModel.acceptIncomingCall(ringing.id, onAcceptCall)
+                                            },
+                                            onDecline = {
+                                                homeViewModel.declineIncomingCall(ringing.id)
+                                            },
+                                        )
+                                    }
+                                }
+                            },
+                        )
+                    },
+                    bottomBar = {
+                        if (!useRail) {
+                            FloatingGlassBottomDock(
+                                items = dockItems,
+                                selectedIndex = selectedTabIndex,
+                                onSelect = { selectedTabIndex = it },
+                            )
+                        }
+                    },
+                    floatingActionButton = {
+                        AnimatedContent(
+                            targetState = selectedTabIndex,
+                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
+                            label = "shellFab",
+                        ) { tab ->
+                            when (tab) {
+                                0 -> FloatingActionButton(
+                                    onClick = { newChatTrigger++ },
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = Color.White,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .shadow(10.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                                        .testTag("new_chat_fab"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AddComment,
+                                        contentDescription = stringResource(id = R.string.new_chat),
+                                        modifier = Modifier.size(25.dp),
+                                    )
+                                }
+
+                                1 -> FloatingActionButton(
+                                    onClick = { photoStatusTrigger++ },
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = Color.White,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .shadow(10.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                                        .testTag("add_photo_status_fab"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CameraAlt,
+                                        contentDescription = "التقاط أو رفع قصة",
+                                        modifier = Modifier.size(25.dp),
+                                    )
+                                }
+
+                                2 -> FloatingActionButton(
+                                    onClick = { createCommunityTrigger++ },
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = Color.White,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .shadow(10.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                                        .testTag("new_community_fab"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GroupAdd,
+                                        contentDescription = "مجموعة جديدة",
+                                        modifier = Modifier.size(25.dp),
+                                    )
+                                }
+
+                                3 -> FloatingActionButton(
+                                    onClick = { newCallTrigger++ },
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = Color.White,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .shadow(10.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                                        .testTag("new_call_fab"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AddIcCall,
+                                        contentDescription = "مكالمة جديدة",
+                                        modifier = Modifier.size(25.dp),
+                                    )
+                                }
+
+                                else -> Spacer(modifier = Modifier.size(0.dp))
+                            }
+                        }
+                    },
+                ) { innerPadding ->
+                    val topPad = innerPadding.calculateTopPadding()
+                    val bottomPad = innerPadding.calculateBottomPadding()
+
+                    when (selectedTabIndex) {
+                        0 -> ChatsTabScreen(
+                            viewModel = homeViewModel,
+                            onOpenChat = onOpenChat,
+                            topPadding = topPad,
+                            bottomPadding = bottomPad,
+                            newChatTrigger = newChatTrigger,
+                            onOpenGlobalSearch = onOpenGlobalSearch,
+                            openFoldersTrigger = openFoldersTrigger,
+                            openChannelsTrigger = openChannelsTrigger,
+                        )
+                        1 -> StatusTabScreen(
+                            viewModel = statusViewModel,
+                            topPadding = topPad,
+                            bottomPadding = bottomPad,
+                            addPhotoTrigger = photoStatusTrigger,
+                            onShowMessage = showMessage,
+                            onOpenArchive = onOpenStoryArchive,
+                            onOpenChat = onOpenChat,
+                            followedChannels = followedChannels,
+                            onOpenCommunities = { selectedTabIndex = 2 },
+                        )
+                        2 -> CommunitiesTabScreen(
+                            viewModel = homeViewModel,
+                            onOpenChat = onOpenChat,
+                            topPadding = topPad,
+                            bottomPadding = bottomPad,
+                            createCommunityTrigger = createCommunityTrigger,
+                            joinInviteTrigger = joinInviteTrigger,
+                            toggleSearchTrigger = communitiesSearchTrigger,
+                        )
+                        3 -> CallsTabScreen(
+                            viewModel = callsViewModel,
+                            onStartCall = onOpenCall,
+                            topPadding = topPad,
+                            bottomPadding = bottomPad,
+                            newCallTrigger = newCallTrigger,
+                            onShowMessage = showMessage,
+                            toggleSearchTrigger = callsSearchTrigger,
+                        )
+                        4 -> SettingsTabScreen(
+                            viewModel = settingsViewModel,
+                            authRepository = authRepository,
+                            onOpenChat = onOpenChat,
+                            topPadding = topPad,
+                            bottomPadding = bottomPad,
+                            onShowMessage = showMessage,
+                            onOpenAccountBackup = onOpenAccountBackup,
+                            onOpenPrivacySecurity = onOpenPrivacySecurity,
+                            onOpenStorageData = onOpenStorageData,
+                            onOpenAboutLanguage = onOpenAboutLanguage,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IncomingCallGlassBanner(
+    call: CallRecord,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+) {
+    val glass = LocalWesalColors.current
+    FrostedGlassSurface(
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+        elevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = call.callerName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = if (call.resolvedCallType() == CallType.VIDEO) "مكالمة مرئية واردة…" else "مكالمة صوتية واردة…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            IconButton(
+                onClick = onDecline,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(glass.missedCallRed),
+            ) {
+                Icon(Icons.Rounded.CallEnd, contentDescription = "رفض", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            IconButton(
+                onClick = onAccept,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(glass.onlinePulse),
+            ) {
+                Icon(Icons.Rounded.Call, contentDescription = "رد", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+        }
+    }
+}

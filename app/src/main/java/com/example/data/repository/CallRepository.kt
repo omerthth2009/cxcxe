@@ -1,0 +1,232 @@
+package com.example.data.repository
+
+import android.content.Context
+import com.example.R
+import com.example.data.firestore.OperationType
+import com.example.data.firestore.handleFirestoreError
+import com.example.data.model.CallRecord
+import com.example.data.model.CallStatus
+import com.example.data.model.CallType
+import com.example.data.model.IceCandidateSignal
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+class CallRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth,
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
+
+    fun observeCalls(uid: String): Flow<List<CallRecord>> =
+        db.collection("calls")
+            .whereArrayContains("participantIds", uid)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    CallRecord::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+            .catch { error ->
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(error, OperationType.LIST, "calls")
+                }
+                throw error
+            }
+
+    fun observeCall(callId: String, uid: String): Flow<CallRecord?> =
+        db.collection("calls").document(callId)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObject(
+                    CallRecord::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+            .catch { error ->
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(error, OperationType.GET, "calls/$callId")
+                }
+                throw error
+            }
+
+    fun observeIceCandidates(callId: String, uid: String): Flow<List<IceCandidateSignal>> =
+        db.collection("calls").document(callId)
+            .collection("iceCandidates")
+            .whereArrayContains("participantIds", uid)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    IceCandidateSignal::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).filter { it.senderId != uid }
+            }
+            .catch { error ->
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(error, OperationType.LIST, "calls/$callId/iceCandidates")
+                }
+                throw error
+            }
+
+    suspend fun startCall(
+        callerName: String,
+        calleeId: String,
+        calleeName: String,
+        callType: CallType,
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("calls").document()
+            val payload = mapOf(
+                "callerId" to uid,
+                "callerName" to callerName.ifBlank { "مستخدم وصال" }.take(60),
+                "calleeId" to calleeId,
+                "calleeName" to calleeName.ifBlank { "مستخدم وصال" }.take(60),
+                "participantIds" to listOf(uid, calleeId),
+                "callType" to callType.name,
+                "status" to CallStatus.RINGING.name,
+                "durationSeconds" to 0L,
+                "callerVideoEnabled" to (callType == CallType.VIDEO),
+                "calleeVideoEnabled" to (callType == CallType.VIDEO),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "calls")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun publishOfferSdp(callId: String, offerSdp: String): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("calls").document(callId).update(
+                mapOf(
+                    "offerSdp" to offerSdp.take(30000),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "calls/$callId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun acceptCallWithAnswer(callId: String, answerSdp: String?, videoEnabled: Boolean): Result<Unit> {
+        return try {
+            requireUserId()
+            val updates = mutableMapOf<String, Any>(
+                "status" to CallStatus.ACTIVE.name,
+                "calleeVideoEnabled" to videoEnabled,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (!answerSdp.isNullOrBlank()) {
+                updates["answerSdp"] = answerSdp.take(30000)
+            }
+            db.collection("calls").document(callId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "calls/$callId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateVideoEnabled(callId: String, isCaller: Boolean, enabled: Boolean): Result<Unit> {
+        return try {
+            requireUserId()
+            val field = if (isCaller) "callerVideoEnabled" else "calleeVideoEnabled"
+            db.collection("calls").document(callId).update(
+                mapOf(
+                    field to enabled,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "calls/$callId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendIceCandidate(
+        callId: String,
+        participantIds: List<String>,
+        sdpMid: String,
+        sdpMLineIndex: Int,
+        candidate: String,
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            db.collection("calls").document(callId)
+                .collection("iceCandidates")
+                .add(
+                    mapOf(
+                        "senderId" to uid,
+                        "participantIds" to participantIds.distinct().take(2),
+                        "sdpMid" to sdpMid.take(64),
+                        "sdpMLineIndex" to sdpMLineIndex.coerceIn(0, 32),
+                        "candidate" to candidate.take(2000),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "calls/$callId/iceCandidates")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCallStatus(
+        callId: String,
+        status: CallStatus,
+        durationSeconds: Long = 0L,
+    ): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("calls").document(callId).update(
+                mapOf(
+                    "status" to status.name,
+                    "durationSeconds" to durationSeconds.coerceIn(0L, 86400L),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "calls/$callId")
+            Result.failure(e)
+        }
+    }
+}

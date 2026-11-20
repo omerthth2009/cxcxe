@@ -1,0 +1,1697 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.DonutLarge
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddComment
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DonutLarge
+import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.media.MediaCompressor
+import com.example.data.media.VoiceNoteManager
+import com.example.data.model.AuthorStatusGroup
+import com.example.data.model.Chat
+import com.example.data.model.ChatType
+import com.example.data.model.Message
+import com.example.data.model.MessageType
+import com.example.data.model.StatusItem
+import com.example.data.model.StatusType
+import com.example.data.preferences.ThemePreferencesRepository
+import com.example.ui.auth.onGoogleSignInClicked
+import com.example.ui.components.AuroraGlassBackground
+import com.example.ui.components.ChatAuroraWallpaper
+import com.example.ui.components.DockTabItem
+import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.FloatingGlassBottomDock
+import com.example.ui.components.FloatingGlassComposer
+import com.example.ui.components.FrostedGlassSurface
+import com.example.ui.components.GlassDateSeparator
+import com.example.ui.components.GlassGradientButton
+import com.example.ui.components.GlassIconContainer
+import com.example.ui.components.GlassMessageBubble
+import com.example.ui.components.GlassRecordingBar
+import com.example.ui.components.MessageContextOverlay
+import com.example.ui.components.PinnedMessageGlassBar
+import com.example.ui.components.SegmentedStatusRing
+import com.example.ui.components.TopBarOverflowAction
+import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WhatsApp2026TopBar
+import com.example.ui.components.formatChatListTime
+import com.example.ui.components.formatDurationMillis
+import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WallpaperPreset
+import com.google.firebase.Timestamp
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+private const val GUEST_UID = "local_guest"
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GuestAppShell(
+    themePreferencesRepository: ThemePreferencesRepository,
+    onExitGuest: () -> Unit,
+    onGoogleSignInSuccess: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val glass = LocalWesalColors.current
+    val wallpaperPreset by themePreferencesRepository.wallpaperPresetFlow.collectAsStateWithLifecycle(
+        initialValue = WallpaperPreset.AURORA_LAVENDER
+    )
+    val notificationsEnabled by themePreferencesRepository.notificationsEnabledFlow.collectAsStateWithLifecycle(
+        initialValue = true
+    )
+    val inAppSoundsEnabled by themePreferencesRepository.inAppSoundsEnabledFlow.collectAsStateWithLifecycle(
+        initialValue = true
+    )
+
+    val guestName = "ضيف وصال"
+    val guestAbout = "تجربة زجاجية محلية بدون حساب"
+
+    val localChats = remember {
+        mutableStateListOf(
+            Chat(
+                id = "guest_saved",
+                type = ChatType.DIRECT.name,
+                title = "الرسائل المحفوظة",
+                participantIds = listOf(GUEST_UID),
+                participantNames = mapOf(GUEST_UID to "الرسائل المحفوظة"),
+                lastMessageText = "مساحتك المحلية للملاحظات والصور والتفاعلات",
+                lastMessageType = MessageType.TEXT.name,
+                lastMessageSenderId = GUEST_UID,
+                lastMessageAt = Timestamp.now(),
+                createdAt = Timestamp.now(),
+                updatedAt = Timestamp.now(),
+            )
+        )
+    }
+    val localMessages = remember {
+        mutableStateListOf(
+            Message(
+                id = "welcome_1",
+                chatId = "guest_saved",
+                senderId = GUEST_UID,
+                senderName = "وصال",
+                participantIds = listOf(GUEST_UID),
+                type = MessageType.TEXT.name,
+                text = "مرحباً بك في تصميم وصال الزجاجي الجديد! جرّب السحب للرد، الضغط المطول للتفاعل والتعديل والتثبيت، أو إرسال الصور والملفات والرسائل الصوتية.",
+                readBy = listOf(GUEST_UID),
+                createdAt = Timestamp.now(),
+            )
+        )
+    }
+    val localStatuses = remember { mutableStateListOf<StatusItem>() }
+    val localVideoDurations = remember { mutableStateMapOf<String, Long>() }
+
+    var activeChatId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var guestChatSearch by remember { mutableStateOf("") }
+    var showNewLocalChatDialog by remember { mutableStateOf(false) }
+    var showMediaStoryChooser by remember { mutableStateOf(false) }
+    var storyPendingDelete by remember { mutableStateOf<StatusItem?>(null) }
+    var viewingGuestStory by remember { mutableStateOf(false) }
+
+    val triggerGoogleUpgrade: () -> Unit = {
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = onGoogleSignInSuccess,
+            onAuthError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+            scope = scope,
+        )
+    }
+
+    val currentChat = localChats.firstOrNull { it.id == activeChatId }
+    if (currentChat != null) {
+        GuestChatRoom(
+            chat = currentChat,
+            messages = localMessages.filter { it.chatId == currentChat.id },
+            guestName = guestName,
+            onBack = { activeChatId = null },
+            onSendMessage = { newMsg ->
+                localMessages.add(newMsg)
+                val idx = localChats.indexOfFirst { it.id == currentChat.id }
+                if (idx >= 0) {
+                    val preview = when (newMsg.resolvedType()) {
+                        MessageType.IMAGE -> "📷 صورة"
+                        MessageType.AUDIO -> "🎤 رسالة صوتية"
+                        MessageType.FILE -> "📎 ${newMsg.fileName ?: "ملف"}"
+                        else -> newMsg.text
+                    }
+                    localChats[idx] = localChats[idx].copy(
+                        lastMessageText = preview,
+                        lastMessageType = newMsg.type,
+                        lastMessageAt = Timestamp.now(),
+                    )
+                }
+            },
+            onReact = { msg, emoji ->
+                val idx = localMessages.indexOfFirst { it.id == msg.id }
+                if (idx >= 0) {
+                    val next = localMessages[idx].reactions.toMutableMap()
+                    if (next[GUEST_UID] == emoji) next.remove(GUEST_UID) else next[GUEST_UID] = emoji
+                    localMessages[idx] = localMessages[idx].copy(reactions = next)
+                }
+            },
+            onEdit = { msgId, newText ->
+                val idx = localMessages.indexOfFirst { it.id == msgId }
+                if (idx >= 0) {
+                    localMessages[idx] = localMessages[idx].copy(text = newText, edited = true)
+                }
+            },
+            onPinToggle = { msg ->
+                val idx = localChats.indexOfFirst { it.id == currentChat.id }
+                if (idx >= 0) {
+                    val currentlyPinned = localChats[idx].pinnedMessageId == msg.id
+                    localChats[idx] = localChats[idx].copy(
+                        pinnedMessageId = if (currentlyPinned) "" else msg.id,
+                        pinnedMessagePreview = if (currentlyPinned) "" else msg.text.ifBlank { "رسالة مثبتة" },
+                    )
+                }
+            },
+            onUnpin = {
+                val idx = localChats.indexOfFirst { it.id == currentChat.id }
+                if (idx >= 0) {
+                    localChats[idx] = localChats[idx].copy(pinnedMessageId = "", pinnedMessagePreview = "")
+                }
+            },
+            onDeleteMessage = { msgId ->
+                val idx = localMessages.indexOfFirst { it.id == msgId }
+                if (idx >= 0) {
+                    localMessages[idx] = localMessages[idx].copy(deleted = true, text = "", mediaBase64 = null)
+                }
+            },
+        )
+        return
+    }
+
+    val tabs = remember {
+        listOf(
+            Triple(R.string.tab_chats, Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline),
+            Triple(R.string.tab_status, Icons.Rounded.DonutLarge, Icons.Outlined.DonutLarge),
+            Triple(R.string.tab_communities, Icons.Rounded.Groups, Icons.Outlined.Groups),
+            Triple(R.string.tab_calls, Icons.Rounded.Call, Icons.Outlined.Call),
+            Triple(R.string.tab_settings, Icons.Rounded.Settings, Icons.Outlined.Settings),
+        )
+    }
+
+    val mediaStatusPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri ->
+            if (uri != null) {
+                scope.launch {
+                    val mime = context.contentResolver.getType(uri).orEmpty()
+                    if (mime.startsWith("video/")) {
+                        MediaCompressor.encodeVideoToBase64WithThumb(context, uri).onSuccess { encoded ->
+                            val newId = UUID.randomUUID().toString()
+                            localVideoDurations[newId] = encoded.durationMs
+                            localStatuses.add(
+                                StatusItem(
+                                    id = newId,
+                                    authorId = GUEST_UID,
+                                    authorName = guestName,
+                                    type = StatusType.VIDEO.name,
+                                    caption = null,
+                                    mediaBase64 = encoded.videoBase64,
+                                    thumbnailBase64 = encoded.thumbnailBase64,
+                                    createdAt = Timestamp.now(),
+                                )
+                            )
+                            snackbarHostState.showSnackbar("تمت إضافة قصة فيديو محلية")
+                        }.onFailure { err ->
+                            snackbarHostState.showSnackbar(err.localizedMessage ?: "تعذر معالجة الفيديو")
+                        }
+                    } else {
+                        MediaCompressor.compressImageToBase64(context, uri).onSuccess { b64 ->
+                            localStatuses.add(
+                                StatusItem(
+                                    id = UUID.randomUUID().toString(),
+                                    authorId = GUEST_UID,
+                                    authorName = guestName,
+                                    type = StatusType.IMAGE.name,
+                                    caption = null,
+                                    mediaBase64 = b64,
+                                    createdAt = Timestamp.now(),
+                                )
+                            )
+                            snackbarHostState.showSnackbar("تمت إضافة قصة مصورة محلية")
+                        }
+                    }
+                }
+            }
+        }
+    )
+
+    AuroraGlassBackground {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (useRail) {
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
+                        containerColor = glass.glassHigh,
+                        elevation = 8.dp,
+                        modifier = Modifier.fillMaxHeight(),
+                    ) {
+                        NavigationRail(containerColor = Color.Transparent) {
+                            Spacer(modifier = Modifier.weight(0.1f))
+                            tabs.forEachIndexed { idx, (titleRes, sel, unsel) ->
+                                val selected = selectedTab == idx
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { selectedTab = idx },
+                                    icon = { Icon(if (selected) sel else unsel, contentDescription = stringResource(titleRes), modifier = Modifier.size(24.dp)) },
+                                    label = { Text(stringResource(titleRes)) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                    ),
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                val dockItems = listOf(
+                    DockTabItem(stringResource(tabs[0].first), tabs[0].second, tabs[0].third, 0, "tab_chats"),
+                    DockTabItem(stringResource(tabs[1].first), tabs[1].second, tabs[1].third, 0, "tab_status"),
+                    DockTabItem(stringResource(tabs[2].first), tabs[2].second, tabs[2].third, 0, "tab_communities"),
+                    DockTabItem(stringResource(tabs[3].first), tabs[3].second, tabs[3].third, 0, "tab_calls"),
+                    DockTabItem(stringResource(tabs[4].first), tabs[4].second, tabs[4].third, 0, "tab_settings"),
+                )
+
+                val topTitle = if (selectedTab == 0) {
+                    stringResource(R.string.app_name)
+                } else {
+                    stringResource(tabs[selectedTab].first)
+                }
+
+                Scaffold(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    topBar = {
+                        WhatsApp2026TopBar(
+                            title = topTitle,
+                            isBrandHome = selectedTab == 0,
+                            subtitle = "الوضع المحلي",
+                            onCameraClick = if (selectedTab == 0 || selectedTab == 1) {
+                                {
+                                    selectedTab = 1
+                                    showMediaStoryChooser = true
+                                }
+                            } else null,
+                            overflowActions = listOf(
+                                TopBarOverflowAction("مفكرة محلية جديدة", Icons.Rounded.AddComment) {
+                                    showNewLocalChatDialog = true
+                                },
+                                TopBarOverflowAction("الإعدادات", Icons.Rounded.Settings) {
+                                    selectedTab = 4
+                                },
+                                TopBarOverflowAction("تسجيل الدخول بحساب Google", Icons.Rounded.Lock, triggerGoogleUpgrade),
+                            ),
+                        )
+                    },
+                    bottomBar = {
+                        if (!useRail) {
+                            FloatingGlassBottomDock(
+                                items = dockItems,
+                                selectedIndex = selectedTab,
+                                onSelect = { selectedTab = it },
+                            )
+                        }
+                    },
+                    floatingActionButton = {
+                        AnimatedContent(
+                            targetState = selectedTab,
+                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
+                            label = "guestFab",
+                        ) { tab ->
+                            when (tab) {
+                                0 -> FloatingActionButton(
+                                    onClick = { showNewLocalChatDialog = true },
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = Color.White,
+                                    shape = CircleShape,
+                                    modifier = Modifier.shadow(10.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                ) {
+                                    Icon(Icons.Rounded.AddComment, contentDescription = "مفكرة جديدة", modifier = Modifier.size(25.dp))
+                                }
+
+                                1 -> FloatingActionButton(
+                                    onClick = { showMediaStoryChooser = true },
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = Color.White,
+                                    shape = CircleShape,
+                                    modifier = Modifier.shadow(10.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                ) {
+                                    Icon(Icons.Rounded.CameraAlt, contentDescription = "إضافة قصة صورة أو فيديو", modifier = Modifier.size(25.dp))
+                                }
+
+                                2 -> FloatingActionButton(
+                                    onClick = { showNewLocalChatDialog = true },
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = Color.White,
+                                    shape = CircleShape,
+                                    modifier = Modifier.shadow(10.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                ) {
+                                    Icon(Icons.Rounded.GroupAdd, contentDescription = "مجموعة محلية جديدة", modifier = Modifier.size(25.dp))
+                                }
+
+                                else -> Spacer(modifier = Modifier.size(0.dp))
+                            }
+                        }
+                    },
+                ) { innerPadding ->
+                    val topPad = innerPadding.calculateTopPadding()
+                    val bottomPad = innerPadding.calculateBottomPadding()
+
+                    when (selectedTab) {
+                        0 -> {
+                            val filteredLocal = remember(localChats.toList(), guestChatSearch) {
+                                val q = guestChatSearch.trim()
+                                if (q.isEmpty()) localChats.toList()
+                                else localChats.filter {
+                                    it.title.contains(q, ignoreCase = true) ||
+                                        it.lastMessageText.contains(q, ignoreCase = true)
+                                }
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(top = topPad),
+                            ) {
+                                // Search capsule
+                                FrostedGlassSurface(
+                                    shape = RoundedCornerShape(26.dp),
+                                    containerColor = glass.glassHigh,
+                                    elevation = 4.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                        .height(52.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                            if (guestChatSearch.isEmpty()) {
+                                                Text(
+                                                    text = stringResource(R.string.search_chats_hint),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            BasicTextField(
+                                                value = guestChatSearch,
+                                                onValueChange = { guestChatSearch = it },
+                                                singleLine = true,
+                                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                        if (guestChatSearch.isNotEmpty()) {
+                                            IconButton(onClick = { guestChatSearch = "" }, modifier = Modifier.size(40.dp)) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "مسح", modifier = Modifier.size(20.dp))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (filteredLocal.isEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth()
+                                            .padding(bottom = bottomPad),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        EmptyStatePanel(
+                                            icon = Icons.Rounded.AddComment,
+                                            title = "لا توجد ملاحظات مطابقة",
+                                            subtitle = "أنشئ مفكرة محلية جديدة أو غيّر عبارة البحث",
+                                            actionLabel = "مفكرة جديدة",
+                                            actionIcon = Icons.Rounded.AddComment,
+                                            onActionClick = { showNewLocalChatDialog = true },
+                                        )
+                                    }
+                                } else {
+                                    LazyColumn(
+                                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                                        contentPadding = PaddingValues(
+                                            start = 14.dp,
+                                            end = 14.dp,
+                                            top = 4.dp,
+                                            bottom = bottomPad + 88.dp,
+                                        ),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        items(filteredLocal, key = { it.id }) { chat ->
+                                            val isSaved = chat.id == "guest_saved"
+                                            FrostedGlassSurface(
+                                                shape = RoundedCornerShape(24.dp),
+                                                containerColor = glass.glassHigh,
+                                                elevation = 4.dp,
+                                                onClick = { activeChatId = chat.id },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    WesalAvatar(
+                                                        name = chat.title,
+                                                        size = 54.dp,
+                                                        isGroup = chat.resolvedType() == ChatType.GROUP,
+                                                        isSavedMessages = isSaved,
+                                                    )
+                                                    Spacer(modifier = Modifier.width(14.dp))
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                        ) {
+                                                            Text(chat.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                                            Text(
+                                                                formatChatListTime(chat.lastMessageAt),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            )
+                                                        }
+                                                        Spacer(modifier = Modifier.height(4.dp))
+                                                        Text(
+                                                            chat.lastMessageText,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        1 -> LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = topPad),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 12.dp,
+                                bottom = bottomPad + 92.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            item {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    contentPadding = PaddingValues(horizontal = 4.dp),
+                                ) {
+                                    item(key = "guest_my_status_ring") {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.clickable {
+                                                if (localStatuses.isNotEmpty()) viewingGuestStory = true
+                                                else showMediaStoryChooser = true
+                                            },
+                                        ) {
+                                            Box(modifier = Modifier.size(68.dp), contentAlignment = Alignment.Center) {
+                                                if (localStatuses.isNotEmpty()) {
+                                                    SegmentedStatusRing(segmentCount = localStatuses.size, hasUnseen = true, size = 66.dp) {
+                                                        WesalAvatar(name = guestName, size = 56.dp)
+                                                    }
+                                                } else {
+                                                    WesalAvatar(name = guestName, size = 58.dp)
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .size(24.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primary)
+                                                        .border(2.dp, Color.White, CircleShape)
+                                                        .clickable { showMediaStoryChooser = true },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(Icons.Rounded.Add, contentDescription = "إضافة قصة", tint = Color.White, modifier = Modifier.size(15.dp))
+                                                }
+                                            }
+                                            Text("حالتي", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+
+                            item {
+                                FrostedGlassSurface(
+                                    shape = RoundedCornerShape(22.dp),
+                                    containerColor = glass.glassHigh,
+                                    elevation = 4.dp,
+                                    onClick = { showMediaStoryChooser = true },
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        GlassIconContainer(icon = Icons.Rounded.CameraAlt, containerSize = 44.dp, iconSize = 22.dp)
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("نشر حالة صورة أو فيديو", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                            Text("شارك صورك ومقاطع الفيديو محلياً دون قصص نصية", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (localStatuses.isEmpty()) {
+                                item {
+                                    EmptyStatePanel(
+                                        icon = Icons.Rounded.CameraAlt,
+                                        title = stringResource(R.string.empty_status_title),
+                                        subtitle = "سجّل الدخول بحساب Google لمشاركة قصص الصور والفيديو مع جهات اتصالك.",
+                                        actionLabel = "إضافة صورة أو فيديو",
+                                        actionIcon = Icons.Rounded.CameraAlt,
+                                        onActionClick = { showMediaStoryChooser = true },
+                                    )
+                                }
+                            } else {
+                                items(localStatuses, key = { it.id }) { status ->
+                                    var menuExpanded by remember { mutableStateOf(false) }
+                                    FrostedGlassSurface(
+                                        shape = RoundedCornerShape(22.dp),
+                                        containerColor = glass.glassMedium,
+                                        elevation = 3.dp,
+                                        onClick = { viewingGuestStory = true },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                GlassIconContainer(
+                                                    icon = if (status.resolvedType() == StatusType.VIDEO) Icons.Rounded.Videocam else Icons.Rounded.Image,
+                                                    containerSize = 42.dp,
+                                                    iconSize = 20.dp,
+                                                )
+                                                Column {
+                                                    val durMs = localVideoDurations[status.id]
+                                                    Text(
+                                                        text = if (status.resolvedType() == StatusType.VIDEO) {
+                                                            if (durMs != null) "قصة فيديو محلية • ${formatDurationMillis(durMs)}"
+                                                            else "قصة فيديو محلية"
+                                                        } else {
+                                                            "قصة مصورة محلية"
+                                                        },
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    val cap = status.caption
+                                                    if (!cap.isNullOrBlank()) {
+                                                        Text(
+                                                            text = cap,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Box {
+                                                IconButton(
+                                                    onClick = { menuExpanded = true },
+                                                    modifier = Modifier.size(48.dp),
+                                                ) {
+                                                    Icon(Icons.Rounded.MoreVert, contentDescription = "خيارات القصة")
+                                                }
+                                                DropdownMenu(
+                                                    expanded = menuExpanded,
+                                                    onDismissRequest = { menuExpanded = false },
+                                                    containerColor = glass.glassHigh,
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("عرض القصة") },
+                                                        leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+                                                        onClick = {
+                                                            menuExpanded = false
+                                                            viewingGuestStory = true
+                                                        },
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text("حذف القصة", color = glass.missedCallRed) },
+                                                        onClick = {
+                                                            menuExpanded = false
+                                                            storyPendingDelete = status
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        2 -> {
+                            val localGroups = localChats.filter { it.resolvedType() == ChatType.GROUP }
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(top = topPad),
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 12.dp,
+                                    bottom = bottomPad + 88.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                if (localGroups.isNotEmpty()) {
+                                    items(localGroups, key = { it.id }) { grp ->
+                                        FrostedGlassSurface(
+                                            shape = RoundedCornerShape(22.dp),
+                                            containerColor = glass.glassHigh,
+                                            elevation = 4.dp,
+                                            onClick = { activeChatId = grp.id },
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                WesalAvatar(name = grp.title, isGroup = true, size = 50.dp)
+                                                Spacer(modifier = Modifier.width(14.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(grp.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                                    Text(grp.lastMessageText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                item {
+                                    EmptyStatePanel(
+                                        icon = Icons.Rounded.Groups,
+                                        title = "المجتمعات والقنوات",
+                                        subtitle = "سجّل الدخول بحساب Google للانضمام إلى المجموعات العامة والقنوات المباشرة.",
+                                        actionLabel = stringResource(R.string.sign_in_with_google),
+                                        actionIcon = Icons.Rounded.Lock,
+                                        onActionClick = triggerGoogleUpgrade,
+                                    )
+                                }
+                            }
+                        }
+
+                        3 -> Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = topPad, bottom = bottomPad),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            EmptyStatePanel(
+                                icon = Icons.Rounded.Call,
+                                title = stringResource(R.string.empty_calls_title),
+                                subtitle = "تتطلب المكالمات الصوتية والمرئية المباشرة تسجيل الدخول بحساب Google.",
+                                actionLabel = stringResource(R.string.sign_in_with_google),
+                                actionIcon = Icons.Rounded.Lock,
+                                onActionClick = triggerGoogleUpgrade,
+                            )
+                        }
+
+                        4 -> Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = topPad + 12.dp,
+                                    bottom = bottomPad + 24.dp,
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            FrostedGlassSurface(
+                                shape = RoundedCornerShape(26.dp),
+                                containerColor = glass.glassHigh,
+                                elevation = 6.dp,
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(18.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    WesalAvatar(name = guestName, size = 68.dp)
+                                    Spacer(modifier = Modifier.width(16.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(guestName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                        Text(guestAbout, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+
+                            // Notifications preferences card
+                            FrostedGlassSurface(
+                                shape = RoundedCornerShape(24.dp),
+                                containerColor = glass.glassHigh,
+                                elevation = 4.dp,
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        GlassIconContainer(icon = Icons.Rounded.NotificationsActive, containerSize = 42.dp, iconSize = 22.dp)
+                                        Text("الإشعارات والتنبيهات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    }
+                                    HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text("تفعيل الإشعارات", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Switch(
+                                            checked = notificationsEnabled,
+                                            onCheckedChange = { enabled ->
+                                                scope.launch { themePreferencesRepository.setNotificationsEnabled(enabled) }
+                                            },
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text("أصوات التطبيق", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Switch(
+                                            checked = inAppSoundsEnabled,
+                                            onCheckedChange = { enabled ->
+                                                scope.launch { themePreferencesRepository.setInAppSoundsEnabled(enabled) }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Wallpaper preset card with live mini preview
+                            FrostedGlassSurface(
+                                shape = RoundedCornerShape(24.dp),
+                                containerColor = glass.glassHigh,
+                                elevation = 5.dp,
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        GlassIconContainer(icon = Icons.Rounded.Palette, containerSize = 42.dp, iconSize = 22.dp)
+                                        Text("خلفية الدردشة الزجاجية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(98.dp)
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .border(1.dp, glass.glassBorderSubtle, RoundedCornerShape(18.dp)),
+                                    ) {
+                                        ChatAuroraWallpaper(preset = wallpaperPreset)
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(10.dp),
+                                            verticalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.Start)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(glass.receivedBubble)
+                                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                            ) {
+                                                Text("معاينة الخلفية الزجاجية ✨", style = MaterialTheme.typography.bodySmall)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.End)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd)))
+                                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                            ) {
+                                                Text("تصميم هادئ ومتناغم", style = MaterialTheme.typography.bodySmall, color = Color.White)
+                                            }
+                                        }
+                                    }
+
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        items(WallpaperPreset.entries) { preset ->
+                                            val sel = wallpaperPreset == preset
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .clickable {
+                                                        scope.launch { themePreferencesRepository.setWallpaperPreset(preset) }
+                                                    }
+                                                    .padding(4.dp),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(58.dp)
+                                                        .clip(RoundedCornerShape(16.dp))
+                                                        .background(Brush.linearGradient(listOf(preset.primaryTint, preset.secondaryTint)))
+                                                        .border(if (sel) 2.5.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle, RoundedCornerShape(16.dp)),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    if (sel) Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                }
+                                                Text(preset.displayName, style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            GlassGradientButton(
+                                text = "الربط والمزامنة بحساب Google",
+                                icon = Icons.Rounded.Lock,
+                                onClick = triggerGoogleUpgrade,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            OutlinedButton(
+                                onClick = onExitGuest,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp),
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("العودة إلى شاشة الدخول", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNewLocalChatDialog) {
+        var titleInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewLocalChatDialog = false },
+            containerColor = glass.glassHigh,
+            title = { Text("محادثة / مفكرة محلية جديدة") },
+            text = {
+                OutlinedTextField(
+                    value = titleInput,
+                    onValueChange = { titleInput = it.take(60) },
+                    label = { Text("العنوان") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val id = UUID.randomUUID().toString()
+                        localChats.add(
+                            0,
+                            Chat(
+                                id = id,
+                                type = ChatType.GROUP.name,
+                                title = titleInput.trim(),
+                                participantIds = listOf(GUEST_UID),
+                                lastMessageText = "تم الإنشاء محلياً",
+                                lastMessageAt = Timestamp.now(),
+                                createdAt = Timestamp.now(),
+                            )
+                        )
+                        showNewLocalChatDialog = false
+                        activeChatId = id
+                    },
+                    enabled = titleInput.isNotBlank(),
+                ) { Text("إنشاء") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewLocalChatDialog = false }) { Text("إلغاء") }
+            },
+        )
+    }
+
+    if (showMediaStoryChooser) {
+        ModalBottomSheet(
+            onDismissRequest = { showMediaStoryChooser = false },
+            containerColor = glass.glassHigh,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("إضافة قصة محلية", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    "اختر صورة أو مقطع فيديو لقصتك اليومية",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(22.dp),
+                        containerColor = glass.glassMedium,
+                        elevation = 2.dp,
+                        onClick = {
+                            showMediaStoryChooser = false
+                            mediaStatusPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            GlassIconContainer(icon = Icons.Rounded.Image, containerSize = 52.dp, iconSize = 26.dp, shape = CircleShape)
+                            Text("صورة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(22.dp),
+                        containerColor = glass.glassMedium,
+                        elevation = 2.dp,
+                        onClick = {
+                            showMediaStoryChooser = false
+                            mediaStatusPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            GlassIconContainer(
+                                icon = Icons.Rounded.Videocam,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                containerSize = 52.dp,
+                                iconSize = 26.dp,
+                                shape = CircleShape,
+                            )
+                            Text("فيديو", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+
+    val pendingDelete = storyPendingDelete
+    if (pendingDelete != null) {
+        AlertDialog(
+            onDismissRequest = { storyPendingDelete = null },
+            containerColor = glass.glassHigh,
+            title = { Text("حذف القصة؟") },
+            text = { Text("سيتم حذف هذه القصة المحلية نهائياً.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        localStatuses.remove(pendingDelete)
+                        storyPendingDelete = null
+                    },
+                ) {
+                    Text("حذف", color = glass.missedCallRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { storyPendingDelete = null }) { Text("إلغاء") }
+            },
+        )
+    }
+
+    if (viewingGuestStory && localStatuses.isNotEmpty()) {
+        StatusStoryViewerDialog(
+            group = AuthorStatusGroup(
+                authorId = GUEST_UID,
+                authorName = guestName,
+                authorColorIndex = 0,
+                statuses = localStatuses.toList(),
+                hasUnseen = true,
+            ),
+            currentUserId = GUEST_UID,
+            onMarkViewed = {},
+            onDelete = { id ->
+                localStatuses.removeAll { it.id == id }
+                if (localStatuses.isEmpty()) viewingGuestStory = false
+            },
+            onDismiss = { viewingGuestStory = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GuestChatRoom(
+    chat: Chat,
+    messages: List<Message>,
+    guestName: String,
+    onBack: () -> Unit,
+    onSendMessage: (Message) -> Unit,
+    onReact: (Message, String) -> Unit,
+    onEdit: (String, String) -> Unit,
+    onPinToggle: (Message) -> Unit,
+    onUnpin: () -> Unit,
+    onDeleteMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val glass = LocalWesalColors.current
+    val voiceManager = remember(context) { VoiceNoteManager(context.applicationContext) }
+    val isRecording by voiceManager.isRecording.collectAsStateWithLifecycle()
+    val recordingDurationMs by voiceManager.recordingDurationMs.collectAsStateWithLifecycle()
+    val liveAmplitudes by voiceManager.liveAmplitudes.collectAsStateWithLifecycle()
+    val playbackState by voiceManager.playbackState.collectAsStateWithLifecycle()
+
+    DisposableEffect(Unit) {
+        onDispose { voiceManager.release() }
+    }
+
+    var inputText by remember { mutableStateOf("") }
+    var showEmojiDrawer by remember { mutableStateOf(false) }
+    var showAttachSheet by remember { mutableStateOf(false) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var inChatQuery by remember { mutableStateOf("") }
+    var replyingTo by remember { mutableStateOf<Message?>(null) }
+    var editingMessage by remember { mutableStateOf<Message?>(null) }
+    var overlayMessage by remember { mutableStateOf<Message?>(null) }
+    var fullscreenImageBase64 by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
+
+    val displayMessages = remember(messages, inChatQuery, showSearchBar) {
+        val q = inChatQuery.trim()
+        if (!showSearchBar || q.isEmpty()) messages
+        else messages.filter { it.text.contains(q, ignoreCase = true) || (it.fileName?.contains(q, ignoreCase = true) == true) }
+    }
+
+    LaunchedEffect(displayMessages.size) {
+        if (displayMessages.isNotEmpty() && !showSearchBar) {
+            listState.animateScrollToItem(displayMessages.lastIndex)
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                MediaCompressor.compressImageToBase64(context, uri).onSuccess { b64 ->
+                    onSendMessage(
+                        Message(
+                            id = UUID.randomUUID().toString(),
+                            chatId = chat.id,
+                            senderId = GUEST_UID,
+                            senderName = guestName,
+                            type = MessageType.IMAGE.name,
+                            mediaBase64 = b64,
+                            readBy = listOf(GUEST_UID),
+                            createdAt = Timestamp.now(),
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    val docPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                MediaCompressor.readFileToBase64(context, uri).onSuccess { doc ->
+                    onSendMessage(
+                        Message(
+                            id = UUID.randomUUID().toString(),
+                            chatId = chat.id,
+                            senderId = GUEST_UID,
+                            senderName = guestName,
+                            type = MessageType.FILE.name,
+                            mediaBase64 = doc.base64,
+                            fileName = doc.fileName,
+                            mimeType = doc.mimeType,
+                            fileSizeBytes = doc.sizeBytes,
+                            readBy = listOf(GUEST_UID),
+                            createdAt = Timestamp.now(),
+                        )
+                    )
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar(err.localizedMessage ?: "تعذر إرفاق الملف")
+                }
+            }
+        }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) voiceManager.startRecording(scope)
+    }
+
+    BackHandler(onBack = onBack)
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = Color.Transparent,
+        topBar = {
+            FrostedGlassSurface(
+                shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+                containerColor = glass.glassHigh,
+                elevation = 8.dp,
+            ) {
+                Column(modifier = Modifier.statusBarsPadding()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع", modifier = Modifier.size(24.dp))
+                        }
+                        WesalAvatar(
+                            name = chat.title,
+                            size = 42.dp,
+                            isSavedMessages = chat.id == "guest_saved",
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(chat.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("مساحة محلية تفاعلية", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(
+                            onClick = {
+                                showSearchBar = !showSearchBar
+                                if (!showSearchBar) inChatQuery = ""
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
+                                contentDescription = "بحث في المحادثة",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showSearchBar) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FrostedGlassSurface(
+                                shape = RoundedCornerShape(18.dp),
+                                containerColor = glass.glassMedium,
+                                elevation = 0.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                        if (inChatQuery.isEmpty()) {
+                                            Text("بحث في الرسائل…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        BasicTextField(
+                                            value = inChatQuery,
+                                            onValueChange = { inChatQuery = it },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = !chat.pinnedMessagePreview.isNullOrBlank()) {
+                        PinnedMessageGlassBar(
+                            preview = chat.pinnedMessagePreview.orEmpty(),
+                            onClick = {
+                                val targetIdx = displayMessages.indexOfFirst { it.id == chat.pinnedMessageId }
+                                if (targetIdx >= 0) {
+                                    scope.launch { listState.animateScrollToItem(targetIdx) }
+                                }
+                            },
+                            onUnpin = onUnpin,
+                        )
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+                .navigationBarsPadding(),
+        ) {
+            ChatAuroraWallpaper()
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = innerPadding.calculateTopPadding()),
+            ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    item { GlassDateSeparator(label = "اليوم") }
+                    items(displayMessages, key = { it.id }) { msg ->
+                        GlassMessageBubble(
+                            message = msg,
+                            isMine = true,
+                            isGroupChat = false,
+                            currentUserId = GUEST_UID,
+                            selectionMode = false,
+                            isSelected = false,
+                            isHighlighted = false,
+                            playbackState = playbackState,
+                            onToggleAudio = {
+                                msg.mediaBase64?.let { voiceManager.togglePlayback(msg.id, it, scope) }
+                            },
+                            onOpenImage = { fullscreenImageBase64 = it },
+                            onOpenFile = {
+                                msg.mediaBase64?.let {
+                                    MediaCompressor.openBase64File(context, it, msg.fileName ?: "file", msg.mimeType ?: "*/*")
+                                }
+                            },
+                            onReplySwipe = {
+                                editingMessage = null
+                                replyingTo = msg
+                            },
+                            onReplyPreviewClick = {},
+                            onReactionClick = { emoji -> onReact(msg, emoji) },
+                            onLongClick = { overlayMessage = msg },
+                            onSelectToggle = {},
+                        )
+                    }
+                }
+
+                if (isRecording) {
+                    GlassRecordingBar(
+                        durationMs = recordingDurationMs,
+                        amplitudes = liveAmplitudes,
+                        onCancel = { voiceManager.cancelRecording() },
+                        onSend = {
+                            voiceManager.stopAndBuildRecording().onSuccess { rec ->
+                                onSendMessage(
+                                    Message(
+                                        id = UUID.randomUUID().toString(),
+                                        chatId = chat.id,
+                                        senderId = GUEST_UID,
+                                        senderName = guestName,
+                                        type = MessageType.AUDIO.name,
+                                        mediaBase64 = rec.base64,
+                                        durationMs = rec.durationMs,
+                                        waveform = rec.waveform,
+                                        readBy = listOf(GUEST_UID),
+                                        createdAt = Timestamp.now(),
+                                    )
+                                )
+                            }
+                        },
+                    )
+                } else {
+                    FloatingGlassComposer(
+                        text = inputText,
+                        onTextChange = { inputText = it },
+                        replyingTo = replyingTo,
+                        editingMessage = editingMessage,
+                        onCancelReplyOrEdit = {
+                            if (editingMessage != null) {
+                                inputText = ""
+                                editingMessage = null
+                            } else {
+                                replyingTo = null
+                            }
+                        },
+                        showEmojiDrawer = showEmojiDrawer,
+                        onToggleEmojiDrawer = { showEmojiDrawer = !showEmojiDrawer },
+                        onEmojiSelected = { inputText += it },
+                        onAttachClick = { showAttachSheet = true },
+                        onSendOrSaveClick = {
+                            val clean = inputText.trim()
+                            if (clean.isNotEmpty()) {
+                                val ed = editingMessage
+                                if (ed != null) {
+                                    onEdit(ed.id, clean)
+                                    editingMessage = null
+                                } else {
+                                    onSendMessage(
+                                        Message(
+                                            id = UUID.randomUUID().toString(),
+                                            chatId = chat.id,
+                                            senderId = GUEST_UID,
+                                            senderName = guestName,
+                                            type = MessageType.TEXT.name,
+                                            text = clean,
+                                            replyToId = replyingTo?.id,
+                                            replyPreview = replyingTo?.text?.take(100),
+                                            readBy = listOf(GUEST_UID),
+                                            createdAt = Timestamp.now(),
+                                        )
+                                    )
+                                    replyingTo = null
+                                }
+                                inputText = ""
+                                showEmojiDrawer = false
+                            }
+                        },
+                        onMicClick = {
+                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            if (granted) voiceManager.startRecording(scope) else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    if (showAttachSheet) {
+        ModalBottomSheet(onDismissRequest = { showAttachSheet = false }, containerColor = glass.glassHigh) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text("إرفاق وسائط محلية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(22.dp),
+                        containerColor = glass.glassMedium,
+                        elevation = 3.dp,
+                        onClick = {
+                            showAttachSheet = false
+                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            GlassIconContainer(icon = Icons.Rounded.Image, containerSize = 52.dp, iconSize = 26.dp, shape = CircleShape)
+                            Text("صورة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(22.dp),
+                        containerColor = glass.glassMedium,
+                        elevation = 3.dp,
+                        onClick = {
+                            showAttachSheet = false
+                            docPicker.launch(arrayOf("*/*"))
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            GlassIconContainer(
+                                icon = Icons.Rounded.Description,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                containerSize = 52.dp,
+                                iconSize = 26.dp,
+                                shape = CircleShape,
+                            )
+                            Text("مستند / ملف", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(20.dp))
+        }
+    }
+
+    val ctxMsg = overlayMessage
+    if (ctxMsg != null) {
+        MessageContextOverlay(
+            message = ctxMsg,
+            currentUserId = GUEST_UID,
+            isPinned = chat.pinnedMessageId == ctxMsg.id,
+            onReact = { emoji ->
+                onReact(ctxMsg, emoji)
+                overlayMessage = null
+            },
+            onReply = {
+                editingMessage = null
+                replyingTo = ctxMsg
+                overlayMessage = null
+            },
+            onCopy = {
+                clipboard.setText(AnnotatedString(ctxMsg.text))
+                overlayMessage = null
+                scope.launch { snackbarHostState.showSnackbar("تم نسخ النص") }
+            },
+            onForward = {
+                overlayMessage = null
+                scope.launch { snackbarHostState.showSnackbar("سجّل بحساب Google لإعادة التوجيه لمحادثات أخرى") }
+            },
+            onEdit = {
+                replyingTo = null
+                editingMessage = ctxMsg
+                inputText = ctxMsg.text
+                overlayMessage = null
+            },
+            onPinToggle = {
+                onPinToggle(ctxMsg)
+                overlayMessage = null
+            },
+            onSelect = { overlayMessage = null },
+            onDelete = {
+                onDeleteMessage(ctxMsg.id)
+                overlayMessage = null
+            },
+            onDismiss = { overlayMessage = null },
+        )
+    }
+
+    val fullImg = fullscreenImageBase64
+    if (fullImg != null) {
+        val bmp = remember(fullImg) { MediaCompressor.decodeBase64ToBitmap(fullImg) }
+        Dialog(onDismissRequest = { fullscreenImageBase64 = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0F172A))
+                    .clickable { fullscreenImageBase64 = null },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (bmp != null) {
+                    Image(bitmap = bmp.asImageBitmap(), contentDescription = "عرض الصورة", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                }
+                IconButton(onClick = { fullscreenImageBase64 = null }, modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = Color.White)
+                }
+            }
+        }
+    }
+}
