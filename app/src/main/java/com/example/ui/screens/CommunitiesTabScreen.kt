@@ -1,6 +1,6 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,18 +21,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -50,11 +48,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.model.Chat
 import com.example.data.model.ChatType
 import com.example.data.model.DirectoryUser
@@ -63,7 +63,10 @@ import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.GlassIconContainer
+import com.example.ui.components.TopBarOverflowAction
+import com.example.ui.components.WesalActionIconButton
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.viewmodel.HomeViewModel
@@ -73,7 +76,7 @@ import com.example.ui.viewmodel.HomeViewModel
 fun CommunitiesTabScreen(
     viewModel: HomeViewModel,
     onOpenChat: (String) -> Unit,
-    topPadding: Dp,
+    topPadding: Dp = 0.dp,
     bottomPadding: Dp,
     createCommunityTrigger: Int = 0,
     joinInviteTrigger: Int = 0,
@@ -90,6 +93,11 @@ fun CommunitiesTabScreen(
     var showCreateGroupSheet by remember { mutableStateOf(false) }
     var showChannelsExplorer by remember { mutableStateOf(false) }
     var showJoinInviteDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showSearch) {
+        showSearch = false
+        query = ""
+    }
 
     LaunchedEffect(createCommunityTrigger) {
         if (createCommunityTrigger > 0) showCreateGroupSheet = true
@@ -127,31 +135,31 @@ fun CommunitiesTabScreen(
     }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(top = topPadding),
+        modifier = modifier.fillMaxSize(),
     ) {
-        AnimatedVisibility(visible = showSearch) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("ابحث في المجموعات والقنوات…") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    IconButton(onClick = {
-                        query = ""
-                        showSearch = false
-                    }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "إغلاق البحث")
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-        }
+        WesalSectionTopBar(
+            title = stringResource(id = R.string.tab_communities),
+            searchEnabled = true,
+            isSearchExpanded = showSearch,
+            onSearchExpandedChange = { showSearch = it },
+            searchQuery = query,
+            onSearchQueryChange = { query = it },
+            searchPlaceholder = "ابحث في المجموعات والقنوات…",
+            searchTestTag = "communities_search_input",
+            actions = {
+                WesalActionIconButton(
+                    icon = Icons.Rounded.GroupAdd,
+                    contentDescription = "مجموعة جديدة",
+                    onClick = { showCreateGroupSheet = true },
+                    modifier = Modifier.testTag("communities_new_group_button"),
+                )
+            },
+            overflowActions = listOf(
+                TopBarOverflowAction("إنشاء مجموعة", Icons.Rounded.GroupAdd) { showCreateGroupSheet = true },
+                TopBarOverflowAction("انضمام برمز دعوة", Icons.Rounded.QrCode2) { showJoinInviteDialog = true },
+                TopBarOverflowAction("استكشاف القنوات", Icons.Rounded.Explore) { showChannelsExplorer = true },
+            ),
+        )
 
         LazyColumn(
             modifier = Modifier
@@ -403,7 +411,12 @@ fun CommunitiesTabScreen(
                                     .padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                WesalAvatar(name = peer.displayName, colorIndex = peer.avatarColorIndex.toInt(), size = 42.dp)
+                                WesalAvatar(
+                                    name = peer.displayName,
+                                    colorIndex = peer.avatarColorIndex.toInt(),
+                                    size = 42.dp,
+                                    photoBase64 = peer.visiblePhotoBase64(),
+                                )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(peer.displayName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                                 Checkbox(

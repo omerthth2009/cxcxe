@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -14,6 +13,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,17 +37,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Group
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,7 +51,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -67,9 +60,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -79,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.statusBarsPadding
+import com.example.data.media.MediaCompressor
 import com.example.ui.theme.AvatarPalette
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WallpaperPreset
@@ -94,11 +90,6 @@ fun AuroraGlassBackground(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val glass = LocalWesalColors.current
-    val orbBlurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.blur(56.dp)
-    } else {
-        Modifier
-    }
 
     Box(
         modifier = modifier
@@ -114,41 +105,51 @@ fun AuroraGlassBackground(
                 )
             )
     ) {
-        // Static ambient aurora orbs (lightweight GPU backdrop)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(orbBlurModifier)
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(glass.orbViolet.copy(alpha = 0.48f), Color.Transparent),
-                        center = Offset(size.width * 0.88f, size.height * 0.08f),
-                        radius = size.width * 0.65f,
+        // Lightweight ambient aurora orbs rendered via smooth multi-stop radial gradients
+        // (avoids expensive full-screen RenderEffect blur passes that can stall SurfaceSyncGroup)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val r1 = size.width * 0.72f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to glass.orbViolet.copy(alpha = 0.40f),
+                        0.45f to glass.orbViolet.copy(alpha = 0.16f),
+                        1.0f to Color.Transparent,
                     ),
-                    radius = size.width * 0.65f,
                     center = Offset(size.width * 0.88f, size.height * 0.08f),
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(glass.orbBlue.copy(alpha = 0.46f), Color.Transparent),
-                        center = Offset(size.width * 0.10f, size.height * 0.34f),
-                        radius = size.width * 0.60f,
+                    radius = r1,
+                ),
+                radius = r1,
+                center = Offset(size.width * 0.88f, size.height * 0.08f),
+            )
+            val r2 = size.width * 0.68f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to glass.orbBlue.copy(alpha = 0.38f),
+                        0.45f to glass.orbBlue.copy(alpha = 0.14f),
+                        1.0f to Color.Transparent,
                     ),
-                    radius = size.width * 0.60f,
                     center = Offset(size.width * 0.10f, size.height * 0.34f),
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(glass.orbIndigo.copy(alpha = 0.40f), Color.Transparent),
-                        center = Offset(size.width * 0.76f, size.height * 0.84f),
-                        radius = size.width * 0.62f,
+                    radius = r2,
+                ),
+                radius = r2,
+                center = Offset(size.width * 0.10f, size.height * 0.34f),
+            )
+            val r3 = size.width * 0.70f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to glass.orbIndigo.copy(alpha = 0.34f),
+                        0.45f to glass.orbIndigo.copy(alpha = 0.12f),
+                        1.0f to Color.Transparent,
                     ),
-                    radius = size.width * 0.62f,
                     center = Offset(size.width * 0.76f, size.height * 0.84f),
-                )
-            }
+                    radius = r3,
+                ),
+                radius = r3,
+                center = Offset(size.width * 0.76f, size.height * 0.84f),
+            )
         }
         content()
     }
@@ -283,170 +284,6 @@ data class DockTabItem(
     val badgeCount: Int = 0,
     val testTag: String,
 )
-
-data class TopBarOverflowAction(
-    val label: String,
-    val icon: ImageVector? = null,
-    val onClick: () -> Unit,
-)
-
-@Composable
-fun WhatsApp2026TopBar(
-    title: String,
-    isBrandHome: Boolean = false,
-    subtitle: String? = null,
-    onCameraClick: (() -> Unit)? = null,
-    onSearchClick: (() -> Unit)? = null,
-    secondaryActionIcon: ImageVector? = null,
-    secondaryActionDescription: String? = null,
-    onSecondaryActionClick: (() -> Unit)? = null,
-    overflowActions: List<TopBarOverflowAction> = emptyList(),
-    extraContent: @Composable () -> Unit = {},
-) {
-    val glass = LocalWesalColors.current
-    var menuExpanded by remember { mutableStateOf(false) }
-
-    FrostedGlassSurface(
-        shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
-        containerColor = glass.glassHigh,
-        elevation = 6.dp,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.statusBarsPadding()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 62.dp)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        style = if (isBrandHome) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
-                        color = if (isBrandHome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    if (secondaryActionIcon != null && onSecondaryActionClick != null) {
-                        IconButton(
-                            onClick = onSecondaryActionClick,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("topbar_secondary_action"),
-                        ) {
-                            Icon(
-                                imageVector = secondaryActionIcon,
-                                contentDescription = secondaryActionDescription ?: "",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(23.dp),
-                            )
-                        }
-                    }
-
-                    if (onCameraClick != null) {
-                        IconButton(
-                            onClick = onCameraClick,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("topbar_camera_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CameraAlt,
-                                contentDescription = "الكاميرا",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(23.dp),
-                            )
-                        }
-                    }
-
-                    if (onSearchClick != null) {
-                        IconButton(
-                            onClick = onSearchClick,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("topbar_search_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "بحث",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(23.dp),
-                            )
-                        }
-                    }
-
-                    if (overflowActions.isNotEmpty()) {
-                        Box {
-                            IconButton(
-                                onClick = { menuExpanded = true },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("topbar_overflow_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "المزيد من الخيارات",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(23.dp),
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = menuExpanded,
-                                onDismissRequest = { menuExpanded = false },
-                                containerColor = glass.glassHigh,
-                            ) {
-                                overflowActions.forEach { action ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = action.label,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Medium,
-                                            )
-                                        },
-                                        leadingIcon = action.icon?.let { ic ->
-                                            {
-                                                Icon(
-                                                    imageVector = ic,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            }
-                                        },
-                                        onClick = {
-                                            menuExpanded = false
-                                            action.onClick()
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            extraContent()
-        }
-    }
-}
 
 @Composable
 fun FloatingGlassBottomDock(
@@ -587,12 +424,24 @@ fun WesalAvatar(
     online: Boolean = false,
     isGroup: Boolean = false,
     isSavedMessages: Boolean = false,
+    photoBase64: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val primaryColor = if (isSavedMessages) MaterialTheme.colorScheme.primary else AvatarPalette[abs(colorIndex) % AvatarPalette.size]
     val secondaryColor = if (isSavedMessages) MaterialTheme.colorScheme.secondary else AvatarPalette[(abs(colorIndex) + 3) % AvatarPalette.size]
     val initials = rememberInitials(name, isGroup)
     val glass = LocalWesalColors.current
+    val avatarBitmap by androidx.compose.runtime.produceState(
+        initialValue = if (isSavedMessages) null else MediaCompressor.getCachedBitmap(photoBase64),
+        key1 = photoBase64,
+        key2 = isSavedMessages,
+    ) {
+        value = if (isSavedMessages || photoBase64.isNullOrBlank()) {
+            null
+        } else {
+            MediaCompressor.decodeBase64ToBitmapAsync(photoBase64)
+        }
+    }
 
     val pulseScale = if (online) {
         val infiniteTransition = rememberInfiniteTransition(label = "onlinePulse")
@@ -621,12 +470,20 @@ fun WesalAvatar(
                 .border(1.5.dp, Color.White.copy(alpha = 0.78f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
+            val bmp = avatarBitmap
             if (isSavedMessages) {
                 Icon(
                     imageVector = Icons.Rounded.Bookmark,
                     contentDescription = "الرسائل المحفوظة",
                     tint = Color.White,
                     modifier = Modifier.size(size * 0.48f),
+                )
+            } else if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
             } else if (isGroup && name.isBlank()) {
                 Icon(

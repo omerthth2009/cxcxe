@@ -79,6 +79,7 @@ import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.viewmodel.SettingsViewModel
@@ -124,7 +125,7 @@ fun AccountAndBackupScreen(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
             topBar = {
-                SettingsSubScreenTopBar(title = "الحساب والنسخ الاحتياطي السحابي", onBack = onBack)
+                WesalSubScreenTopBar(title = "الحساب والنسخ الاحتياطي السحابي", onBack = onBack)
             },
         ) { innerPadding ->
             LazyColumn(
@@ -350,7 +351,7 @@ fun PrivacySecurityScreen(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
             topBar = {
-                SettingsSubScreenTopBar(title = "الخصوصية والأمان والجلسات", onBack = onBack)
+                WesalSubScreenTopBar(title = "الخصوصية والأمان والجلسات", onBack = onBack)
             },
         ) { innerPadding ->
             LazyColumn(
@@ -623,7 +624,7 @@ fun StorageAndDataScreen(
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
-            topBar = { SettingsSubScreenTopBar(title = "التخزين والبيانات", onBack = onBack) },
+            topBar = { WesalSubScreenTopBar(title = "التخزين والبيانات", onBack = onBack) },
         ) { innerPadding ->
             Column(
                 modifier = Modifier
@@ -701,7 +702,7 @@ fun AboutAndLanguageScreen(onBack: () -> Unit) {
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
-            topBar = { SettingsSubScreenTopBar(title = "اللغة وحول وصال", onBack = onBack) },
+            topBar = { WesalSubScreenTopBar(title = "اللغة وحول وصال", onBack = onBack) },
         ) { innerPadding ->
             Column(
                 modifier = Modifier
@@ -745,35 +746,6 @@ fun AboutAndLanguageScreen(onBack: () -> Unit) {
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SettingsSubScreenTopBar(
-    title: String,
-    onBack: () -> Unit,
-) {
-    val glass = LocalWesalColors.current
-    FrostedGlassSurface(
-        shape = RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp),
-        containerColor = glass.glassHigh,
-        elevation = 6.dp,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .defaultMinSize(minHeight = 64.dp)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع", modifier = Modifier.size(24.dp))
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         }
     }
 }

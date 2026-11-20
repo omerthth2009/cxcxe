@@ -8,12 +8,17 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.firestore.OperationType
 import com.example.data.firestore.handleFirestoreError
+import com.example.data.model.AppNotification
+import com.example.data.model.AppNotificationType
 import com.example.data.model.BackupRecord
+import com.example.data.model.BookmarkedMessage
 import com.example.data.model.CustomFolder
+import com.example.data.model.Message
 import com.example.data.model.PrivateUser
 import com.example.data.model.SessionRecord
 import com.example.data.model.StoryPrivacy
 import com.example.data.model.VisibilityLevel
+import com.google.firebase.Timestamp
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -94,6 +99,38 @@ class AuthRepository(
             .catch { error ->
                 if (auth.currentUser?.uid == uid) {
                     handleFirestoreError(error, OperationType.LIST, "users/$uid/sessions")
+                }
+                throw error
+            }
+
+    fun observeBookmarks(uid: String): Flow<List<BookmarkedMessage>> =
+        db.collection("users").document(uid).collection("bookmarks")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    BookmarkedMessage::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+            .catch { error ->
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(error, OperationType.LIST, "users/$uid/bookmarks")
+                }
+                throw error
+            }
+
+    fun observeUserNotifications(uid: String): Flow<List<AppNotification>> =
+        db.collection("users").document(uid).collection("notifications")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    AppNotification::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+            .catch { error ->
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(error, OperationType.LIST, "users/$uid/notifications")
                 }
                 throw error
             }
@@ -254,7 +291,13 @@ class AuthRepository(
         }
     }
 
-    suspend fun updateProfile(displayName: String, about: String, username: String = ""): Result<Unit> {
+    suspend fun updateProfile(
+        displayName: String,
+        about: String,
+        username: String = "",
+        photoBase64: String? = null,
+        clearPhoto: Boolean = false,
+    ): Result<Unit> {
         val cleanName = displayName.trim().take(60)
         val cleanAbout = about.trim().take(140)
         val cleanUsername = username.trim().lowercase().replace(Regex("[^a-z0-9_]"), "").take(32)
@@ -269,6 +312,11 @@ class AuthRepository(
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
             if (cleanUsername.isNotEmpty()) userUpdates["username"] = cleanUsername
+            if (clearPhoto) {
+                userUpdates["photoBase64"] = ""
+            } else if (!photoBase64.isNullOrBlank()) {
+                userUpdates["photoBase64"] = photoBase64.take(180_000)
+            }
             db.collection("users").document(uid).update(userUpdates).await()
 
             val dirUpdates = mutableMapOf<String, Any>(
@@ -281,6 +329,11 @@ class AuthRepository(
                 dirUpdates["username"] = cleanUsername
                 dirUpdates["searchUsername"] = cleanUsername
             }
+            if (clearPhoto) {
+                dirUpdates["photoBase64"] = ""
+            } else if (!photoBase64.isNullOrBlank()) {
+                dirUpdates["photoBase64"] = photoBase64.take(180_000)
+            }
             db.collection("directory").document(uid).update(dirUpdates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -288,6 +341,113 @@ class AuthRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "users/${auth.currentUser?.uid}")
             Result.failure(e)
+        }
+    }
+
+    suspend fun toggleBookmark(message: Message, chatTitle: String): Result<Boolean> {
+        if (message.id.isBlank() || message.chatId.isBlank()) {
+            return Result.failure(IllegalArgumentException("معرف الرسالة غير صالح"))
+        }
+        val bookmarkId = "${message.chatId}_${message.id}".replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128)
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid).collection("bookmarks").document(bookmarkId)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                docRef.delete().await()
+                Result.success(false)
+            } else {
+                val preview = when {
+                    message.text.isNotBlank() -> message.text.take(380)
+                    !message.fileName.isNullOrBlank() -> "📎 ${message.fileName}"
+                    !message.pollQuestion.isNullOrBlank() -> "📊 ${message.pollQuestion}"
+                    else -> message.type
+                }
+                docRef.set(
+                    mapOf(
+                        "messageId" to message.id.take(128),
+                        "chatId" to message.chatId.take(128),
+                        "chatTitle" to chatTitle.ifBlank { "محادثة وصال" }.take(80),
+                        "senderId" to message.senderId.take(128),
+                        "senderName" to message.senderName.ifBlank { "مستخدم وصال" }.take(60),
+                        "type" to message.resolvedType().name,
+                        "previewText" to preview,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+                Result.success(true)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/bookmarks/$bookmarkId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeBookmark(bookmarkId: String): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            db.collection("users").document(uid).collection("bookmarks").document(bookmarkId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/${auth.currentUser?.uid}/bookmarks/$bookmarkId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordNotification(
+        notificationId: String,
+        type: AppNotificationType,
+        title: String,
+        body: String,
+        chatId: String = "",
+        messageId: String = "",
+        peerId: String = "",
+        statusId: String = "",
+    ): Result<Unit> {
+        val safeId = notificationId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128)
+            .ifBlank { "notif_${System.currentTimeMillis()}" }
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid).collection("notifications").document(safeId)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                val payload = mutableMapOf<String, Any>(
+                    "type" to type.name,
+                    "title" to title.ifBlank { "وصال" }.take(80),
+                    "body" to body.take(240),
+                    "read" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+                if (chatId.isNotBlank()) payload["chatId"] = chatId.take(128)
+                if (messageId.isNotBlank()) payload["messageId"] = messageId.take(128)
+                if (peerId.isNotBlank()) payload["peerId"] = peerId.take(128)
+                if (statusId.isNotBlank()) payload["statusId"] = statusId.take(128)
+                docRef.set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.success(Unit)
+        }
+    }
+
+    suspend fun markUserNotificationRead(notificationId: String): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            db.collection("users").document(uid).collection("notifications")
+                .document(notificationId)
+                .update("read", true)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.success(Unit)
         }
     }
 
@@ -541,12 +701,16 @@ class AuthRepository(
         return try {
             val user = auth.currentUser ?: return Result.failure(IllegalStateException("لا يوجد حساب مسجل"))
             val uid = user.uid
-            // Clean backups & sessions then user docs
+            // Clean backups, sessions, bookmarks, notifications then user docs
             runCatching {
                 val backups = db.collection("users").document(uid).collection("backups").get().await()
                 backups.documents.forEach { it.reference.delete().await() }
                 val sessions = db.collection("users").document(uid).collection("sessions").get().await()
                 sessions.documents.forEach { it.reference.delete().await() }
+                val bookmarks = db.collection("users").document(uid).collection("bookmarks").get().await()
+                bookmarks.documents.forEach { it.reference.delete().await() }
+                val notifications = db.collection("users").document(uid).collection("notifications").get().await()
+                notifications.documents.forEach { it.reference.delete().await() }
                 db.collection("users").document(uid).delete().await()
                 db.collection("directory").document(uid).delete().await()
             }

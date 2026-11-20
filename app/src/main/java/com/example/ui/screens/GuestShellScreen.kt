@@ -41,7 +41,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -52,6 +51,7 @@ import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -110,7 +110,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -154,8 +153,11 @@ import com.example.ui.components.MessageContextOverlay
 import com.example.ui.components.PinnedMessageGlassBar
 import com.example.ui.components.SegmentedStatusRing
 import com.example.ui.components.TopBarOverflowAction
+import com.example.ui.components.WesalActionIconButton
 import com.example.ui.components.WesalAvatar
-import com.example.ui.components.WhatsApp2026TopBar
+import com.example.ui.components.WesalConversationHeader
+import com.example.ui.components.WesalOverflowMenuButton
+import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatDurationMillis
 import com.example.ui.theme.LocalWesalColors
@@ -229,6 +231,7 @@ fun GuestAppShell(
     var activeChatId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var guestChatSearch by remember { mutableStateOf("") }
+    var isGuestChatSearchExpanded by rememberSaveable { mutableStateOf(false) }
     var showNewLocalChatDialog by remember { mutableStateOf(false) }
     var showMediaStoryChooser by remember { mutableStateOf(false) }
     var storyPendingDelete by remember { mutableStateOf<StatusItem?>(null) }
@@ -404,12 +407,6 @@ fun GuestAppShell(
                     DockTabItem(stringResource(tabs[4].first), tabs[4].second, tabs[4].third, 0, "tab_settings"),
                 )
 
-                val topTitle = if (selectedTab == 0) {
-                    stringResource(R.string.app_name)
-                } else {
-                    stringResource(tabs[selectedTab].first)
-                }
-
                 Scaffold(
                     modifier = Modifier
                         .weight(1f)
@@ -417,28 +414,6 @@ fun GuestAppShell(
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     containerColor = Color.Transparent,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                    topBar = {
-                        WhatsApp2026TopBar(
-                            title = topTitle,
-                            isBrandHome = selectedTab == 0,
-                            subtitle = "الوضع المحلي",
-                            onCameraClick = if (selectedTab == 0 || selectedTab == 1) {
-                                {
-                                    selectedTab = 1
-                                    showMediaStoryChooser = true
-                                }
-                            } else null,
-                            overflowActions = listOf(
-                                TopBarOverflowAction("مفكرة محلية جديدة", Icons.Rounded.AddComment) {
-                                    showNewLocalChatDialog = true
-                                },
-                                TopBarOverflowAction("الإعدادات", Icons.Rounded.Settings) {
-                                    selectedTab = 4
-                                },
-                                TopBarOverflowAction("تسجيل الدخول بحساب Google", Icons.Rounded.Lock, triggerGoogleUpgrade),
-                            ),
-                        )
-                    },
                     bottomBar = {
                         if (!useRail) {
                             FloatingGlassBottomDock(
@@ -490,7 +465,6 @@ fun GuestAppShell(
                         }
                     },
                 ) { innerPadding ->
-                    val topPad = innerPadding.calculateTopPadding()
                     val bottomPad = innerPadding.calculateBottomPadding()
 
                     when (selectedTab) {
@@ -504,52 +478,27 @@ fun GuestAppShell(
                                 }
                             }
                             Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(top = topPad),
+                                modifier = Modifier.fillMaxSize(),
                             ) {
-                                // Search capsule
-                                FrostedGlassSurface(
-                                    shape = RoundedCornerShape(26.dp),
-                                    containerColor = glass.glassHigh,
-                                    elevation = 4.dp,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                                        .height(52.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(horizontal = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                                            if (guestChatSearch.isEmpty()) {
-                                                Text(
-                                                    text = stringResource(R.string.search_chats_hint),
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                            BasicTextField(
-                                                value = guestChatSearch,
-                                                onValueChange = { guestChatSearch = it },
-                                                singleLine = true,
-                                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                                modifier = Modifier.fillMaxWidth(),
-                                            )
-                                        }
-                                        if (guestChatSearch.isNotEmpty()) {
-                                            IconButton(onClick = { guestChatSearch = "" }, modifier = Modifier.size(40.dp)) {
-                                                Icon(Icons.Rounded.Close, contentDescription = "مسح", modifier = Modifier.size(20.dp))
-                                            }
-                                        }
-                                    }
-                                }
+                                WesalSectionTopBar(
+                                    title = stringResource(R.string.app_name),
+                                    isBrandTitle = true,
+                                    titleBadge = "الوضع المحلي",
+                                    searchEnabled = true,
+                                    isSearchExpanded = isGuestChatSearchExpanded,
+                                    onSearchExpandedChange = { isGuestChatSearchExpanded = it },
+                                    searchQuery = guestChatSearch,
+                                    onSearchQueryChange = { guestChatSearch = it },
+                                    searchPlaceholder = stringResource(R.string.search_chats_hint),
+                                    searchTestTag = "guest_chats_search_input",
+                                    overflowActions = listOf(
+                                        TopBarOverflowAction("مفكرة محلية جديدة", Icons.Rounded.AddComment) {
+                                            showNewLocalChatDialog = true
+                                        },
+                                        TopBarOverflowAction("تسجيل الدخول بحساب Google", Icons.Rounded.Lock, onClick = triggerGoogleUpgrade),
+                                    ),
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
 
                                 if (filteredLocal.isEmpty()) {
                                     Box(
@@ -630,18 +579,33 @@ fun GuestAppShell(
                             }
                         }
 
-                        1 -> LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = topPad),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 12.dp,
-                                bottom = bottomPad + 92.dp,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
+                        1 -> Column(modifier = Modifier.fillMaxSize()) {
+                            WesalSectionTopBar(
+                                title = stringResource(R.string.tab_status),
+                                titleBadge = "محلي",
+                                actions = {
+                                    WesalActionIconButton(
+                                        icon = Icons.Rounded.AddCircleOutline,
+                                        contentDescription = "إضافة قصة",
+                                        onClick = { showMediaStoryChooser = true },
+                                    )
+                                },
+                                overflowActions = listOf(
+                                    TopBarOverflowAction("تسجيل الدخول بحساب Google", Icons.Rounded.Lock, onClick = triggerGoogleUpgrade),
+                                ),
+                            )
+                            LazyColumn(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 12.dp,
+                                    bottom = bottomPad + 92.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
                             item {
                                 LazyRow(
                                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -803,21 +767,36 @@ fun GuestAppShell(
                                 }
                             }
                         }
+                        }
 
                         2 -> {
                             val localGroups = localChats.filter { it.resolvedType() == ChatType.GROUP }
-                            LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(top = topPad),
-                                contentPadding = PaddingValues(
-                                    start = 16.dp,
-                                    end = 16.dp,
-                                    top = 12.dp,
-                                    bottom = bottomPad + 88.dp,
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                WesalSectionTopBar(
+                                    title = stringResource(R.string.tab_communities),
+                                    actions = {
+                                        WesalActionIconButton(
+                                            icon = Icons.Rounded.GroupAdd,
+                                            contentDescription = "مجموعة محلية جديدة",
+                                            onClick = { showNewLocalChatDialog = true },
+                                        )
+                                    },
+                                    overflowActions = listOf(
+                                        TopBarOverflowAction("تسجيل الدخول بحساب Google", Icons.Rounded.Lock, onClick = triggerGoogleUpgrade),
+                                    ),
+                                )
+                                LazyColumn(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth(),
+                                    contentPadding = PaddingValues(
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        top = 12.dp,
+                                        bottom = bottomPad + 88.dp,
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
                                 if (localGroups.isNotEmpty()) {
                                     items(localGroups, key = { it.id }) { grp ->
                                         FrostedGlassSurface(
@@ -853,36 +832,47 @@ fun GuestAppShell(
                                     )
                                 }
                             }
+                            }
                         }
 
-                        3 -> Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = topPad, bottom = bottomPad),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            EmptyStatePanel(
-                                icon = Icons.Rounded.Call,
-                                title = stringResource(R.string.empty_calls_title),
-                                subtitle = "تتطلب المكالمات الصوتية والمرئية المباشرة تسجيل الدخول بحساب Google.",
-                                actionLabel = stringResource(R.string.sign_in_with_google),
-                                actionIcon = Icons.Rounded.Lock,
-                                onActionClick = triggerGoogleUpgrade,
+                        3 -> Column(modifier = Modifier.fillMaxSize()) {
+                            WesalSectionTopBar(title = stringResource(R.string.tab_calls))
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .padding(bottom = bottomPad),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                EmptyStatePanel(
+                                    icon = Icons.Rounded.Call,
+                                    title = stringResource(R.string.empty_calls_title),
+                                    subtitle = "تتطلب المكالمات الصوتية والمرئية المباشرة تسجيل الدخول بحساب Google.",
+                                    actionLabel = stringResource(R.string.sign_in_with_google),
+                                    actionIcon = Icons.Rounded.Lock,
+                                    onActionClick = triggerGoogleUpgrade,
+                                )
+                            }
+                        }
+
+                        4 -> Column(modifier = Modifier.fillMaxSize()) {
+                            WesalSectionTopBar(
+                                title = stringResource(R.string.tab_settings),
+                                onBack = { selectedTab = 0 },
                             )
-                        }
-
-                        4 -> Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .padding(
-                                    start = 16.dp,
-                                    end = 16.dp,
-                                    top = topPad + 12.dp,
-                                    bottom = bottomPad + 24.dp,
-                                ),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        top = 12.dp,
+                                        bottom = bottomPad + 24.dp,
+                                    ),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
                             FrostedGlassSurface(
                                 shape = RoundedCornerShape(26.dp),
                                 containerColor = glass.glassHigh,
@@ -1050,6 +1040,7 @@ fun GuestAppShell(
                                 Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("العودة إلى شاشة الدخول", style = MaterialTheme.typography.labelLarge)
+                            }
                             }
                         }
                     }
@@ -1334,88 +1325,40 @@ private fun GuestChatRoom(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = Color.Transparent,
         topBar = {
-            FrostedGlassSurface(
-                shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
-                containerColor = glass.glassHigh,
-                elevation = 8.dp,
-            ) {
-                Column(modifier = Modifier.statusBarsPadding()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع", modifier = Modifier.size(24.dp))
-                        }
-                        WesalAvatar(
-                            name = chat.title,
-                            size = 42.dp,
-                            isSavedMessages = chat.id == "guest_saved",
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(chat.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("مساحة محلية تفاعلية", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                        }
-                        IconButton(
-                            onClick = {
+            WesalConversationHeader(
+                isSelectionMode = false,
+                isSearchExpanded = showSearchBar,
+                searchQuery = inChatQuery,
+                onSearchQueryChange = { inChatQuery = it },
+                onCollapseSearch = { showSearchBar = false },
+                selectionContent = {},
+                normalContent = {
+                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع", modifier = Modifier.size(23.dp))
+                    }
+                    WesalAvatar(
+                        name = chat.title,
+                        size = 42.dp,
+                        isSavedMessages = chat.id == "guest_saved",
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(chat.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("مساحة محلية تفاعلية", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    WesalOverflowMenuButton(
+                        actions = listOf(
+                            TopBarOverflowAction(
+                                label = if (showSearchBar) "إغلاق البحث" else "بحث في المحادثة",
+                                icon = Icons.Rounded.Search,
+                            ) {
                                 showSearchBar = !showSearchBar
                                 if (!showSearchBar) inChatQuery = ""
                             },
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
-                                contentDescription = "بحث في المحادثة",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
-                    }
-
-                    AnimatedVisibility(visible = showSearchBar) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            FrostedGlassSurface(
-                                shape = RoundedCornerShape(18.dp),
-                                containerColor = glass.glassMedium,
-                                elevation = 0.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                                        if (inChatQuery.isEmpty()) {
-                                            Text("بحث في الرسائل…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        BasicTextField(
-                                            value = inChatQuery,
-                                            onValueChange = { inChatQuery = it },
-                                            singleLine = true,
-                                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
+                        ),
+                    )
+                },
+                extraBannerContent = {
                     AnimatedVisibility(visible = !chat.pinnedMessagePreview.isNullOrBlank()) {
                         PinnedMessageGlassBar(
                             preview = chat.pinnedMessagePreview.orEmpty(),
@@ -1428,8 +1371,8 @@ private fun GuestChatRoom(
                             onUnpin = onUnpin,
                         )
                     }
-                }
-            }
+                },
+            )
         },
     ) { innerPadding ->
         Box(

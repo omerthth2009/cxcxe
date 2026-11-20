@@ -7,12 +7,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,7 +21,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,7 +28,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -56,13 +52,10 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -71,7 +64,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -109,6 +101,7 @@ import com.example.data.media.MediaCompressor
 import com.example.data.media.VoiceNoteManager
 import com.example.data.model.CallType
 import com.example.data.model.ChatType
+import com.example.data.model.DirectoryUser
 import com.example.data.model.Message
 import com.example.data.model.UiState
 import com.example.ui.components.AnimatedTypingDots
@@ -125,8 +118,11 @@ import com.example.ui.components.GlassRecordingBar
 import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.MessageContextOverlay
 import com.example.ui.components.PinnedMessageGlassBar
+import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.UnreadMessagesDivider
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalConversationHeader
+import com.example.ui.components.WesalOverflowMenuButton
 import com.example.ui.components.formatDateSeparator
 import com.example.ui.components.formatLastSeen
 import com.example.ui.theme.LocalWesalColors
@@ -139,6 +135,7 @@ import java.util.Calendar
 @Composable
 fun ChatRoomScreen(
     viewModel: ChatRoomViewModel,
+    focusMessageId: String = "",
     onBack: () -> Unit,
     onStartCall: (String) -> Unit,
     onOpenContactInfo: (String) -> Unit,
@@ -158,6 +155,10 @@ fun ChatRoomScreen(
     val selectedMessageIds by viewModel.selectedMessageIds.collectAsStateWithLifecycle()
     val allUserChats by viewModel.allUserChats.collectAsStateWithLifecycle()
     val directoryUsers by viewModel.directoryUsers.collectAsStateWithLifecycle()
+    val directoryMap by viewModel.directoryMap.collectAsStateWithLifecycle()
+    val visibleMessageLimit by viewModel.visibleMessageLimit.collectAsStateWithLifecycle()
+    val initialDraft by viewModel.initialDraft.collectAsStateWithLifecycle()
+    val bookmarkedMessageIds by viewModel.bookmarkedMessageIds.collectAsStateWithLifecycle()
     val profile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
 
     val voiceManager = remember(context) { VoiceNoteManager(context.applicationContext) }
@@ -174,6 +175,7 @@ fun ChatRoomScreen(
     }
 
     var inputText by remember { mutableStateOf("") }
+    var draftLoaded by remember(viewModel.chatId) { mutableStateOf(false) }
     var showEmojiDrawer by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var showPollSheet by remember { mutableStateOf(false) }
@@ -184,10 +186,29 @@ fun ChatRoomScreen(
     var fullscreenImageBase64 by remember { mutableStateOf<String?>(null) }
     var fullscreenVideoMessage by remember { mutableStateOf<Message?>(null) }
     var highlightedMessageId by remember { mutableStateOf<String?>(null) }
-    var showTopOverflowMenu by remember { mutableStateOf(false) }
+    var groupCallPickerType by remember { mutableStateOf<CallType?>(null) }
 
     val listState = rememberLazyListState()
     val selectionMode = selectedMessageIds.isNotEmpty()
+
+    BackHandler(enabled = showInChatSearch || selectionMode) {
+        if (selectionMode) {
+            viewModel.clearSelection()
+        } else {
+            showInChatSearch = false
+            inChatQuery = ""
+        }
+    }
+
+    LaunchedEffect(initialDraft) {
+        val draft = initialDraft
+        if (!draftLoaded && draft != null) {
+            draftLoaded = true
+            if (draft.isNotEmpty() && inputText.isEmpty() && editingMessage == null) {
+                inputText = draft
+            }
+        }
+    }
 
     LaunchedEffect(editingMessage?.id) {
         editingMessage?.let {
@@ -210,23 +231,49 @@ fun ChatRoomScreen(
     }
 
     val rawMessages = (messagesState as? UiState.Success)?.data ?: emptyList()
-    val displayedMessages = remember(rawMessages, showInChatSearch, inChatQuery) {
-        if (!showInChatSearch || inChatQuery.isBlank()) rawMessages
+    val windowedMessages = remember(rawMessages, visibleMessageLimit) {
+        if (rawMessages.size <= visibleMessageLimit) rawMessages
+        else rawMessages.takeLast(visibleMessageLimit)
+    }
+    val hasOlderMessages = rawMessages.size > windowedMessages.size
+
+    val displayedMessages = remember(windowedMessages, rawMessages, showInChatSearch, inChatQuery) {
+        if (!showInChatSearch || inChatQuery.isBlank()) windowedMessages
         else rawMessages.filter {
             !it.deleted && (it.text.contains(inChatQuery, ignoreCase = true) ||
                 (it.fileName?.contains(inChatQuery, ignoreCase = true) == true))
         }
     }
 
+    var focusHandled by remember(focusMessageId) { mutableStateOf(focusMessageId.isBlank()) }
+    LaunchedEffect(focusMessageId, rawMessages, displayedMessages.size) {
+        if (focusMessageId.isNotBlank() && rawMessages.isNotEmpty() && !focusHandled) {
+            viewModel.ensureMessageVisible(rawMessages, focusMessageId)
+            val idx = displayedMessages.indexOfFirst { it.id == focusMessageId }
+            if (idx >= 0) {
+                focusHandled = true
+                val offset = if (hasOlderMessages && !showInChatSearch) 1 else 0
+                listState.animateScrollToItem(idx + offset)
+                highlightedMessageId = focusMessageId
+                delay(1800L)
+                highlightedMessageId = null
+            }
+        }
+    }
+
     var firstUnreadId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(rawMessages.size) {
+    var lastTailId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(rawMessages.lastOrNull()?.id, rawMessages.size) {
         if (firstUnreadId == null && rawMessages.isNotEmpty()) {
             firstUnreadId = rawMessages.firstOrNull {
                 it.senderId != viewModel.currentUserId && viewModel.currentUserId !in it.readBy
             }?.id
         }
-        if (rawMessages.isNotEmpty() && !showInChatSearch) {
-            listState.animateScrollToItem(rawMessages.lastIndex)
+        val tailId = displayedMessages.lastOrNull()?.id
+        if (displayedMessages.isNotEmpty() && !showInChatSearch && focusHandled && tailId != lastTailId) {
+            lastTailId = tailId
+            val offset = if (hasOlderMessages) 1 else 0
+            listState.animateScrollToItem(displayedMessages.lastIndex + offset)
         }
     }
 
@@ -323,7 +370,7 @@ fun ChatRoomScreen(
     }
 
     val chat = (chatState as? UiState.Success)?.data
-    val title = chat?.displayTitle(viewModel.currentUserId) ?: "المحادثة"
+    val title = chat?.displayTitle(viewModel.currentUserId, directoryMap) ?: "المحادثة"
     val chatType = chat?.resolvedType() ?: ChatType.DIRECT
     val isGroup = chatType == ChatType.GROUP
     val isChannel = chatType == ChatType.CHANNEL
@@ -334,17 +381,19 @@ fun ChatRoomScreen(
     val isAdminUser = chat != null && viewModel.currentUserId in chat.adminIds
     val isCurrentChatMuted = viewModel.chatId in (profile?.mutedChatIds ?: emptyList())
     val peerId = chat?.peerId(viewModel.currentUserId)
-    val peerDirUser = remember(peerId, directoryUsers) {
-        peerId?.let { id -> directoryUsers.firstOrNull { it.uid == id } }
+    val peerDirUser = remember(peerId, directoryMap) {
+        peerId?.let { id -> directoryMap[id] }
     }
     val isPeerBlocked = peerId != null && peerId in (profile?.blockedUserIds ?: emptyList())
-    val typingNames = chat?.activeTypingNames(viewModel.currentUserId) ?: emptyList()
+    val typingNames = chat?.activeTypingNames(viewModel.currentUserId, directoryMap = directoryMap) ?: emptyList()
 
     val scrollToMessage: (String) -> Unit = { targetId ->
+        viewModel.ensureMessageVisible(rawMessages, targetId)
         val idx = displayedMessages.indexOfFirst { it.id == targetId }
         if (idx >= 0) {
             scope.launch {
-                listState.animateScrollToItem(idx)
+                val offset = if (hasOlderMessages && !showInChatSearch) 1 else 0
+                listState.animateScrollToItem(idx + offset)
                 highlightedMessageId = targetId
                 delay(1400L)
                 highlightedMessageId = null
@@ -357,308 +406,238 @@ fun ChatRoomScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = Color.Transparent,
         topBar = {
-            FrostedGlassSurface(
-                shape = RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp),
-                containerColor = glass.glassHigh,
-                elevation = 8.dp,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.statusBarsPadding()) {
-                    if (selectionMode) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 64.dp)
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+            val overflowMenuActions = buildList {
+                add(
+                    TopBarOverflowAction(
+                        label = if (showInChatSearch) "إغلاق البحث" else "بحث في المحادثة",
+                        icon = Icons.Rounded.Search,
+                    ) {
+                        showInChatSearch = !showInChatSearch
+                        if (!showInChatSearch) inChatQuery = ""
+                    }
+                )
+                if (chat != null && !isSavedMessages) {
+                    add(
+                        TopBarOverflowAction(
+                            label = when {
+                                isChannel -> "معلومات القناة"
+                                isGroup -> "معلومات المجموعة"
+                                else -> "عرض جهة الاتصال"
+                            },
+                            icon = Icons.Rounded.Info,
                         ) {
-                            IconButton(onClick = { viewModel.clearSelection() }, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Rounded.Close, contentDescription = "إلغاء التحديد", modifier = Modifier.size(24.dp))
+                            if (isGroupOrChannel) onOpenGroupInfo(chat.id)
+                            else if (peerId != null) onOpenContactInfo(peerId)
+                        }
+                    )
+                }
+                if (chat != null) {
+                    add(
+                        TopBarOverflowAction(
+                            label = if (isCurrentChatMuted) "تفعيل الإشعارات" else "كتم الإشعارات",
+                            icon = if (isCurrentChatMuted) Icons.Rounded.NotificationsActive else Icons.AutoMirrored.Rounded.VolumeOff,
+                        ) {
+                            viewModel.toggleMuteCurrentChat()
+                        }
+                    )
+                }
+                if (!isGroupOrChannel && !isSavedMessages && peerId != null) {
+                    add(
+                        TopBarOverflowAction(
+                            label = if (isPeerBlocked) "إلغاء حظر المستخدم" else "حظر المستخدم",
+                            icon = Icons.Rounded.Block,
+                            isDestructive = true,
+                        ) {
+                            viewModel.toggleBlockPeer(peerId)
+                        }
+                    )
+                }
+            }
+
+            WesalConversationHeader(
+                isSelectionMode = selectionMode,
+                isSearchExpanded = showInChatSearch,
+                searchQuery = inChatQuery,
+                onSearchQueryChange = { inChatQuery = it },
+                onCollapseSearch = { showInChatSearch = false },
+                selectionContent = {
+                    IconButton(onClick = { viewModel.clearSelection() }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "إلغاء التحديد", modifier = Modifier.size(23.dp))
+                    }
+                    Text(
+                        text = "${selectedMessageIds.size} محدد",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val selectedMsgs = rawMessages.filter { it.id in selectedMessageIds }
+                    IconButton(
+                        onClick = {
+                            val combined = selectedMsgs.filter { it.text.isNotBlank() && !it.deleted }
+                                .joinToString("\n") { it.text }
+                            if (combined.isNotBlank()) {
+                                clipboard.setText(AnnotatedString(combined))
+                                scope.launch { snackbarHostState.showSnackbar("تم نسخ المحدد") }
                             }
+                            viewModel.clearSelection()
+                        },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "نسخ", modifier = Modifier.size(22.dp))
+                    }
+                    IconButton(
+                        onClick = { messagesToForward = selectedMsgs },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Forward, contentDescription = "إعادة توجيه", modifier = Modifier.size(22.dp))
+                    }
+                    if (selectedMsgs.any { it.senderId == viewModel.currentUserId && !it.deleted }) {
+                        IconButton(
+                            onClick = { viewModel.deleteSelectedMessages(rawMessages) },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Delete,
+                                contentDescription = "حذف",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                },
+                normalContent = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("chat_back_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "رجوع",
+                            modifier = Modifier.size(23.dp),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(enabled = chat != null && !isSavedMessages) {
+                                if (chat != null && !isSavedMessages) {
+                                    if (isGroupOrChannel) onOpenGroupInfo(chat.id)
+                                    else if (peerId != null) onOpenContactInfo(peerId)
+                                }
+                            }
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isChannel) {
+                            GlassIconContainer(
+                                icon = Icons.Rounded.Campaign,
+                                containerSize = 42.dp,
+                                iconSize = 22.dp,
+                                shape = CircleShape,
+                            )
+                        } else {
+                            WesalAvatar(
+                                name = title,
+                                size = 42.dp,
+                                online = !isGroup && !isSavedMessages && peerDirUser?.online == true && peerDirUser.showOnlineStatus,
+                                isGroup = isGroup,
+                                isSavedMessages = isSavedMessages,
+                                photoBase64 = if (!isGroup && !isSavedMessages) peerDirUser?.visiblePhotoBase64() else null,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${selectedMessageIds.size} محدد",
+                                text = title,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            val selectedMsgs = rawMessages.filter { it.id in selectedMessageIds }
-                            IconButton(
-                                onClick = {
-                                    val combined = selectedMsgs.filter { it.text.isNotBlank() && !it.deleted }
-                                        .joinToString("\n") { it.text }
-                                    if (combined.isNotBlank()) {
-                                        clipboard.setText(AnnotatedString(combined))
-                                        scope.launch { snackbarHostState.showSnackbar("تم نسخ المحدد") }
-                                    }
-                                    viewModel.clearSelection()
-                                },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "نسخ", modifier = Modifier.size(22.dp))
-                            }
-                            IconButton(
-                                onClick = { messagesToForward = selectedMsgs },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.Forward, contentDescription = "إعادة توجيه", modifier = Modifier.size(22.dp))
-                            }
-                            if (selectedMsgs.any { it.senderId == viewModel.currentUserId && !it.deleted }) {
-                                IconButton(
-                                    onClick = { viewModel.deleteSelectedMessages(rawMessages) },
-                                    modifier = Modifier.size(48.dp),
+                            if (typingNames.isNotEmpty() && !isChannel) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.Delete,
-                                        contentDescription = "حذف",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 66.dp)
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            IconButton(
-                                onClick = onBack,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("chat_back_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "رجوع",
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable {
-                                        if (chat != null && !isSavedMessages) {
-                                            if (isGroupOrChannel) onOpenGroupInfo(chat.id)
-                                            else if (peerId != null) onOpenContactInfo(peerId)
-                                        }
-                                    }
-                                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (isChannel) {
-                                    GlassIconContainer(
-                                        icon = Icons.Rounded.Campaign,
-                                        containerSize = 46.dp,
-                                        iconSize = 24.dp,
-                                        shape = CircleShape,
-                                    )
-                                } else {
-                                    WesalAvatar(
-                                        name = title,
-                                        size = 46.dp,
-                                        online = !isGroup && !isSavedMessages && peerDirUser?.online == true && peerDirUser.showOnlineStatus,
-                                        isGroup = isGroup,
-                                        isSavedMessages = isSavedMessages,
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
+                                    AnimatedTypingDots(color = MaterialTheme.colorScheme.primary)
                                     Text(
-                                        text = title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
+                                        text = if (isGroup) "${typingNames.first()} يكتب…" else "يكتب الآن…",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            } else {
+                                val subtitle = when {
+                                    chat == null -> ""
+                                    isSavedMessages -> "مفكرتك السحابية الخاصة"
+                                    isChannel -> "${chat.effectiveMemberCount()} مشترك • قناة"
+                                    isGroup -> "${chat.participantIds.size} أعضاء"
+                                    peerDirUser != null && peerDirUser.showOnlineStatus -> formatLastSeen(peerDirUser.online, peerDirUser.lastSeenAt)
+                                    else -> "متصل عبر وصال"
+                                }
+                                if (subtitle.isNotEmpty()) {
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (!isGroupOrChannel && peerDirUser?.online == true && peerDirUser.showOnlineStatus) glass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (typingNames.isNotEmpty() && !isChannel) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        ) {
-                                            AnimatedTypingDots(color = MaterialTheme.colorScheme.primary)
-                                            Text(
-                                                text = if (isGroup) "${typingNames.first()} يكتب…" else "يكتب الآن…",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.primary,
-                                            )
-                                        }
-                                    } else {
-                                        val subtitle = when {
-                                            chat == null -> ""
-                                            isSavedMessages -> "مفكرتك السحابية الخاصة"
-                                            isChannel -> "${chat.effectiveMemberCount()} مشترك • قناة"
-                                            isGroup -> "${chat.participantIds.size} أعضاء • انقر للتفاصيل"
-                                            peerDirUser != null && peerDirUser.showOnlineStatus -> formatLastSeen(peerDirUser.online, peerDirUser.lastSeenAt)
-                                            else -> "متصل عبر وصال"
-                                        }
-                                        if (subtitle.isNotEmpty()) {
-                                            Text(
-                                                text = subtitle,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = if (!isGroupOrChannel && peerDirUser?.online == true && peerDirUser.showOnlineStatus) glass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                if (!isGroupOrChannel && !isSavedMessages && chat != null) {
-                                    IconButton(
-                                        onClick = { viewModel.initiateCall(CallType.VIDEO, onStartCall) },
-                                        modifier = Modifier
-                                            .size(46.dp)
-                                            .testTag("start_video_call_button"),
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Videocam,
-                                            contentDescription = "مكالمة مرئية",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(23.dp),
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { viewModel.initiateCall(CallType.AUDIO, onStartCall) },
-                                        modifier = Modifier
-                                            .size(46.dp)
-                                            .testTag("start_audio_call_button"),
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Call,
-                                            contentDescription = "مكالمة صوتية",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(22.dp),
-                                        )
-                                    }
-                                }
-
-                                Box {
-                                    IconButton(
-                                        onClick = { showTopOverflowMenu = true },
-                                        modifier = Modifier
-                                            .size(46.dp)
-                                            .testTag("chat_overflow_button"),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MoreVert,
-                                            contentDescription = "المزيد من الخيارات",
-                                            tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(23.dp),
-                                        )
-                                    }
-                                    DropdownMenu(
-                                        expanded = showTopOverflowMenu,
-                                        onDismissRequest = { showTopOverflowMenu = false },
-                                        containerColor = glass.glassHigh,
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text(if (showInChatSearch) "إغلاق البحث" else "بحث في المحادثة") },
-                                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                                            onClick = {
-                                                showTopOverflowMenu = false
-                                                showInChatSearch = !showInChatSearch
-                                                if (!showInChatSearch) inChatQuery = ""
-                                            },
-                                        )
-                                        if (chat != null && !isSavedMessages) {
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        when {
-                                                            isChannel -> "معلومات القناة"
-                                                            isGroup -> "معلومات المجموعة"
-                                                            else -> "عرض جهة الاتصال"
-                                                        }
-                                                    )
-                                                },
-                                                leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
-                                                onClick = {
-                                                    showTopOverflowMenu = false
-                                                    if (isGroupOrChannel) onOpenGroupInfo(chat.id)
-                                                    else if (peerId != null) onOpenContactInfo(peerId)
-                                                },
-                                            )
-                                        }
-                                        if (chat != null) {
-                                            DropdownMenuItem(
-                                                text = { Text(if (isCurrentChatMuted) "تفعيل الإشعارات" else "كتم الإشعارات") },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        if (isCurrentChatMuted) Icons.Rounded.NotificationsActive else Icons.AutoMirrored.Rounded.VolumeOff,
-                                                        contentDescription = null,
-                                                    )
-                                                },
-                                                onClick = {
-                                                    showTopOverflowMenu = false
-                                                    viewModel.toggleMuteCurrentChat()
-                                                },
-                                            )
-                                        }
-                                        if (!isGroupOrChannel && !isSavedMessages && peerId != null) {
-                                            DropdownMenuItem(
-                                                text = { Text(if (isPeerBlocked) "إلغاء حظر المستخدم" else "حظر المستخدم", color = MaterialTheme.colorScheme.error) },
-                                                leadingIcon = { Icon(Icons.Rounded.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                                                onClick = {
-                                                    showTopOverflowMenu = false
-                                                    viewModel.toggleBlockPeer(peerId)
-                                                },
-                                            )
-                                        }
-                                    }
                                 }
                             }
                         }
                     }
 
-                    // Inline In-Chat Search Bar
-                    AnimatedVisibility(
-                        visible = showInChatSearch,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut(),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
-                        Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
-                            FrostedGlassSurface(
-                                shape = RoundedCornerShape(18.dp),
-                                containerColor = glass.glassLow,
-                                elevation = 0.dp,
+                        if (chat != null && !isSavedMessages && !isChannel && (isGroup || !isPeerBlocked)) {
+                            IconButton(
+                                onClick = {
+                                    if (isGroup) groupCallPickerType = CallType.VIDEO
+                                    else viewModel.initiateCall(CallType.VIDEO, onStartCall)
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("start_video_call_button"),
                             ) {
-                                OutlinedTextField(
-                                    value = inChatQuery,
-                                    onValueChange = { inChatQuery = it },
-                                    placeholder = { Text("ابحث داخل هذه المحادثة…") },
-                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                                    trailingIcon = {
-                                        IconButton(onClick = {
-                                            inChatQuery = ""
-                                            showInChatSearch = false
-                                        }) {
-                                            Icon(Icons.Rounded.Close, contentDescription = "إغلاق البحث")
-                                        }
-                                    },
-                                    singleLine = true,
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = Color.Transparent,
-                                        unfocusedContainerColor = Color.Transparent,
-                                        focusedBorderColor = Color.Transparent,
-                                        unfocusedBorderColor = Color.Transparent,
-                                    ),
-                                    modifier = Modifier.fillMaxWidth(),
+                                Icon(
+                                    Icons.Rounded.Videocam,
+                                    contentDescription = "مكالمة مرئية",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (isGroup) groupCallPickerType = CallType.AUDIO
+                                    else viewModel.initiateCall(CallType.AUDIO, onStartCall)
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("start_audio_call_button"),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Call,
+                                    contentDescription = "مكالمة صوتية",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(21.dp),
                                 )
                             }
                         }
-                    }
 
-                    // Pinned message bar
+                        WesalOverflowMenuButton(
+                            actions = overflowMenuActions,
+                            buttonTestTag = "chat_overflow_button",
+                        )
+                    }
+                },
+                extraBannerContent = {
                     val pinnedId = chat?.pinnedMessageId
                     val pinnedPreview = chat?.pinnedMessagePreview
                     AnimatedVisibility(visible = !pinnedId.isNullOrBlank() && !pinnedPreview.isNullOrBlank()) {
@@ -670,8 +649,8 @@ fun ChatRoomScreen(
                             )
                         }
                     }
-                }
-            }
+                },
+            )
         },
     ) { innerPadding ->
         Box(
@@ -722,6 +701,31 @@ fun ChatRoomScreen(
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
+                                    if (hasOlderMessages && !showInChatSearch) {
+                                        item(key = "load_older_messages") {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(bottom = 6.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                FrostedGlassSurface(
+                                                    shape = RoundedCornerShape(18.dp),
+                                                    containerColor = glass.glassHigh,
+                                                    elevation = 3.dp,
+                                                    onClick = { viewModel.loadOlderMessages() },
+                                                ) {
+                                                    Text(
+                                                        text = "تحميل رسائل أقدم (${rawMessages.size - windowedMessages.size})",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     itemsIndexed(displayedMessages, key = { _, msg -> msg.id }) { index, message ->
                                         val prev = displayedMessages.getOrNull(index - 1)
                                         val showDateHeader = prev == null || !isSameDay(prev, message)
@@ -953,6 +957,7 @@ fun ChatRoomScreen(
                             inputText = it
                             if (editingMessage == null) {
                                 viewModel.onComposerTextChanged(it)
+                                viewModel.saveDraft(it)
                             }
                         },
                         replyingTo = replyingTo,
@@ -1080,12 +1085,86 @@ fun ChatRoomScreen(
         }
     }
 
+    val chosenGroupCallType = groupCallPickerType
+    if (chosenGroupCallType != null && chat != null) {
+        val groupMembers = remember(chat.participantIds, directoryMap) {
+            chat.participantIds
+                .filter { it != viewModel.currentUserId }
+                .mapNotNull { id -> directoryMap[id] ?: DirectoryUser(uid = id, displayName = "عضو") }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { groupCallPickerType = null },
+            containerColor = glass.glassHigh,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = if (chosenGroupCallType == CallType.VIDEO) "مكالمة مرئية مع عضو" else "مكالمة صوتية مع عضو",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (groupMembers.isEmpty()) {
+                    EmptyStatePanel(
+                        icon = Icons.Rounded.Call,
+                        title = "لا يوجد أعضاء آخرون",
+                        subtitle = "أضف أعضاء إلى المجموعة لتتمكن من الاتصال بهم",
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.height(260.dp)) {
+                        items(groupMembers, key = { it.uid }) { member ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        groupCallPickerType = null
+                                        viewModel.initiateCallForPeer(member, chosenGroupCallType, onStartCall)
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                WesalAvatar(
+                                    name = member.displayName,
+                                    colorIndex = member.avatarColorIndex.toInt(),
+                                    size = 44.dp,
+                                    online = member.online && member.showOnlineStatus,
+                                    photoBase64 = member.visiblePhotoBase64(),
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = member.displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = if (chosenGroupCallType == CallType.VIDEO) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+        }
+    }
+
     val ctxMsg = overlayMessage
     if (ctxMsg != null) {
         MessageContextOverlay(
             message = ctxMsg,
             currentUserId = viewModel.currentUserId,
             isPinned = chat?.pinnedMessageId == ctxMsg.id,
+            isBookmarked = ctxMsg.id in bookmarkedMessageIds,
             onReact = { emoji ->
                 viewModel.toggleReaction(ctxMsg, emoji)
                 overlayMessage = null
@@ -1112,6 +1191,10 @@ fun ChatRoomScreen(
                 else viewModel.pinMessage(ctxMsg)
                 overlayMessage = null
             },
+            onBookmarkToggle = {
+                viewModel.toggleBookmark(ctxMsg)
+                overlayMessage = null
+            },
             onSelect = {
                 viewModel.toggleMessageSelection(ctxMsg.id)
                 overlayMessage = null
@@ -1132,9 +1215,9 @@ fun ChatRoomScreen(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         ) {
             var forwardFilter by remember { mutableStateOf("") }
-            val filteredTargets = remember(allUserChats, forwardFilter) {
+            val filteredTargets = remember(allUserChats, forwardFilter, directoryMap) {
                 allUserChats.filter {
-                    forwardFilter.isBlank() || it.displayTitle(viewModel.currentUserId).contains(forwardFilter, ignoreCase = true)
+                    forwardFilter.isBlank() || it.displayTitle(viewModel.currentUserId, directoryMap).contains(forwardFilter, ignoreCase = true)
                 }
             }
             Column(
@@ -1157,6 +1240,8 @@ fun ChatRoomScreen(
                 LazyColumn(modifier = Modifier.height(320.dp)) {
                     items(filteredTargets, key = { it.id }) { targetChat ->
                         val isSelf = targetChat.resolvedType() == ChatType.DIRECT && targetChat.participantIds.size <= 1
+                        val targetPeerPhoto = targetChat.peerId(viewModel.currentUserId)?.let { directoryMap[it]?.visiblePhotoBase64() }
+                        val targetTitle = targetChat.displayTitle(viewModel.currentUserId, directoryMap)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1169,14 +1254,15 @@ fun ChatRoomScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             WesalAvatar(
-                                name = targetChat.displayTitle(viewModel.currentUserId),
+                                name = targetTitle,
                                 size = 46.dp,
                                 isGroup = targetChat.resolvedType() != ChatType.DIRECT,
                                 isSavedMessages = isSelf,
+                                photoBase64 = if (!isSelf && targetChat.resolvedType() == ChatType.DIRECT) targetPeerPhoto else null,
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
-                                text = targetChat.displayTitle(viewModel.currentUserId),
+                                text = targetTitle,
                                 style = MaterialTheme.typography.titleMedium,
                             )
                         }

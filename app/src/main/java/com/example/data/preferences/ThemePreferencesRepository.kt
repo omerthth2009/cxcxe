@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.ui.theme.WallpaperPreset
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +24,21 @@ class ThemePreferencesRepository(private val context: Context) {
     private val autoBackupEnabledKey = booleanPreferencesKey("auto_backup_enabled")
     private val lastBackupMillisKey = longPreferencesKey("last_backup_millis")
     private val deviceSessionIdKey = stringPreferencesKey("device_session_id")
+    private val readNotificationIdsKey = stringSetPreferencesKey("read_notification_ids")
+
+    val allDraftsFlow: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
+        buildMap {
+            prefs.asMap().forEach { (key, value) ->
+                if (key.name.startsWith("draft_") && value is String && value.isNotBlank()) {
+                    put(key.name.removePrefix("draft_"), value)
+                }
+            }
+        }
+    }
+
+    val readNotificationIdsFlow: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        prefs[readNotificationIdsKey] ?: emptySet()
+    }
 
     val wallpaperPresetFlow: Flow<WallpaperPreset> = context.dataStore.data.map { prefs ->
         WallpaperPreset.fromRaw(prefs[wallpaperPresetKey])
@@ -81,6 +97,43 @@ class ThemePreferencesRepository(private val context: Context) {
     suspend fun setLastBackupMillis(millis: Long) {
         context.dataStore.edit { prefs ->
             prefs[lastBackupMillisKey] = millis
+        }
+    }
+
+    suspend fun saveChatDraft(chatId: String, text: String) {
+        if (chatId.isBlank()) return
+        val key = stringPreferencesKey("draft_$chatId")
+        context.dataStore.edit { prefs ->
+            val clean = text.trim()
+            if (clean.isEmpty()) {
+                prefs.remove(key)
+            } else {
+                prefs[key] = text.take(2000)
+            }
+        }
+    }
+
+    suspend fun clearChatDraft(chatId: String) {
+        if (chatId.isBlank()) return
+        val key = stringPreferencesKey("draft_$chatId")
+        context.dataStore.edit { prefs ->
+            prefs.remove(key)
+        }
+    }
+
+    suspend fun markNotificationRead(notificationId: String) {
+        if (notificationId.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[readNotificationIdsKey] ?: emptySet()
+            prefs[readNotificationIdsKey] = (current + notificationId).toList().takeLast(300).toSet()
+        }
+    }
+
+    suspend fun markAllNotificationsRead(notificationIds: Collection<String>) {
+        if (notificationIds.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[readNotificationIdsKey] ?: emptySet()
+            prefs[readNotificationIdsKey] = (current + notificationIds).toList().takeLast(300).toSet()
         }
     }
 }

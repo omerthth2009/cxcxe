@@ -4,6 +4,7 @@ const {
   assertSucceeds,
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 
 let testEnv;
@@ -39,8 +40,10 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated users are blocked from all collections", async () => {
+test("Unauthenticated users are blocked from all collections including usernames", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("usernames").doc("ahmed_iraq").get());
+  await assertFails(unauthDb.collection("usernames").get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("backups").get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("sessions").get());
@@ -51,16 +54,290 @@ test("Unauthenticated users are blocked from all collections", async () => {
   await assertFails(unauthDb.collection("invites").doc("inv123").get());
 });
 
+test("Unique username reservation, case-insensitive uniqueness, no enumeration, anti-hijack, and atomic username change", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 2000);
+
+  // Invalid usernames (too short, digits-only, invalid char, uppercase doc key) must fail
+  await assertFails(
+    aliceDb.collection("usernames").doc("ab").set({
+      uid: ALICE_UID,
+      username: "ab",
+      normalizedUsername: "ab",
+      createdAt: past,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("usernames").doc("12345").set({
+      uid: ALICE_UID,
+      username: "12345",
+      normalizedUsername: "12345",
+      createdAt: past,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("usernames").doc("Ahmed_Iraq").set({
+      uid: ALICE_UID,
+      username: "Ahmed_Iraq",
+      normalizedUsername: "Ahmed_Iraq",
+      createdAt: past,
+    })
+  );
+
+  // Alice atomically claims @Ahmed_Iraq + users/{alice} + directory/{alice}
+  const claimBatch = aliceDb.batch();
+  claimBatch.set(aliceDb.collection("usernames").doc("ahmed_iraq"), {
+    uid: ALICE_UID,
+    username: "Ahmed_Iraq",
+    normalizedUsername: "ahmed_iraq",
+    createdAt: past,
+  });
+  claimBatch.set(aliceDb.collection("users").doc(ALICE_UID), {
+    uid: ALICE_UID,
+    displayName: "أحمد العراقي",
+    username: "Ahmed_Iraq",
+    normalizedUsername: "ahmed_iraq",
+    email: "alice.private@gmail.com",
+    about: "متاح على وصال",
+    savedContactIds: [],
+    fcmToken: "fcm_secret_alice_123",
+    onlineStatus: "ONLINE",
+    lastSeen: past,
+    createdAt: past,
+    updatedAt: past,
+  });
+  claimBatch.set(aliceDb.collection("directory").doc(ALICE_UID), {
+    uid: ALICE_UID,
+    displayName: "أحمد العراقي",
+    searchName: "أحمد العراقي",
+    username: "Ahmed_Iraq",
+    normalizedUsername: "ahmed_iraq",
+    searchUsername: "ahmed_iraq",
+    about: "متاح على وصال",
+    avatarColorIndex: 1,
+    online: true,
+    discoverable: true,
+    showOnlineStatus: true,
+    showPhoto: true,
+    lastSeenAt: past,
+    updatedAt: past,
+  });
+  await assertSucceeds(claimBatch.commit());
+
+  // Bob can look up exact username @ahmed_iraq and read Alice's non-PII public profile
+  const mappingSnap = await assertSucceeds(bobDb.collection("usernames").doc("ahmed_iraq").get());
+  assert.equal(mappingSnap.data().uid, ALICE_UID);
+  const aliceDirSnap = await assertSucceeds(bobDb.collection("directory").doc(mappingSnap.data().uid).get());
+  assert.equal(aliceDirSnap.data().username, "Ahmed_Iraq");
+  assert.equal(aliceDirSnap.data().email, undefined);
+  assert.equal(aliceDirSnap.data().fcmToken, undefined);
+
+  // Listing usernames collection is strictly denied (prevents scraping/enumeration)
+  await assertFails(bobDb.collection("usernames").get());
+
+  // Bob cannot hijack/overwrite/delete Alice's username mapping
+  await assertFails(
+    bobDb.collection("usernames").doc("ahmed_iraq").set({
+      uid: BOB_UID,
+      username: "ahmed_iraq",
+      normalizedUsername: "ahmed_iraq",
+      createdAt: past,
+    })
+  );
+  await assertFails(bobDb.collection("usernames").doc("ahmed_iraq").delete());
+
+  // Bob cannot spoof Alice's username directly into directory/{bob} without owning usernames/ahmed_iraq
+  await assertFails(
+    bobDb.collection("directory").doc(BOB_UID).set({
+      uid: BOB_UID,
+      displayName: "منتحل",
+      searchName: "منتحل",
+      username: "Ahmed_Iraq",
+      normalizedUsername: "ahmed_iraq",
+      searchUsername: "ahmed_iraq",
+      about: "",
+      avatarColorIndex: 0,
+      online: true,
+      discoverable: true,
+      lastSeenAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // PII protection: directory rejects email or fcmToken ghost fields
+  await assertFails(
+    bobDb.collection("directory").doc(BOB_UID).set({
+      uid: BOB_UID,
+      displayName: "سارة",
+      searchName: "سارة",
+      about: "أهلاً",
+      email: "bob@gmail.com",
+      avatarColorIndex: 2,
+      online: true,
+      discoverable: false,
+      lastSeenAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Alice atomically changes username from @Ahmed_Iraq to @ahmed_baghdad
+  const changeBatch = aliceDb.batch();
+  changeBatch.delete(aliceDb.collection("usernames").doc("ahmed_iraq"));
+  changeBatch.set(aliceDb.collection("usernames").doc("ahmed_baghdad"), {
+    uid: ALICE_UID,
+    username: "ahmed_baghdad",
+    normalizedUsername: "ahmed_baghdad",
+    createdAt: new Date(Date.now() - 1000),
+  });
+  changeBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    username: "ahmed_baghdad",
+    normalizedUsername: "ahmed_baghdad",
+    updatedAt: new Date(Date.now() - 1000),
+  });
+  changeBatch.update(aliceDb.collection("directory").doc(ALICE_UID), {
+    username: "ahmed_baghdad",
+    normalizedUsername: "ahmed_baghdad",
+    searchUsername: "ahmed_baghdad",
+    updatedAt: new Date(Date.now() - 1000),
+  });
+  await assertSucceeds(changeBatch.commit());
+
+  // Old username @ahmed_iraq is released and can now be claimed by Charlie
+  await assertSucceeds(
+    charlieDb.collection("usernames").doc("ahmed_iraq").set({
+      uid: CHARLIE_UID,
+      username: "ahmed_iraq",
+      normalizedUsername: "ahmed_iraq",
+      createdAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Two-account DM creation via username lookup, saved contacts, real-time messages, and cross-user isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 2000);
+
+  // Setup Alice & Bob accounts with unique usernames
+  await assertSucceeds(
+    aliceDb.collection("usernames").doc("alice_wesal").set({
+      uid: ALICE_UID,
+      username: "alice_wesal",
+      normalizedUsername: "alice_wesal",
+      createdAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("directory").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "أليس",
+      searchName: "أليس",
+      username: "alice_wesal",
+      normalizedUsername: "alice_wesal",
+      searchUsername: "alice_wesal",
+      about: "حساب أليس",
+      avatarColorIndex: 1,
+      online: true,
+      discoverable: true,
+      lastSeenAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("usernames").doc("bob_wesal").set({
+      uid: BOB_UID,
+      username: "bob_wesal",
+      normalizedUsername: "bob_wesal",
+      createdAt: past,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).set({
+      uid: BOB_UID,
+      displayName: "باسم",
+      username: "bob_wesal",
+      normalizedUsername: "bob_wesal",
+      about: "حساب باسم",
+      savedContactIds: [ALICE_UID],
+      recentDiscoveredIds: [ALICE_UID],
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Bob looks up Alice via @alice_wesal -> directory/{alice} -> starts deterministic DM
+  const lookup = await assertSucceeds(bobDb.collection("usernames").doc("alice_wesal").get());
+  const targetUid = lookup.data().uid;
+  const dmId = [BOB_UID, targetUid].sort().join("_");
+
+  await assertSucceeds(
+    bobDb.collection("chats").doc(dmId).set({
+      type: "DIRECT",
+      title: "",
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "أليس", [BOB_UID]: "باسم" },
+      adminIds: [ALICE_UID, BOB_UID],
+      lastMessageText: "مرحباً أليس!",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: BOB_UID,
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 1, [BOB_UID]: 0 },
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("chats").doc(dmId).collection("messages").doc("msg_1").set({
+      chatId: dmId,
+      senderId: BOB_UID,
+      senderName: "باسم",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "TEXT",
+      text: "مرحباً أليس!",
+      readBy: [BOB_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Alice sees chat, reads message, marks readBy
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(dmId).collection("messages").doc("msg_1").update({
+      readBy: [BOB_UID, ALICE_UID],
+    })
+  );
+
+  // Charlie cannot read Bob's private doc or Alice-Bob DM
+  await assertFails(charlieDb.collection("users").doc(BOB_UID).get());
+  await assertFails(charlieDb.collection("chats").doc(dmId).get());
+  await assertFails(charlieDb.collection("chats").doc(dmId).collection("messages").doc("msg_1").get());
+});
+
 test("Private users PII, privacy toggles, custom folders, backups, and device sessions isolation", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const past = new Date(Date.now() - 2000);
 
   await assertSucceeds(
+    aliceDb.collection("usernames").doc("ahmed_dev").set({
+      uid: ALICE_UID,
+      username: "ahmed_dev",
+      normalizedUsername: "ahmed_dev",
+      createdAt: past,
+    })
+  );
+
+  await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).set({
       uid: ALICE_UID,
       displayName: "أحمد",
       username: "ahmed_dev",
+      normalizedUsername: "ahmed_dev",
       email: "alice@example.com",
       about: "متاح على وصال",
       lastSeenPrivacy: "CONTACTS",
@@ -68,6 +345,9 @@ test("Private users PII, privacy toggles, custom folders, backups, and device se
       storyPrivacyDefault: "EXCLUDE",
       readReceiptsEnabled: true,
       customFolders: ["work||العمل||work||GROUP||"],
+      fcmToken: "token_abc_123",
+      onlineStatus: "ONLINE",
+      lastSeen: past,
       createdAt: past,
       updatedAt: past,
     })
@@ -76,6 +356,7 @@ test("Private users PII, privacy toggles, custom folders, backups, and device se
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       pinnedChatIds: ["chat_1"],
+      savedContactIds: [BOB_UID],
       mutedStoryAuthorIds: [CHARLIE_UID],
       wallpaperPreset: "aurora_lavender",
       updatedAt: new Date(Date.now() - 1000),
@@ -353,5 +634,95 @@ test("Calls WebRTC signaling: SDP offer/answer & participant-scoped ICE candidat
     charlieDb.collection("calls").doc(callId).collection("iceCandidates")
       .where("participantIds", "array-contains", BOB_UID)
       .get()
+  );
+});
+
+test("Profile photoBase64, owner-only bookmarks, and owner-only notifications isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 2000);
+
+  // Alice sets photoBase64 in users & directory
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "أحمد",
+      about: "متاح على وصال",
+      photoBase64: "/9j/4AAQSkZJRg==",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("directory").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "أحمد",
+      searchName: "أحمد",
+      about: "متاح على وصال",
+      avatarColorIndex: 2,
+      photoBase64: "/9j/4AAQSkZJRg==",
+      online: true,
+      discoverable: true,
+      showOnlineStatus: true,
+      showPhoto: true,
+      lastSeenAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(bobDb.collection("directory").doc(ALICE_UID).get());
+
+  // Bookmarks: Alice creates and deletes; Bob is denied
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("bookmarks").doc("bm_1").set({
+      messageId: "msg_1",
+      chatId: "chat_1",
+      chatTitle: "المحادثة",
+      senderId: BOB_UID,
+      senderName: "سارة",
+      type: "TEXT",
+      previewText: "رسالة مهمة",
+      createdAt: past,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("bookmarks").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("bookmarks").doc("bm_2").set({
+      messageId: "msg_2",
+      chatId: "chat_1",
+      chatTitle: "المحادثة",
+      senderId: BOB_UID,
+      senderName: "سارة",
+      type: "TEXT",
+      previewText: "تطفل",
+      createdAt: past,
+    })
+  );
+
+  // Notifications: strictly owner-only (no cross-user writes)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("notif_1").set({
+      type: "MESSAGE",
+      title: "رسالة جديدة",
+      body: "مرحباً يا أحمد",
+      chatId: "chat_1",
+      messageId: "msg_1",
+      read: false,
+      createdAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("notif_1").update({
+      read: true,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("notifications").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("notifications").doc("notif_spoof").set({
+      type: "MESSAGE",
+      title: "اختراق",
+      body: "لا يسمح بالكتابة لمستخدم آخر",
+      read: false,
+      createdAt: past,
+    })
   );
 });

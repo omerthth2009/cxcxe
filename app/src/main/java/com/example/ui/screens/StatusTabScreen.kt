@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Campaign
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
@@ -110,7 +112,10 @@ import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.QuickReactionEmojis
 import com.example.ui.components.SegmentedStatusRing
+import com.example.ui.components.TopBarOverflowAction
+import com.example.ui.components.WesalActionIconButton
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatTimeShort
 import com.example.ui.theme.LocalWesalColors
@@ -124,12 +129,14 @@ import java.io.File
 @Composable
 fun StatusTabScreen(
     viewModel: StatusViewModel,
-    topPadding: Dp,
+    topPadding: Dp = 0.dp,
     bottomPadding: Dp,
     addPhotoTrigger: Int,
     onShowMessage: (String) -> Unit,
     onOpenArchive: () -> Unit = {},
+    onOpenPrivacySecurity: () -> Unit = {},
     onOpenChat: (String) -> Unit = {},
+    onOpenContactInfo: (String) -> Unit = {},
     followedChannels: List<Chat> = emptyList(),
     onOpenCommunities: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -163,11 +170,28 @@ fun StatusTabScreen(
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(top = topPadding),
-    ) {
+    Column(modifier = modifier.fillMaxSize()) {
+        WesalSectionTopBar(
+            title = stringResource(id = R.string.tab_status),
+            actions = {
+                WesalActionIconButton(
+                    icon = Icons.Rounded.AddCircleOutline,
+                    contentDescription = "إضافة قصة",
+                    onClick = { showCreatePickerSheet = true },
+                    modifier = Modifier.testTag("status_create_button"),
+                )
+            },
+            overflowActions = listOf(
+                TopBarOverflowAction("أرشيف القصص", Icons.Rounded.Archive, onClick = onOpenArchive),
+                TopBarOverflowAction("خصوصية التحديثات", Icons.Rounded.Security, onClick = onOpenPrivacySecurity),
+            ),
+        )
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
         when (val state = statusesState) {
             is UiState.Loading -> GlassSkeletonList(count = 4)
             is UiState.Error -> {
@@ -227,32 +251,13 @@ fun StatusTabScreen(
                 ) {
                     // Section header: الحالة
                     item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "الحالة",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = onOpenArchive) {
-                                    Icon(Icons.Rounded.Archive, contentDescription = null, modifier = Modifier.size(17.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("الأرشيف", fontWeight = FontWeight.SemiBold)
-                                }
-                                TextButton(onClick = { showCreatePickerSheet = true }) {
-                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(2.dp))
-                                    Text("إضافة", fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
+                        Text(
+                            text = "الحالة",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                        )
                     }
 
                     // WhatsApp 2026 Horizontal Circular Avatar Stories Strip (NO rectangular cards!)
@@ -289,10 +294,10 @@ fun StatusTabScreen(
                                                 hasUnseen = true,
                                                 size = 68.dp,
                                             ) {
-                                                WesalAvatar(name = myName, size = 56.dp)
+                                                WesalAvatar(name = myName, size = 56.dp, photoBase64 = profile?.photoBase64)
                                             }
                                         } else {
-                                            WesalAvatar(name = myName, size = 60.dp)
+                                            WesalAvatar(name = myName, size = 60.dp, photoBase64 = profile?.photoBase64)
                                         }
 
                                         // Integrated "+" add badge
@@ -350,6 +355,7 @@ fun StatusTabScreen(
                                             name = group.authorName,
                                             colorIndex = group.authorColorIndex,
                                             size = 56.dp,
+                                            photoBase64 = group.authorPhotoBase64,
                                         )
                                     }
                                     Text(
@@ -392,7 +398,7 @@ fun StatusTabScreen(
                                         hasUnseen = true,
                                         size = 48.dp,
                                     ) {
-                                        WesalAvatar(name = profile?.displayName ?: "حالتي", size = 38.dp)
+                                        WesalAvatar(name = profile?.displayName ?: "حالتي", size = 38.dp, photoBase64 = profile?.photoBase64)
                                     }
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
@@ -897,6 +903,7 @@ fun StatusTabScreen(
                 },
                 onOpenVideo = { st -> fullscreenVideoStory = st },
                 onShowMessage = onShowMessage,
+                onOpenAuthorProfile = onOpenContactInfo,
                 directoryMap = directoryMap,
             )
         }
@@ -910,6 +917,7 @@ fun StatusTabScreen(
             caption = vidStory.caption.orEmpty(),
             onDismiss = { fullscreenVideoStory = null },
         )
+    }
     }
 }
 
@@ -973,6 +981,7 @@ private fun GlassStatusGroupRow(
                     name = group.authorName,
                     colorIndex = group.authorColorIndex,
                     size = 48.dp,
+                    photoBase64 = group.authorPhotoBase64,
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
@@ -1014,6 +1023,7 @@ fun StatusStoryViewerDialog(
     onToggleMuteAuthor: (String) -> Unit = {},
     onOpenVideo: (StatusItem) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
+    onOpenAuthorProfile: (String) -> Unit = {},
     directoryMap: Map<String, DirectoryUser> = emptyMap(),
 ) {
     val context = LocalContext.current
@@ -1222,24 +1232,39 @@ fun StatusStoryViewerDialog(
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        WesalAvatar(
-                            name = group.authorName,
-                            colorIndex = group.authorColorIndex,
-                            size = 42.dp,
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = group.authorName,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .then(
+                                    if (!isMine) Modifier.clickable {
+                                        onDismiss()
+                                        onOpenAuthorProfile(group.authorId)
+                                    } else Modifier
+                                )
+                                .padding(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            WesalAvatar(
+                                name = group.authorName,
+                                colorIndex = group.authorColorIndex,
+                                size = 42.dp,
+                                photoBase64 = group.authorPhotoBase64 ?: directoryMap[group.authorId]?.visiblePhotoBase64(),
                             )
-                            Text(
-                                text = "${formatTimeShort(currentStatus.createdAt)} • ${formatRemainingTime(currentStatus.expiresAt)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.85f),
-                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = group.authorName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "${formatTimeShort(currentStatus.createdAt)} • ${formatRemainingTime(currentStatus.expiresAt)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                )
+                            }
                         }
 
                         Box {
@@ -1488,10 +1513,21 @@ fun StatusStoryViewerDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 6.dp),
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showViewersSheet = false
+                                    onDismiss()
+                                    onOpenAuthorProfile(uid)
+                                }
+                                .padding(vertical = 6.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            WesalAvatar(name = dir?.displayName ?: "مستخدم وصال", colorIndex = dir?.avatarColorIndex?.toInt() ?: 0, size = 40.dp)
+                            WesalAvatar(
+                                name = dir?.displayName ?: "مستخدم وصال",
+                                colorIndex = dir?.avatarColorIndex?.toInt() ?: 0,
+                                size = 40.dp,
+                                photoBase64 = dir?.visiblePhotoBase64(),
+                            )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(dir?.displayName ?: uid.take(10), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                             if (!reaction.isNullOrBlank()) {

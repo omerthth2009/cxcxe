@@ -130,6 +130,7 @@ data class PrivateUser(
     val email: String? = null,
     val about: String = "",
     val photoUrl: String? = null,
+    val photoBase64: String? = null,
     val pinnedChatIds: List<String> = emptyList(),
     val archivedChatIds: List<String> = emptyList(),
     val mutedChatIds: List<String> = emptyList(),
@@ -192,13 +193,16 @@ data class DirectoryUser(
     val about: String = "",
     val avatarColorIndex: Long = 0L,
     val photoUrl: String? = null,
+    val photoBase64: String? = null,
     val online: Boolean = false,
     val discoverable: Boolean = true,
     val showOnlineStatus: Boolean = true,
     val showPhoto: Boolean = true,
     @ServerTimestamp val lastSeenAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
-)
+) {
+    fun visiblePhotoBase64(): String? = if (showPhoto) photoBase64?.takeIf { it.isNotBlank() } else null
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -230,14 +234,19 @@ data class Chat(
 
     fun resolvedLastMessageType(): MessageType = MessageType.fromRaw(lastMessageType)
 
-    fun displayTitle(currentUserId: String): String {
+    fun displayTitle(
+        currentUserId: String,
+        directoryMap: Map<String, DirectoryUser> = emptyMap(),
+    ): String {
         when (resolvedType()) {
             ChatType.GROUP -> return title.ifBlank { "مجموعة" }
             ChatType.CHANNEL -> return title.ifBlank { "قناة" }
             ChatType.DIRECT -> {
                 val otherId = participantIds.firstOrNull { it != currentUserId }
                 return if (otherId != null) {
-                    participantNames[otherId]?.takeIf { it.isNotBlank() } ?: "مستخدم وصال"
+                    directoryMap[otherId]?.displayName?.takeIf { it.isNotBlank() }
+                        ?: participantNames[otherId]?.takeIf { it.isNotBlank() }
+                        ?: "مستخدم وصال"
                 } else {
                     "الرسائل المحفوظة"
                 }
@@ -270,12 +279,20 @@ data class Chat(
     fun effectiveMemberCount(): Int =
         maxOf(participantIds.size, subscriberCount.toInt())
 
-    fun activeTypingNames(currentUserId: String, nowMillis: Long = System.currentTimeMillis()): List<String> {
+    fun activeTypingNames(
+        currentUserId: String,
+        nowMillis: Long = System.currentTimeMillis(),
+        directoryMap: Map<String, DirectoryUser> = emptyMap(),
+    ): List<String> {
         return typingUsers.entries
             .filter { (uid, ts) ->
                 uid != currentUserId && (nowMillis - ts.toDate().time) in -5_000L..6_500L
             }
-            .map { (uid, _) -> participantNames[uid]?.takeIf { it.isNotBlank() } ?: "مستخدم" }
+            .map { (uid, _) ->
+                directoryMap[uid]?.displayName?.takeIf { it.isNotBlank() }
+                    ?: participantNames[uid]?.takeIf { it.isNotBlank() }
+                    ?: "مستخدم"
+            }
     }
 }
 
@@ -388,6 +405,7 @@ data class AuthorStatusGroup(
     val statuses: List<StatusItem>,
     val hasUnseen: Boolean,
     val isMuted: Boolean = false,
+    val authorPhotoBase64: String? = null,
 )
 
 @Keep
@@ -424,3 +442,52 @@ data class IceCandidateSignal(
     val candidate: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
 )
+
+@Keep
+@IgnoreExtraProperties
+data class BookmarkedMessage(
+    @DocumentId val id: String = "",
+    val messageId: String = "",
+    val chatId: String = "",
+    val chatTitle: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val type: String = "TEXT",
+    val previewText: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+) {
+    fun resolvedType(): MessageType = MessageType.fromRaw(type)
+}
+
+enum class AppNotificationType(val labelAr: String) {
+    MESSAGE("رسالة"),
+    CALL("مكالمة"),
+    STORY("قصة"),
+    GROUP_INVITE("دعوة"),
+    SYSTEM("النظام");
+
+    companion object {
+        fun fromRaw(raw: String?): AppNotificationType =
+            entries.firstOrNull { it.name == raw } ?: SYSTEM
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AppNotification(
+    @DocumentId val id: String = "",
+    val type: String = "SYSTEM",
+    val title: String = "",
+    val body: String = "",
+    val chatId: String = "",
+    val messageId: String = "",
+    val peerId: String = "",
+    val statusId: String = "",
+    val read: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    val timestampMillis: Long = 0L,
+) {
+    fun resolvedType(): AppNotificationType = AppNotificationType.fromRaw(type)
+    fun effectiveTimeMillis(): Long = createdAt?.toDate()?.time ?: timestampMillis
+}
+

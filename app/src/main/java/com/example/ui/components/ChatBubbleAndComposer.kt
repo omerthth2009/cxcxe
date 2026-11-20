@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.HorizontalDivider
@@ -728,12 +729,14 @@ fun MessageContextOverlay(
     message: Message,
     currentUserId: String,
     isPinned: Boolean,
+    isBookmarked: Boolean = false,
     onReact: (String) -> Unit,
     onReply: () -> Unit,
     onCopy: () -> Unit,
     onForward: () -> Unit,
     onEdit: () -> Unit,
     onPinToggle: () -> Unit,
+    onBookmarkToggle: () -> Unit = {},
     onSelect: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
@@ -860,6 +863,13 @@ fun MessageContextOverlay(
                                 if (isPinned) "إلغاء تثبيت الرسالة" else "تثبيت الرسالة",
                                 MaterialTheme.colorScheme.tertiary,
                                 onClick = onPinToggle,
+                            )
+                            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+                            ContextMenuItem(
+                                Icons.Rounded.Star,
+                                if (isBookmarked) "إزالة التمييز بنجمة" else "تمييز الرسالة بنجمة",
+                                if (isBookmarked) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFF59E0B),
+                                onClick = onBookmarkToggle,
                             )
                             HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
                             ContextMenuItem(Icons.Rounded.CheckBox, "تحديد متعدد", MaterialTheme.colorScheme.primary, onClick = onSelect)

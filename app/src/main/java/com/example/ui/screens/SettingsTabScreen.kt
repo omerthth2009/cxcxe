@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,13 +28,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -66,12 +73,14 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.media.MediaCompressor
 import com.example.data.model.UiState
 import com.example.data.repository.AuthRepository
 import com.example.ui.components.ChatAuroraWallpaper
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WallpaperPreset
 import com.example.ui.viewmodel.SettingsViewModel
@@ -82,13 +91,16 @@ fun SettingsTabScreen(
     viewModel: SettingsViewModel,
     authRepository: AuthRepository,
     onOpenChat: (String) -> Unit,
-    topPadding: Dp,
+    topPadding: Dp = 0.dp,
     bottomPadding: Dp,
     onShowMessage: (String) -> Unit,
     onOpenAccountBackup: () -> Unit = {},
     onOpenPrivacySecurity: () -> Unit = {},
     onOpenStorageData: () -> Unit = {},
     onOpenAboutLanguage: () -> Unit = {},
+    onOpenBookmarks: () -> Unit = {},
+    onOpenNotifications: () -> Unit = {},
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -112,18 +124,25 @@ fun SettingsTabScreen(
 
     val user = (profileState as? UiState.Success)?.data
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(
-                start = 16.dp,
-                end = 16.dp,
-                top = topPadding + 12.dp,
-                bottom = bottomPadding + 24.dp,
-            ),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+    Column(modifier = modifier.fillMaxSize()) {
+        WesalSectionTopBar(
+            title = stringResource(id = R.string.tab_settings),
+            onBack = onBack,
+        )
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 12.dp,
+                    bottom = bottomPadding + 24.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
         // Profile Hero Card
         FrostedGlassSurface(
             shape = RoundedCornerShape(26.dp),
@@ -139,7 +158,12 @@ fun SettingsTabScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val displayName = user?.displayName ?: "مستخدم وصال"
-                WesalAvatar(name = displayName, size = 72.dp, online = true)
+                WesalAvatar(
+                    name = displayName,
+                    size = 72.dp,
+                    online = true,
+                    photoBase64 = user?.photoBase64,
+                )
                 Spacer(modifier = Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -187,13 +211,38 @@ fun SettingsTabScreen(
             }
         }
 
-        // Saved Messages Shortcut
+        // Saved Messages, Bookmarks & Notifications Shortcuts
         SettingsNavCard(
             icon = Icons.Rounded.Bookmark,
             title = "الرسائل المحفوظة",
             subtitle = "ملاحظاتك وصورك وملفاتك الشخصية",
             onClick = { viewModel.openSavedMessages(onOpenChat) },
         )
+
+        FrostedGlassSurface(
+            shape = RoundedCornerShape(24.dp),
+            containerColor = glass.glassHigh,
+            elevation = 5.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                SettingsListRow(
+                    icon = Icons.Rounded.Star,
+                    title = "الرسائل المميزة بنجمة",
+                    subtitle = "وصول سريع إلى رسائلك المفضلة عبر جميع المحادثات",
+                    tint = Color(0xFFF59E0B),
+                    onClick = onOpenBookmarks,
+                )
+                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f), modifier = Modifier.padding(horizontal = 16.dp))
+                SettingsListRow(
+                    icon = Icons.Rounded.Notifications,
+                    title = "مركز الإشعارات",
+                    subtitle = "تنبيهات الرسائل والمكالمات الفائتة والقصص الجديدة",
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = onOpenNotifications,
+                )
+            }
+        }
 
         // Telegram-style Categorized Settings Navigation Card
         FrostedGlassSurface(
@@ -475,6 +524,32 @@ fun SettingsTabScreen(
         var nameInput by remember(user) { mutableStateOf(user?.displayName ?: "") }
         var usernameInput by remember(user) { mutableStateOf(user?.username.orEmpty()) }
         var aboutInput by remember(user) { mutableStateOf(user?.about ?: "متاح على وصال") }
+        var pendingPhotoBase64 by remember(user) { mutableStateOf<String?>(null) }
+        var clearPhotoRequested by remember(user) { mutableStateOf(false) }
+
+        val avatarPickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickVisualMedia(),
+            onResult = { uri ->
+                if (uri != null) {
+                    scope.launch {
+                        MediaCompressor.compressAvatarToBase64(context, uri)
+                            .onSuccess { b64 ->
+                                pendingPhotoBase64 = b64
+                                clearPhotoRequested = false
+                            }
+                            .onFailure { err ->
+                                onShowMessage(err.localizedMessage ?: "تعذر معالجة الصورة")
+                            }
+                    }
+                }
+            },
+        )
+
+        val previewPhoto = when {
+            clearPhotoRequested -> null
+            pendingPhotoBase64 != null -> pendingPhotoBase64
+            else -> user?.photoBase64
+        }
 
         AlertDialog(
             onDismissRequest = { showEditProfileDialog = false },
@@ -482,6 +557,42 @@ fun SettingsTabScreen(
             title = { Text("تعديل الملف الشخصي") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        WesalAvatar(
+                            name = nameInput.ifBlank { "وصال" },
+                            size = 64.dp,
+                            photoBase64 = previewPhoto,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = {
+                                    avatarPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                            ) {
+                                Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("اختيار صورة شخصية")
+                            }
+                            if (!previewPhoto.isNullOrBlank()) {
+                                TextButton(
+                                    onClick = {
+                                        pendingPhotoBase64 = null
+                                        clearPhotoRequested = true
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("إزالة الصورة", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = nameInput,
                         onValueChange = { nameInput = it.take(60) },
@@ -509,7 +620,13 @@ fun SettingsTabScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.updateProfile(nameInput, aboutInput, usernameInput) {
+                        viewModel.updateProfile(
+                            displayName = nameInput,
+                            about = aboutInput,
+                            username = usernameInput,
+                            photoBase64 = pendingPhotoBase64,
+                            clearPhoto = clearPhotoRequested,
+                        ) {
                             showEditProfileDialog = false
                         }
                     },
@@ -550,6 +667,7 @@ fun SettingsTabScreen(
                 }
             },
         )
+    }
     }
 }
 

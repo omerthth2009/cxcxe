@@ -7,41 +7,61 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.DonutLarge
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.model.AppNotification
+import com.example.data.model.AppNotificationType
 import com.example.data.model.AuthorStatusGroup
+import com.example.data.model.BookmarkedMessage
 import com.example.data.model.CallStatus
 import com.example.data.model.CallType
+import com.example.data.model.Chat
+import com.example.data.model.ChatType
+import com.example.data.model.DirectoryUser
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.ui.components.DockTabItem
 import com.example.ui.components.FloatingGlassBottomDock
 import com.example.ui.components.TopBarOverflowAction
-import com.example.ui.components.WhatsApp2026TopBar
+import com.example.ui.components.WesalActionIconButton
+import com.example.ui.components.WesalConversationHeader
+import com.example.ui.components.WesalSectionTopBar
+import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.screens.GuestAppShell
 import com.example.ui.screens.StatusStoryViewerDialog
 import com.example.ui.theme.WesalTheme
 import com.example.ui.viewmodel.CallFilter
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -99,19 +119,27 @@ class WesalUiRobolectricTest {
     }
 
     @Test
-    fun `top bar renders contextual actions and opens overflow menu without Google banner`() {
-        var overflowTriggered = false
+    fun `redesigned chat list section top bar has single expandable search, overflow menu, and zero camera or bell clutter`() {
+        var contactsTriggered = false
+        var searchExpanded by mutableStateOf(false)
+        var query by mutableStateOf("")
+
         composeRule.setContent {
             WesalTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    WhatsApp2026TopBar(
+                    WesalSectionTopBar(
                         title = "وصال",
-                        isBrandHome = true,
-                        onCameraClick = {},
-                        onSearchClick = {},
+                        isBrandTitle = true,
+                        searchEnabled = true,
+                        isSearchExpanded = searchExpanded,
+                        onSearchExpandedChange = { searchExpanded = it },
+                        searchQuery = query,
+                        onSearchQueryChange = { query = it },
+                        searchPlaceholder = "بحث في الدردشات…",
+                        searchTestTag = "chats_search_input",
                         overflowActions = listOf(
-                            TopBarOverflowAction("أرشيف القصص", Icons.Rounded.Archive) {
-                                overflowTriggered = true
+                            TopBarOverflowAction("جهات الاتصال", Icons.Rounded.Contacts) {
+                                contactsTriggered = true
                             }
                         ),
                     )
@@ -120,11 +148,91 @@ class WesalUiRobolectricTest {
         }
 
         composeRule.onNodeWithText("وصال").assertIsDisplayed()
-        composeRule.onNodeWithTag("topbar_camera_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("topbar_search_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_camera_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("topbar_notifications_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("chats_search_input").assertDoesNotExist()
+
         composeRule.onNodeWithTag("topbar_overflow_button").performClick()
-        composeRule.onNodeWithText("أرشيف القصص").performClick()
-        assertEquals(true, overflowTriggered)
+        composeRule.onNodeWithText("جهات الاتصال").performClick()
+        assertTrue(contactsTriggered)
+
+        composeRule.onNodeWithTag("topbar_search_button").performClick()
+        assertTrue(searchExpanded)
+        composeRule.onNodeWithTag("chats_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("chats_search_input").performTextInput("أحمد")
+        assertEquals("أحمد", query)
+
+        composeRule.onNodeWithTag("wesal_search_clear_button").performClick()
+        assertEquals("", query)
+
+        composeRule.onNodeWithTag("topbar_search_collapse_button").performClick()
+        assertFalse(searchExpanded)
+        composeRule.onNodeWithTag("topbar_search_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `settings and subscreen toolbars enforce back navigation and clean context actions`() {
+        var settingsBackClicked = false
+        var subScreenBackClicked = false
+        var createStoryClicked = false
+        var convSearchExpanded by mutableStateOf(false)
+        var convQuery by mutableStateOf("")
+        var selectionMode by mutableStateOf(false)
+
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    androidx.compose.foundation.layout.Column {
+                        WesalSectionTopBar(
+                            title = "الإعدادات",
+                            onBack = { settingsBackClicked = true },
+                        )
+                        WesalSectionTopBar(
+                            title = "التحديثات",
+                            actions = {
+                                WesalActionIconButton(
+                                    icon = Icons.Rounded.AddCircleOutline,
+                                    contentDescription = "إضافة قصة",
+                                    onClick = { createStoryClicked = true },
+                                    modifier = Modifier.testTag("status_create_button"),
+                                )
+                            },
+                            overflowActions = listOf(
+                                TopBarOverflowAction("أرشيف القصص", Icons.Rounded.Archive) {}
+                            ),
+                        )
+                        WesalSubScreenTopBar(
+                            title = "جهات الاتصال",
+                            onBack = { subScreenBackClicked = true },
+                        )
+                        WesalConversationHeader(
+                            isSelectionMode = selectionMode,
+                            isSearchExpanded = convSearchExpanded,
+                            searchQuery = convQuery,
+                            onSearchQueryChange = { convQuery = it },
+                            onCollapseSearch = { convSearchExpanded = false },
+                            selectionContent = { Text("1 محدد") },
+                            normalContent = { Text("سارة") },
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("topbar_back_button").performClick()
+        assertTrue(settingsBackClicked)
+
+        composeRule.onNodeWithTag("status_create_button").performClick()
+        assertTrue(createStoryClicked)
+
+        composeRule.onNodeWithTag("subscreen_back_button").performClick()
+        assertTrue(subScreenBackClicked)
+
+        composeRule.onNodeWithText("سارة").assertIsDisplayed()
+        convSearchExpanded = true
+        composeRule.onNodeWithTag("in_chat_search_input").assertIsDisplayed()
+        selectionMode = true
+        composeRule.onNodeWithText("1 محدد").assertIsDisplayed()
     }
 
     @Test
@@ -193,6 +301,11 @@ class WesalUiRobolectricTest {
         }
 
         composeRule.onNodeWithText("الرسائل المحفوظة").assertIsDisplayed()
+        composeRule.onNodeWithTag("guest_chats_search_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("topbar_search_button").performClick()
+        composeRule.onNodeWithTag("guest_chats_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_search_collapse_button").performClick()
+
         composeRule.onNodeWithTag("tab_status").performClick()
         composeRule.onNodeWithText("نشر حالة صورة أو فيديو").assertIsDisplayed()
         composeRule.onNodeWithText("نشر حالة صورة أو فيديو").performClick()
@@ -209,5 +322,75 @@ class WesalUiRobolectricTest {
         composeRule.onNodeWithTag("tab_calls").performClick()
         composeRule.onNodeWithTag("tab_settings").performClick()
         composeRule.onNodeWithText("ضيف وصال").assertIsDisplayed()
+    }
+
+    @Test
+    fun `live directory name overrides stale chat name and respects photo privacy`() {
+        val visiblePeer = DirectoryUser(
+            uid = "u2",
+            displayName = "سارة المحمد",
+            photoBase64 = "abc123",
+            showPhoto = true,
+        )
+        val hiddenPeer = DirectoryUser(
+            uid = "u3",
+            displayName = "خالد",
+            photoBase64 = "secret_img",
+            showPhoto = false,
+        )
+        val chat = Chat(
+            id = "c1",
+            type = ChatType.DIRECT.name,
+            participantIds = listOf("u1", "u2"),
+            participantNames = mapOf("u1" to "أنا", "u2" to "اسم قديم"),
+        )
+        assertEquals("سارة المحمد", chat.displayTitle("u1", mapOf("u2" to visiblePeer)))
+        assertEquals("abc123", visiblePeer.visiblePhotoBase64())
+        assertNull(hiddenPeer.visiblePhotoBase64())
+    }
+
+    @Test
+    fun `datastore saves and clears chat drafts and tracks read notifications`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = ThemePreferencesRepository(context)
+
+        prefs.saveChatDraft("chat_42", "مسودة رسالة تجربة")
+        assertEquals("مسودة رسالة تجربة", prefs.allDraftsFlow.first()["chat_42"])
+
+        prefs.clearChatDraft("chat_42")
+        assertFalse(prefs.allDraftsFlow.first().containsKey("chat_42"))
+
+        prefs.markNotificationRead("notif_1")
+        prefs.markAllNotificationsRead(listOf("notif_2", "notif_3"))
+        val readIds = prefs.readNotificationIdsFlow.first()
+        assertTrue("notif_1" in readIds)
+        assertTrue("notif_2" in readIds)
+        assertTrue("notif_3" in readIds)
+    }
+
+    @Test
+    fun `bookmark and notification models parse types and timestamps cleanly`() {
+        assertEquals(AppNotificationType.CALL, AppNotificationType.fromRaw("CALL"))
+        assertEquals(AppNotificationType.STORY, AppNotificationType.fromRaw("STORY"))
+        assertEquals(AppNotificationType.SYSTEM, AppNotificationType.fromRaw("UNKNOWN"))
+
+        val notif = AppNotification(
+            id = "n1",
+            type = AppNotificationType.MESSAGE.name,
+            title = "أحمد",
+            body = "مرحباً",
+            timestampMillis = 1730000000000L,
+        )
+        assertEquals(1730000000000L, notif.effectiveTimeMillis())
+
+        val bookmark = BookmarkedMessage(
+            id = "chat1_msg1",
+            chatId = "chat1",
+            messageId = "msg1",
+            senderName = "أحمد",
+            previewText = "موعدنا غداً",
+        )
+        assertEquals("chat1", bookmark.chatId)
+        assertEquals("msg1", bookmark.messageId)
     }
 }

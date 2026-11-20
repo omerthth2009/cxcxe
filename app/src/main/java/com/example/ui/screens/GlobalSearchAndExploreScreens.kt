@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -64,7 +63,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,6 +78,8 @@ import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalHeaderContainer
+import com.example.ui.components.WesalSearchField
 import com.example.ui.components.formatChatListTime
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.viewmodel.GlobalSearchViewModel
@@ -90,8 +90,10 @@ import java.util.UUID
 @Composable
 fun GlobalSearchScreen(
     viewModel: GlobalSearchViewModel,
+    directoryMap: Map<String, DirectoryUser> = emptyMap(),
     onBack: () -> Unit,
-    onOpenChat: (String) -> Unit,
+    onOpenChat: (chatId: String, focusMessageId: String) -> Unit,
+    onOpenContactInfo: (String) -> Unit = {},
     onStartDirectChat: (DirectoryUser) -> Unit,
     onSubscribeChannel: (Chat) -> Unit,
 ) {
@@ -108,70 +110,26 @@ fun GlobalSearchScreen(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
             topBar = {
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp),
-                    containerColor = glass.glassHigh,
-                    elevation = 8.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .statusBarsPadding()
-                            .padding(bottom = 10.dp),
-                    ) {
+                WesalHeaderContainer {
+                    Column(modifier = Modifier.padding(bottom = 10.dp)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 64.dp)
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                .defaultMinSize(minHeight = 58.dp)
+                                .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع", modifier = Modifier.size(24.dp))
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع", modifier = Modifier.size(23.dp))
                             }
-                            FrostedGlassSurface(
-                                shape = RoundedCornerShape(22.dp),
-                                containerColor = glass.glassLow,
-                                elevation = 0.dp,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                                        if (query.isEmpty()) {
-                                            Text(
-                                                text = "ابحث عن رسائل، قنوات، أو @معرّف…",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        BasicTextField(
-                                            value = query,
-                                            onValueChange = viewModel::updateQuery,
-                                            singleLine = true,
-                                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
-                                    if (query.isNotEmpty()) {
-                                        IconButton(onClick = { viewModel.updateQuery("") }, modifier = Modifier.size(36.dp)) {
-                                            Icon(Icons.Rounded.Close, contentDescription = "مسح", modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                }
-                            }
+                            WesalSearchField(
+                                query = query,
+                                onQueryChange = viewModel::updateQuery,
+                                placeholder = "ابحث عن رسائل، قنوات، أو @معرّف…",
+                                testTag = "global_search_input",
+                                modifier = Modifier.weight(1f),
+                            )
                         }
 
                         LazyRow(
@@ -253,11 +211,14 @@ fun GlobalSearchScreen(
                         SectionLabel("الدردشات والمجموعات (${results.matchingChats.size})")
                     }
                     items(results.matchingChats, key = { "gs_chat_${it.id}" }) { chat ->
+                        val peerId = chat.peerId(viewModel.currentUserId)
+                        val peerDir = peerId?.let { directoryMap[it] }
+                        val chatTitle = chat.displayTitle(viewModel.currentUserId, directoryMap)
                         FrostedGlassSurface(
                             shape = RoundedCornerShape(20.dp),
                             containerColor = glass.glassHigh,
                             elevation = 3.dp,
-                            onClick = { onOpenChat(chat.id) },
+                            onClick = { onOpenChat(chat.id, "") },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -267,15 +228,16 @@ fun GlobalSearchScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 WesalAvatar(
-                                    name = chat.displayTitle(viewModel.currentUserId),
+                                    name = chatTitle,
                                     size = 46.dp,
                                     isGroup = chat.resolvedType() != ChatType.DIRECT,
-                                    isSavedMessages = chat.peerId(viewModel.currentUserId) == null && chat.resolvedType() == ChatType.DIRECT,
+                                    isSavedMessages = peerId == null && chat.resolvedType() == ChatType.DIRECT,
+                                    photoBase64 = if (chat.resolvedType() == ChatType.DIRECT) peerDir?.visiblePhotoBase64() else null,
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = chat.displayTitle(viewModel.currentUserId),
+                                        text = chatTitle,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                     )
@@ -308,7 +270,7 @@ fun GlobalSearchScreen(
                             containerColor = glass.glassHigh,
                             elevation = 3.dp,
                             onClick = {
-                                if (isMember) onOpenChat(channel.id) else onSubscribeChannel(channel)
+                                if (isMember) onOpenChat(channel.id, "") else onSubscribeChannel(channel)
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -367,6 +329,10 @@ fun GlobalSearchScreen(
                                     colorIndex = person.avatarColorIndex.toInt(),
                                     size = 44.dp,
                                     online = person.online && person.showOnlineStatus,
+                                    photoBase64 = person.visiblePhotoBase64(),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { onOpenContactInfo(person.uid) },
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -394,7 +360,7 @@ fun GlobalSearchScreen(
                             shape = RoundedCornerShape(20.dp),
                             containerColor = glass.glassHigh,
                             elevation = 3.dp,
-                            onClick = { onOpenChat(chat.id) },
+                            onClick = { onOpenChat(chat.id, msg.id) },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
@@ -408,7 +374,7 @@ fun GlobalSearchScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        text = chat.displayTitle(viewModel.currentUserId),
+                                        text = chat.displayTitle(viewModel.currentUserId, directoryMap),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.Bold,

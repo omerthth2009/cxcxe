@@ -17,6 +17,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.util.LruCache
 import androidx.core.content.FileProvider
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
@@ -64,6 +65,40 @@ object MediaCompressor {
             val result = compressBitmapToBase64(bitmap)
             bitmap.recycle()
             result
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun compressAvatarToBase64(context: Context, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val source = decodeScaledBitmap(context, uri)
+                ?: return@withContext Result.failure(IllegalArgumentException("تعذر قراءة الصورة المختارة"))
+            val maxDim = 360
+            val scale = min(1f, maxDim.toFloat() / max(source.width, source.height).coerceAtLeast(1))
+            val scaled = if (scale < 0.99f) {
+                Bitmap.createScaledBitmap(
+                    source,
+                    max(1, (source.width * scale).roundToInt()),
+                    max(1, (source.height * scale).roundToInt()),
+                    true
+                )
+            } else source
+            val stream = ByteArrayOutputStream()
+            var quality = 85
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, stream)
+            while (stream.size() > 110 * 1024 && quality > 35) {
+                stream.reset()
+                quality -= 10
+                scaled.compress(Bitmap.CompressFormat.JPEG, quality, stream)
+            }
+            if (scaled != source) scaled.recycle()
+            source.recycle()
+            val encoded = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
+            if (encoded.length > 175_000) {
+                return@withContext Result.failure(IllegalArgumentException("حجم الصورة الشخصية كبير جداً"))
+            }
+            Result.success(encoded)
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -440,13 +475,38 @@ object MediaCompressor {
         }
     }
 
+    private val bitmapCache = object : LruCache<String, Bitmap>(16 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            (value.allocationByteCount / 1024).coerceAtLeast(1)
+    }
+
+    private fun cacheKeyFor(base64: String): String =
+        "${base64.length}:${base64.hashCode()}"
+
+    fun getCachedBitmap(base64: String?): Bitmap? {
+        if (base64.isNullOrBlank()) return null
+        return bitmapCache.get(cacheKeyFor(base64))
+    }
+
     fun decodeBase64ToBitmap(base64: String?): Bitmap? {
         if (base64.isNullOrBlank()) return null
+        val key = cacheKeyFor(base64)
+        bitmapCache.get(key)?.let { return it }
         return try {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { bmp ->
+                bitmapCache.put(key, bmp)
+            }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    suspend fun decodeBase64ToBitmapAsync(base64: String?): Bitmap? {
+        if (base64.isNullOrBlank()) return null
+        getCachedBitmap(base64)?.let { return it }
+        return withContext(Dispatchers.Default) {
+            decodeBase64ToBitmap(base64)
         }
     }
 

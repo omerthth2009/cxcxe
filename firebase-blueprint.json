@@ -2,19 +2,23 @@
   "entities": {
     "PrivateUser": {
       "title": "PrivateUser",
-      "description": "Private authenticated user account document containing PII, privacy settings, custom folders, and personal preferences.",
+      "description": "Private authenticated user account document containing PII, privacy settings, saved contacts, custom folders, FCM token, and personal preferences.",
       "type": "object",
       "properties": {
         "uid": { "type": "string" },
         "displayName": { "type": "string" },
         "username": { "type": "string" },
+        "normalizedUsername": { "type": "string" },
         "email": { "type": "string" },
         "about": { "type": "string" },
         "photoUrl": { "type": "string" },
+        "photoBase64": { "type": "string" },
         "pinnedChatIds": { "type": "array" },
         "archivedChatIds": { "type": "array" },
         "mutedChatIds": { "type": "array" },
         "blockedUserIds": { "type": "array" },
+        "savedContactIds": { "type": "array" },
+        "recentDiscoveredIds": { "type": "array" },
         "mutedStoryAuthorIds": { "type": "array" },
         "customFolders": { "type": "array" },
         "lastSeenPrivacy": { "type": "string", "enum": ["EVERYONE", "CONTACTS", "NOBODY"] },
@@ -23,10 +27,25 @@
         "storyExcludedIds": { "type": "array" },
         "readReceiptsEnabled": { "type": "boolean" },
         "wallpaperPreset": { "type": "string" },
+        "fcmToken": { "type": "string" },
+        "onlineStatus": { "type": "string", "enum": ["ONLINE", "OFFLINE", "RECENTLY"] },
+        "lastSeen": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "about", "createdAt", "updatedAt"]
+    },
+    "UsernameMapping": {
+      "title": "UsernameMapping",
+      "description": "Atomic unique username registry mapping normalizedUsername to owning Firebase UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "username": { "type": "string" },
+        "normalizedUsername": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "normalizedUsername", "createdAt"]
     },
     "UserBackup": {
       "title": "UserBackup",
@@ -63,17 +82,19 @@
     },
     "DirectoryUser": {
       "title": "DirectoryUser",
-      "description": "Public non-PII user directory profile with privacy-filtered online and photo visibility.",
+      "description": "Public non-PII user directory profile with username and privacy-filtered online/photo visibility.",
       "type": "object",
       "properties": {
         "uid": { "type": "string" },
         "displayName": { "type": "string" },
         "searchName": { "type": "string" },
         "username": { "type": "string" },
+        "normalizedUsername": { "type": "string" },
         "searchUsername": { "type": "string" },
         "about": { "type": "string" },
         "avatarColorIndex": { "type": "integer" },
         "photoUrl": { "type": "string" },
+        "photoBase64": { "type": "string" },
         "online": { "type": "boolean" },
         "discoverable": { "type": "boolean" },
         "showOnlineStatus": { "type": "boolean" },
@@ -236,12 +257,49 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["reporterId", "targetId", "targetType", "reason", "createdAt"]
+    },
+    "BookmarkedMessage": {
+      "title": "BookmarkedMessage",
+      "description": "Starred or bookmarked message snapshot owned by an individual user.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string" },
+        "chatId": { "type": "string" },
+        "chatTitle": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "type": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "FILE", "POLL", "SYSTEM"] },
+        "previewText": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messageId", "chatId", "chatTitle", "senderId", "senderName", "type", "previewText", "createdAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Owner-scoped notification record for deep-linking and read state tracking.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["MESSAGE", "CALL", "STORY", "GROUP_INVITE", "SYSTEM"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "chatId": { "type": "string" },
+        "messageId": { "type": "string" },
+        "peerId": { "type": "string" },
+        "statusId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "title", "body", "read", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/PrivateUser" },
-      "description": "Private user account profile containing PII, privacy preferences, and custom folders."
+      "description": "Private user account profile containing PII, privacy preferences, saved contacts, FCM token, and custom folders."
+    },
+    "/usernames/{normalizedUsername}": {
+      "schema": { "$ref": "#/entities/UsernameMapping" },
+      "description": "Unique lowercase username lookup index mapping normalizedUsername to owning Firebase UID."
     },
     "/users/{userId}/backups/{backupId}": {
       "schema": { "$ref": "#/entities/UserBackup" },
@@ -250,6 +308,14 @@
     "/users/{userId}/sessions/{sessionId}": {
       "schema": { "$ref": "#/entities/UserSession" },
       "description": "Per-user active device sessions."
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/BookmarkedMessage" },
+      "description": "Per-user starred/bookmarked messages."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Per-user owner-scoped notification records."
     },
     "/directory/{userId}": {
       "schema": { "$ref": "#/entities/DirectoryUser" },

@@ -178,6 +178,7 @@ fun AuthScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(300L)
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,

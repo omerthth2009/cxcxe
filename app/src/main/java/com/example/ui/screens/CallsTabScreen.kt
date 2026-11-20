@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,41 +56,48 @@ import com.example.R
 import com.example.data.model.CallRecord
 import com.example.data.model.CallStatus
 import com.example.data.model.CallType
+import com.example.data.model.DirectoryUser
 import com.example.data.model.UiState
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GlassSkeletonList
+import com.example.ui.components.TopBarOverflowAction
+import com.example.ui.components.WesalActionIconButton
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatDurationSeconds
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.viewmodel.CallFilter
 import com.example.ui.viewmodel.CallsViewModel
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.OutlinedTextFieldDefaults
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CallsTabScreen(
     viewModel: CallsViewModel,
     onStartCall: (String) -> Unit,
-    topPadding: Dp,
+    topPadding: Dp = 0.dp,
     bottomPadding: Dp,
     newCallTrigger: Int,
     onShowMessage: (String) -> Unit,
     toggleSearchTrigger: Int = 0,
+    onOpenContactInfo: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val callsState by viewModel.filteredCallsState.collectAsStateWithLifecycle()
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
+    val directoryMap by viewModel.directoryMap.collectAsStateWithLifecycle()
     val glass = LocalWesalColors.current
     var showNewCallSheet by remember { mutableStateOf(false) }
     var showCallSearch by remember { mutableStateOf(false) }
     var callSearchQuery by remember { mutableStateOf("") }
+
+    BackHandler(enabled = showCallSearch) {
+        showCallSearch = false
+        callSearchQuery = ""
+    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { msg ->
@@ -110,35 +118,37 @@ fun CallsTabScreen(
     }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(top = topPadding),
+        modifier = modifier.fillMaxSize(),
     ) {
-        AnimatedVisibility(visible = showCallSearch) {
-            OutlinedTextField(
-                value = callSearchQuery,
-                onValueChange = { callSearchQuery = it },
-                placeholder = { Text("ابحث في سجل المكالمات…") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    IconButton(onClick = {
-                        callSearchQuery = ""
-                        showCallSearch = false
-                    }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "إغلاق البحث")
-                    }
+        WesalSectionTopBar(
+            title = stringResource(id = R.string.tab_calls),
+            searchEnabled = true,
+            isSearchExpanded = showCallSearch,
+            onSearchExpandedChange = { showCallSearch = it },
+            searchQuery = callSearchQuery,
+            onSearchQueryChange = { callSearchQuery = it },
+            searchPlaceholder = "ابحث في سجل المكالمات…",
+            searchTestTag = "calls_search_input",
+            actions = {
+                WesalActionIconButton(
+                    icon = Icons.Rounded.AddIcCall,
+                    contentDescription = "مكالمة جديدة",
+                    onClick = { showNewCallSheet = true },
+                    modifier = Modifier.testTag("calls_new_call_button"),
+                )
+            },
+            overflowActions = listOf(
+                TopBarOverflowAction("مكالمة جديدة", Icons.Rounded.AddIcCall) {
+                    showNewCallSheet = true
                 },
-                singleLine = true,
-                shape = RoundedCornerShape(22.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = glass.glassHigh,
-                    unfocusedContainerColor = glass.glassMedium,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-        }
+                TopBarOverflowAction(
+                    label = if (selectedFilter == CallFilter.MISSED) "عرض كل المكالمات" else "المكالمات الفائتة فقط",
+                    icon = Icons.AutoMirrored.Rounded.CallMissed,
+                ) {
+                    viewModel.selectFilter(if (selectedFilter == CallFilter.MISSED) CallFilter.ALL else CallFilter.MISSED)
+                },
+            ),
+        )
         // Quick-Dial Contacts Strip
         if (contacts.isNotEmpty()) {
             LazyRow(
@@ -167,7 +177,8 @@ fun CallsTabScreen(
                                 name = peer.displayName,
                                 colorIndex = peer.avatarColorIndex.toInt(),
                                 size = 48.dp,
-                                online = peer.online,
+                                online = peer.online && peer.showOnlineStatus,
+                                photoBase64 = peer.visiblePhotoBase64(),
                             )
                             Text(
                                 text = peer.displayName,
@@ -281,6 +292,8 @@ fun CallsTabScreen(
                             GlassCallLogCard(
                                 call = call,
                                 currentUserId = viewModel.currentUserId,
+                                directoryMap = directoryMap,
+                                onOpenContactInfo = onOpenContactInfo,
                                 onCallAgain = { peerId, peerName, type ->
                                     viewModel.startCallWithPeer(peerId, peerName, type, onStartCall)
                                 },
@@ -334,6 +347,11 @@ fun CallsTabScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        showNewCallSheet = false
+                                        onOpenContactInfo(peer.uid)
+                                    }
                                     .padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -341,7 +359,8 @@ fun CallsTabScreen(
                                     name = peer.displayName,
                                     colorIndex = peer.avatarColorIndex.toInt(),
                                     size = 48.dp,
-                                    online = peer.online,
+                                    online = peer.online && peer.showOnlineStatus,
+                                    photoBase64 = peer.visiblePhotoBase64(),
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -350,10 +369,11 @@ fun CallsTabScreen(
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold,
                                     )
+                                    val isPeerOnline = peer.online && peer.showOnlineStatus
                                     Text(
-                                        text = if (peer.online) "متصل الآن" else peer.about.ifBlank { "متاح على وصال" },
+                                        text = if (isPeerOnline) "متصل الآن" else peer.about.ifBlank { "متاح على وصال" },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (peer.online) glass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (isPeerOnline) glass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -413,12 +433,16 @@ fun CallsTabScreen(
 private fun GlassCallLogCard(
     call: CallRecord,
     currentUserId: String,
+    directoryMap: Map<String, DirectoryUser>,
+    onOpenContactInfo: (String) -> Unit,
     onCallAgain: (String, String, CallType) -> Unit,
 ) {
     val glass = LocalWesalColors.current
     val isOutgoing = call.callerId == currentUserId
     val peerId = if (isOutgoing) call.calleeId else call.callerId
-    val peerName = if (isOutgoing) call.calleeName else call.callerName
+    val peerDir = directoryMap[peerId]
+    val rawPeerName = if (isOutgoing) call.calleeName else call.callerName
+    val peerName = peerDir?.displayName?.takeIf { it.isNotBlank() } ?: rawPeerName
     val status = call.resolvedStatus()
     val isMissed = status == CallStatus.MISSED || status == CallStatus.DECLINED
 
@@ -433,7 +457,10 @@ private fun GlassCallLogCard(
         shape = RoundedCornerShape(24.dp),
         containerColor = glass.glassMedium,
         elevation = 4.dp,
-        onClick = { onCallAgain(peerId, peerName, call.resolvedCallType()) },
+        onClick = {
+            if (peerId.isNotBlank()) onOpenContactInfo(peerId)
+            else onCallAgain(peerId, peerName, call.resolvedCallType())
+        },
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -442,7 +469,13 @@ private fun GlassCallLogCard(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            WesalAvatar(name = peerName, size = 52.dp)
+            WesalAvatar(
+                name = peerName,
+                colorIndex = peerDir?.avatarColorIndex?.toInt() ?: kotlin.math.abs(peerName.hashCode()),
+                size = 52.dp,
+                online = peerDir?.online == true && peerDir.showOnlineStatus,
+                photoBase64 = peerDir?.visiblePhotoBase64(),
+            )
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(

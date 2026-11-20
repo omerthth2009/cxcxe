@@ -140,6 +140,7 @@ import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.FullscreenVideoPlayerDialog
 import com.example.ui.components.GlassGradientButton
+import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatDurationMillis
 import com.example.ui.theme.LocalWesalColors
@@ -1165,27 +1166,10 @@ fun StoryArchiveScreen(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
             topBar = {
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
-                    containerColor = glass.glassHigh,
-                    elevation = 6.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .defaultMinSize(minHeight = 64.dp)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع", modifier = Modifier.size(24.dp))
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("أرشيف قصصي", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    }
-                }
+                WesalSubScreenTopBar(
+                    title = "أرشيف قصصي",
+                    onBack = onBack,
+                )
             },
         ) { innerPadding ->
             when (val state = archiveState) {

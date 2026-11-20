@@ -42,16 +42,19 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Report
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
@@ -112,28 +115,33 @@ import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.FullscreenVideoPlayerDialog
 import com.example.ui.components.GlassIconContainer
+import com.example.ui.components.SegmentedStatusRing
+import com.example.ui.components.TopBarOverflowAction
+import com.example.ui.components.WesalActionIconButton
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.components.formatDurationMillis
 import com.example.ui.components.formatFileSize
 import com.example.ui.components.formatLastSeen
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.viewmodel.ChatRoomViewModel
+import com.example.ui.viewmodel.ContactProfileViewModel
 import kotlinx.coroutines.launch
 
 @Composable
 fun ContactProfileScreen(
-    peerId: String,
-    viewModel: ChatRoomViewModel,
+    viewModel: ContactProfileViewModel,
     onBack: () -> Unit,
     onStartCall: (String) -> Unit,
     onOpenChat: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val directoryUsers by viewModel.directoryUsers.collectAsStateWithLifecycle()
-    val allUserChats by viewModel.allUserChats.collectAsStateWithLifecycle()
-    val messagesState by viewModel.messagesState.collectAsStateWithLifecycle()
-    val profile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
+    val peer by viewModel.peerUser.collectAsStateWithLifecycle()
+    val mutualGroups by viewModel.mutualGroups.collectAsStateWithLifecycle()
+    val messages by viewModel.sharedMedia.collectAsStateWithLifecycle()
+    val peerStories by viewModel.peerStories.collectAsStateWithLifecycle()
+    val isBlocked by viewModel.isBlocked.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val glass = LocalWesalColors.current
 
@@ -143,20 +151,14 @@ fun ContactProfileScreen(
         onDispose { voiceManager.release() }
     }
 
-    val peer = remember(peerId, directoryUsers) { directoryUsers.firstOrNull { it.uid == peerId } }
     val displayName = peer?.displayName ?: "مستخدم وصال"
     val about = peer?.about?.ifBlank { "متاح على وصال" } ?: "متاح على وصال"
-    val isMuted = viewModel.chatId in (profile?.mutedChatIds ?: emptyList())
-    val isBlocked = peerId in (profile?.blockedUserIds ?: emptyList())
-
-    val messages = (messagesState as? UiState.Success)?.data ?: emptyList()
-    val mutualGroups = remember(allUserChats, peerId) {
-        allUserChats.filter { it.resolvedType() == ChatType.GROUP && peerId in it.participantIds }
-    }
 
     var fullscreenImageBase64 by remember { mutableStateOf<String?>(null) }
     var fullscreenVideoMessage by remember { mutableStateOf<Message?>(null) }
     var showReportDialog by remember { mutableStateOf(false) }
+    var showPeerStoryViewer by remember { mutableStateOf(false) }
+    var fullscreenStoryVideo by remember { mutableStateOf<com.example.data.model.StatusItem?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { snackbarHostState.showSnackbar(it) }
@@ -170,27 +172,22 @@ fun ContactProfileScreen(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
             topBar = {
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp),
-                    containerColor = glass.glassHigh,
-                    elevation = 6.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .defaultMinSize(minHeight = 64.dp)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع", modifier = Modifier.size(24.dp))
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("الملف الشخصي", style = MaterialTheme.typography.titleLarge)
-                    }
-                }
+                WesalSubScreenTopBar(
+                    title = "الملف الشخصي",
+                    onBack = onBack,
+                    overflowActions = listOf(
+                        TopBarOverflowAction(
+                            label = if (isBlocked) "إلغاء حظر المستخدم" else "حظر المستخدم",
+                            icon = Icons.Rounded.Block,
+                            isDestructive = !isBlocked,
+                        ) { viewModel.toggleBlock() },
+                        TopBarOverflowAction(
+                            label = "الإبلاغ عن الحساب",
+                            icon = Icons.Rounded.Report,
+                            isDestructive = true,
+                        ) { showReportDialog = true },
+                    ),
+                )
             },
         ) { innerPadding ->
             var selectedGalleryTab by remember { mutableIntStateOf(0) }
@@ -233,22 +230,63 @@ fun ContactProfileScreen(
                                     .padding(horizontal = 22.dp, vertical = 16.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                WesalAvatar(
-                                    name = displayName,
-                                    colorIndex = peer?.avatarColorIndex?.toInt() ?: 0,
-                                    size = 92.dp,
-                                    online = peer?.online == true && peer.showOnlineStatus,
-                                )
+                                val activeStories = peerStories
+                                val currentPeer = peer
+                                if (activeStories != null && activeStories.statuses.isNotEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { showPeerStoryViewer = true },
+                                    ) {
+                                        SegmentedStatusRing(
+                                            segmentCount = activeStories.statuses.size,
+                                            hasUnseen = activeStories.hasUnseen,
+                                            size = 104.dp,
+                                        ) {
+                                            WesalAvatar(
+                                                name = displayName,
+                                                colorIndex = currentPeer?.avatarColorIndex?.toInt() ?: 0,
+                                                size = 90.dp,
+                                                online = currentPeer?.online == true && currentPeer.showOnlineStatus,
+                                                photoBase64 = currentPeer?.visiblePhotoBase64(),
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { showPeerStoryViewer = true },
+                                    ) {
+                                        Text(
+                                            text = "عرض القصة النشطة (${activeStories.statuses.size})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                } else {
+                                    WesalAvatar(
+                                        name = displayName,
+                                        colorIndex = currentPeer?.avatarColorIndex?.toInt() ?: 0,
+                                        size = 92.dp,
+                                        online = currentPeer?.online == true && currentPeer.showOnlineStatus,
+                                        photoBase64 = currentPeer?.visiblePhotoBase64(),
+                                    )
+                                }
                                 Spacer(modifier = Modifier.height(14.dp))
                                 Text(
                                     text = displayName,
                                     style = MaterialTheme.typography.headlineMedium,
                                     fontWeight = FontWeight.Bold,
                                 )
-                                if (!peer?.username.isNullOrBlank()) {
+                                if (!currentPeer?.username.isNullOrBlank()) {
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "@${peer?.username}",
+                                        text = "@${currentPeer?.username}",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.primary,
                                     )
@@ -256,12 +294,12 @@ fun ContactProfileScreen(
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = when {
-                                        peer == null -> "متصل عبر وصال"
-                                        !peer.showOnlineStatus -> "آخر ظهور مخفي"
-                                        else -> formatLastSeen(peer.online, peer.lastSeenAt)
+                                        currentPeer == null -> "متصل عبر وصال"
+                                        !currentPeer.showOnlineStatus -> "آخر ظهور مخفي"
+                                        else -> formatLastSeen(currentPeer.online, currentPeer.lastSeenAt)
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (peer?.online == true && peer.showOnlineStatus) glass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (currentPeer?.online == true && currentPeer.showOnlineStatus) glass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Spacer(modifier = Modifier.height(12.dp))
                                 Surface(
@@ -290,26 +328,19 @@ fun ContactProfileScreen(
                         ProfileQuickActionCard(
                             icon = Icons.Rounded.ChatBubble,
                             label = "مراسلة",
-                            onClick = onBack,
+                            onClick = { viewModel.openOrCreateDirectChat(onOpenChat) },
                             modifier = Modifier.weight(1f),
                         )
                         ProfileQuickActionCard(
                             icon = Icons.Rounded.Call,
                             label = "صوتية",
-                            onClick = { viewModel.initiateCall(CallType.AUDIO, onStartCall) },
+                            onClick = { viewModel.startCall(CallType.AUDIO, onStartCall) },
                             modifier = Modifier.weight(1f),
                         )
                         ProfileQuickActionCard(
                             icon = Icons.Rounded.Videocam,
                             label = "مرئية",
-                            onClick = { viewModel.initiateCall(CallType.VIDEO, onStartCall) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        ProfileQuickActionCard(
-                            icon = Icons.AutoMirrored.Rounded.VolumeOff,
-                            label = if (isMuted) "صامت" else "كتم",
-                            active = isMuted,
-                            onClick = { viewModel.toggleMuteCurrentChat() },
+                            onClick = { viewModel.startCall(CallType.VIDEO, onStartCall) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -325,7 +356,7 @@ fun ContactProfileScreen(
                             shape = RoundedCornerShape(22.dp),
                             containerColor = glass.glassHigh,
                             elevation = 4.dp,
-                            onClick = { viewModel.toggleBlockPeer(peerId) },
+                            onClick = { viewModel.toggleBlock() },
                             modifier = Modifier.weight(1f),
                         ) {
                             Row(
@@ -412,8 +443,38 @@ fun ContactProfileScreen(
             targetTitle = displayName,
             onDismiss = { showReportDialog = false },
             onSubmit = { reason ->
-                viewModel.submitReport(peerId, "USER", reason) { showReportDialog = false }
+                viewModel.submitReport(reason) { showReportDialog = false }
             },
+        )
+    }
+
+    val activeStoriesForViewer = peerStories
+    if (showPeerStoryViewer && activeStoriesForViewer != null) {
+        StatusStoryViewerDialog(
+            group = activeStoriesForViewer,
+            currentUserId = viewModel.currentUserId,
+            onMarkViewed = viewModel::markStoryViewed,
+            onDelete = {},
+            onDismiss = { showPeerStoryViewer = false },
+            onToggleReaction = { st, emoji -> viewModel.toggleStoryReaction(st, emoji) },
+            onReplyToStory = { st, reply ->
+                val preview = st.caption?.ifBlank { null } ?: "قصة"
+                viewModel.replyToStory(st.authorId, st.authorName, preview, reply) { chatId ->
+                    showPeerStoryViewer = false
+                    onOpenChat(chatId)
+                }
+            },
+            onOpenVideo = { st -> fullscreenStoryVideo = st },
+        )
+    }
+
+    val storyVid = fullscreenStoryVideo
+    if (storyVid != null && !storyVid.mediaBase64.isNullOrBlank()) {
+        FullscreenVideoPlayerDialog(
+            videoBase64 = storyVid.mediaBase64,
+            cacheKey = "story_${storyVid.id}",
+            caption = storyVid.caption.orEmpty(),
+            onDismiss = { fullscreenStoryVideo = null },
         )
     }
 
@@ -442,6 +503,7 @@ fun GroupInfoScreen(
     viewModel: ChatRoomViewModel,
     onBack: () -> Unit,
     onOpenChat: (String) -> Unit,
+    onOpenContactInfo: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -485,46 +547,31 @@ fun GroupInfoScreen(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
             topBar = {
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp),
-                    containerColor = glass.glassHigh,
-                    elevation = 6.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .defaultMinSize(minHeight = 64.dp)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع", modifier = Modifier.size(24.dp))
-                            }
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (isChannel) "معلومات القناة" else "معلومات المجموعة",
-                                style = MaterialTheme.typography.titleLarge,
+                WesalSubScreenTopBar(
+                    title = if (isChannel) "معلومات القناة" else "معلومات المجموعة",
+                    onBack = onBack,
+                    actions = {
+                        if (isAdmin) {
+                            WesalActionIconButton(
+                                icon = Icons.Rounded.Edit,
+                                contentDescription = if (isChannel) "تعديل القناة" else "تعديل المجموعة",
+                                tint = MaterialTheme.colorScheme.primary,
+                                onClick = { showEditGroupDialog = true },
                             )
                         }
-                        if (isAdmin) {
-                            IconButton(
-                                onClick = { showEditGroupDialog = true },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Edit,
-                                    contentDescription = if (isChannel) "تعديل القناة" else "تعديل المجموعة",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(23.dp),
-                                )
-                            }
-                        }
-                    }
-                }
+                    },
+                    overflowActions = listOf(
+                        TopBarOverflowAction(
+                            label = if (isMuted) "تفعيل الإشعارات" else "كتم الإشعارات",
+                            icon = if (isMuted) Icons.Rounded.NotificationsActive else Icons.AutoMirrored.Rounded.VolumeOff,
+                        ) { viewModel.toggleMuteCurrentChat() },
+                        TopBarOverflowAction(
+                            label = "الإبلاغ",
+                            icon = Icons.Rounded.Report,
+                            isDestructive = true,
+                        ) { showReportDialog = true },
+                    ),
+                )
             },
         ) { innerPadding ->
             LazyColumn(
@@ -728,13 +775,21 @@ fun GroupInfoScreen(
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
                                 chat.participantIds.forEachIndexed { idx, memberId ->
-                                    val memberName = chat.participantNames[memberId] ?: "مستخدم وصال"
                                     val dirMember = directoryUsers.firstOrNull { it.uid == memberId }
+                                    val memberName = dirMember?.displayName?.takeIf { it.isNotBlank() }
+                                        ?: chat.participantNames[memberId]
+                                        ?: "مستخدم وصال"
                                     val memberIsAdmin = memberId in chat.adminIds
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(vertical = 8.dp),
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .then(
+                                                if (memberId != viewModel.currentUserId) {
+                                                    Modifier.clickable { onOpenContactInfo(memberId) }
+                                                } else Modifier
+                                            )
+                                            .padding(vertical = 8.dp, horizontal = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         WesalAvatar(
@@ -742,6 +797,7 @@ fun GroupInfoScreen(
                                             colorIndex = dirMember?.avatarColorIndex?.toInt() ?: idx,
                                             size = 46.dp,
                                             online = dirMember?.online == true && dirMember.showOnlineStatus,
+                                            photoBase64 = dirMember?.visiblePhotoBase64(),
                                         )
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
@@ -920,6 +976,7 @@ fun GroupInfoScreen(
                                     colorIndex = candidate.avatarColorIndex.toInt(),
                                     size = 46.dp,
                                     online = candidate.online && candidate.showOnlineStatus,
+                                    photoBase64 = candidate.visiblePhotoBase64(),
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(candidate.displayName, style = MaterialTheme.typography.titleMedium)

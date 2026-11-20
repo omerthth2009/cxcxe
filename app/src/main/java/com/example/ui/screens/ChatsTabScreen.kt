@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -23,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.AddComment
@@ -31,17 +31,19 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
-import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,13 +63,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -87,7 +89,9 @@ import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GlassSkeletonList
+import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.viewmodel.ChatFilter
@@ -98,12 +102,16 @@ import com.example.ui.viewmodel.HomeViewModel
 fun ChatsTabScreen(
     viewModel: HomeViewModel,
     onOpenChat: (String) -> Unit,
-    topPadding: Dp,
+    topPadding: Dp = 0.dp,
     bottomPadding: Dp,
-    newChatTrigger: Int,
+    newChatTrigger: Int = 0,
     onOpenGlobalSearch: () -> Unit = {},
     openFoldersTrigger: Int = 0,
     openChannelsTrigger: Int = 0,
+    onOpenContactInfo: (String) -> Unit = {},
+    onOpenContacts: () -> Unit = {},
+    onOpenBookmarks: () -> Unit = {},
+    onCreateGroupClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val chatsState by viewModel.filteredChats.collectAsStateWithLifecycle()
@@ -111,6 +119,7 @@ fun ChatsTabScreen(
     val publicChannelsState by viewModel.publicChannels.collectAsStateWithLifecycle()
     val directoryState by viewModel.directoryUsers.collectAsStateWithLifecycle()
     val directoryMap by viewModel.directoryMap.collectAsStateWithLifecycle()
+    val draftsMap by viewModel.draftsMap.collectAsStateWithLifecycle()
     val profile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
@@ -118,10 +127,16 @@ fun ChatsTabScreen(
     val customFolders by viewModel.customFolders.collectAsStateWithLifecycle()
     val glass = LocalWesalColors.current
 
+    var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
     var showNewChatSheet by remember { mutableStateOf(false) }
     var showChannelsExplorer by remember { mutableStateOf(false) }
     var showFoldersManager by remember { mutableStateOf(false) }
     var actionTargetChat by remember { mutableStateOf<Chat?>(null) }
+
+    BackHandler(enabled = isSearchExpanded) {
+        isSearchExpanded = false
+        viewModel.updateSearchQuery("")
+    }
 
     LaunchedEffect(newChatTrigger) {
         if (newChatTrigger > 0) {
@@ -144,131 +159,74 @@ fun ChatsTabScreen(
     val archivedIds = profile?.archivedChatIds?.toSet() ?: emptySet()
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(top = topPadding),
+        modifier = modifier.fillMaxSize(),
     ) {
-        // Frosted Glass Search Capsule + Global Search + Channels Explorer + Saved Messages
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FrostedGlassSurface(
-                shape = RoundedCornerShape(26.dp),
-                containerColor = glass.glassHigh,
-                elevation = 4.dp,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp),
-            ) {
+        WesalSectionTopBar(
+            title = stringResource(id = R.string.app_name),
+            isBrandTitle = true,
+            searchEnabled = true,
+            isSearchExpanded = isSearchExpanded,
+            onSearchExpandedChange = { isSearchExpanded = it },
+            searchQuery = searchQuery,
+            onSearchQueryChange = viewModel::updateSearchQuery,
+            searchPlaceholder = stringResource(id = R.string.search_chats_hint),
+            searchTestTag = "chats_search_input",
+            expandedSearchFooter = {
                 Row(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 14.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.Start,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(21.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.CenterStart,
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
+                        elevation = 0.dp,
+                        onClick = {
+                            isSearchExpanded = false
+                            viewModel.updateSearchQuery("")
+                            onOpenGlobalSearch()
+                        },
+                        modifier = Modifier.testTag("open_global_search_button"),
                     ) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = stringResource(id = R.string.search_chats_hint),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = viewModel::updateSearchQuery,
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("chats_search_input"),
-                        )
-                    }
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { viewModel.updateSearchQuery("") },
-                            modifier = Modifier.size(40.dp),
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "مسح البحث",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                    } else {
-                        IconButton(
-                            onClick = onOpenGlobalSearch,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("open_global_search_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ManageSearch,
-                                contentDescription = "البحث الشامل",
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "البحث الشامل في كل الرسائل والقنوات",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }
                 }
-            }
+            },
+            overflowActions = listOf(
+                TopBarOverflowAction("جهات الاتصال", Icons.Rounded.Contacts, onClick = onOpenContacts),
+                TopBarOverflowAction("مجموعة جديدة", Icons.Rounded.GroupAdd, onClick = onCreateGroupClick),
+                TopBarOverflowAction("إدارة المجلدات", Icons.Rounded.FolderSpecial) {
+                    showFoldersManager = true
+                },
+                TopBarOverflowAction("استكشاف القنوات", Icons.Rounded.Explore) {
+                    showChannelsExplorer = true
+                },
+                TopBarOverflowAction("الرسائل المحفوظة", Icons.Rounded.Bookmark) {
+                    viewModel.openSavedMessages(onOpenChat)
+                },
+                TopBarOverflowAction("الرسائل المميزة بنجمة", Icons.Rounded.Star, onClick = onOpenBookmarks),
+            ),
+        )
 
-            FrostedGlassSurface(
-                shape = CircleShape,
-                containerColor = glass.glassHigh,
-                elevation = 4.dp,
-                onClick = { showChannelsExplorer = true },
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("open_channels_explorer_button"),
-            ) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Campaign,
-                        contentDescription = "استكشاف القنوات",
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(23.dp),
-                    )
-                }
-            }
-
-            FrostedGlassSurface(
-                shape = CircleShape,
-                containerColor = glass.glassHigh,
-                elevation = 4.dp,
-                onClick = { viewModel.openSavedMessages(onOpenChat) },
-                modifier = Modifier.size(48.dp),
-            ) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Bookmark,
-                        contentDescription = "الرسائل المحفوظة",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
-        }
+        Spacer(modifier = Modifier.height(10.dp))
 
         // Horizontal Folder Pills (Built-in + Custom Telegram-style Folders + Manage button)
         val filters = listOf(
@@ -456,10 +414,16 @@ fun ChatsTabScreen(
                                 GlassChatRowCard(
                                     chat = chat,
                                     currentUserId = viewModel.currentUserId,
+                                    directoryMap = directoryMap,
+                                    draftText = draftsMap[chat.id].orEmpty(),
+                                    photoBase64 = peer?.visiblePhotoBase64(),
                                     isOnline = peer?.online == true && peer.showOnlineStatus,
                                     isPinned = chat.id in pinnedIds,
                                     isMuted = chat.id in mutedIds,
                                     isSavedMessages = isSaved,
+                                    onAvatarClick = if (peerId != null && !isSaved) {
+                                        { onOpenContactInfo(peerId) }
+                                    } else null,
                                     onClick = { onOpenChat(chat.id) },
                                     onLongClick = { actionTargetChat = chat },
                                 )
@@ -495,6 +459,10 @@ fun ChatsTabScreen(
                                             colorIndex = contact.avatarColorIndex.toInt(),
                                             size = 48.dp,
                                             online = contact.online && contact.showOnlineStatus,
+                                            photoBase64 = contact.visiblePhotoBase64(),
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable { onOpenContactInfo(contact.uid) },
                                         )
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
@@ -544,7 +512,7 @@ fun ChatsTabScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = targetChat.displayTitle(viewModel.currentUserId),
+                    text = targetChat.displayTitle(viewModel.currentUserId, directoryMap),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 4.dp),
@@ -704,21 +672,25 @@ private fun ChatActionSheetRow(
 private fun GlassChatRowCard(
     chat: Chat,
     currentUserId: String,
+    directoryMap: Map<String, DirectoryUser> = emptyMap(),
+    draftText: String = "",
+    photoBase64: String? = null,
     isOnline: Boolean,
     isPinned: Boolean,
     isMuted: Boolean,
     isSavedMessages: Boolean,
+    onAvatarClick: (() -> Unit)? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     val glass = LocalWesalColors.current
-    val title = chat.displayTitle(currentUserId)
+    val title = chat.displayTitle(currentUserId, directoryMap)
     val unread = chat.unreadCountFor(currentUserId)
     val chatType = chat.resolvedType()
     val isGroup = chatType == ChatType.GROUP
     val isChannel = chatType == ChatType.CHANNEL
     val isSentByMe = chat.lastMessageSenderId == currentUserId
-    val typingNames = chat.activeTypingNames(currentUserId)
+    val typingNames = chat.activeTypingNames(currentUserId, directoryMap = directoryMap)
 
     FrostedGlassSurface(
         shape = RoundedCornerShape(24.dp),
@@ -752,6 +724,12 @@ private fun GlassChatRowCard(
                     online = isOnline && !isGroup && !isSavedMessages,
                     isGroup = isGroup,
                     isSavedMessages = isSavedMessages,
+                    photoBase64 = photoBase64,
+                    modifier = if (onAvatarClick != null) {
+                        Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onAvatarClick)
+                    } else Modifier,
                 )
             }
 
@@ -845,6 +823,16 @@ private fun GlassChatRowCard(
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
+                    } else if (draftText.isNotBlank()) {
+                        Text(
+                            text = "مسودة: $draftText",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
                     } else {
                         Row(
                             modifier = Modifier.weight(1f),
@@ -1097,6 +1085,7 @@ private fun NewChatOrGroupSheetContent(
                                     colorIndex = peer.avatarColorIndex.toInt(),
                                     size = 46.dp,
                                     online = peer.online && peer.showOnlineStatus,
+                                    photoBase64 = peer.visiblePhotoBase64(),
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {

@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -19,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.notifications.WesalNotificationHelper
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.authStateFlow
@@ -33,21 +35,68 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private data class LaunchNotificationTarget(
+    val chatId: String = "",
+    val messageId: String = "",
+    val callId: String = "",
+    val requestNonce: Int = 0,
+)
+
 class MainActivity : ComponentActivity() {
+    private var launchTargetState by mutableStateOf(LaunchNotificationTarget())
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        extractLaunchTarget(intent, nonce = 1)?.let { launchTargetState = it }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         setContent {
-            WesalRootApp()
+            val target = launchTargetState
+            WesalRootApp(
+                launchChatId = target.chatId,
+                launchMessageId = target.messageId,
+                launchCallId = target.callId,
+                launchRequestNonce = target.requestNonce,
+                onConsumeLaunchTarget = {
+                    launchTargetState = LaunchNotificationTarget(requestNonce = launchTargetState.requestNonce)
+                },
+            )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractLaunchTarget(intent, nonce = launchTargetState.requestNonce + 1)?.let {
+            launchTargetState = it
+        }
+    }
+
+    private fun extractLaunchTarget(intent: Intent?, nonce: Int): LaunchNotificationTarget? {
+        if (intent == null) return null
+        val chatId = intent.getStringExtra(WesalNotificationHelper.EXTRA_CHAT_ID).orEmpty()
+        val messageId = intent.getStringExtra(WesalNotificationHelper.EXTRA_MESSAGE_ID).orEmpty()
+        val callId = intent.getStringExtra(WesalNotificationHelper.EXTRA_CALL_ID).orEmpty()
+        if (chatId.isBlank() && callId.isBlank()) return null
+        return LaunchNotificationTarget(
+            chatId = chatId,
+            messageId = messageId,
+            callId = callId,
+            requestNonce = nonce,
+        )
     }
 }
 
 @Composable
-fun WesalRootApp() {
+fun WesalRootApp(
+    launchChatId: String = "",
+    launchMessageId: String = "",
+    launchCallId: String = "",
+    launchRequestNonce: Int = 0,
+    onConsumeLaunchTarget: () -> Unit = {},
+) {
     val context = LocalContext.current
     val themePreferencesRepository = remember(context) {
         ThemePreferencesRepository(context.applicationContext)
@@ -58,7 +107,14 @@ fun WesalRootApp() {
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         WesalTheme(wallpaperPreset = wallpaperPreset) {
-            AppAuthGate(themePreferencesRepository = themePreferencesRepository)
+            AppAuthGate(
+                themePreferencesRepository = themePreferencesRepository,
+                launchChatId = launchChatId,
+                launchMessageId = launchMessageId,
+                launchCallId = launchCallId,
+                launchRequestNonce = launchRequestNonce,
+                onConsumeLaunchTarget = onConsumeLaunchTarget,
+            )
         }
     }
 }
@@ -66,6 +122,11 @@ fun WesalRootApp() {
 @Composable
 private fun AppAuthGate(
     themePreferencesRepository: ThemePreferencesRepository,
+    launchChatId: String = "",
+    launchMessageId: String = "",
+    launchCallId: String = "",
+    launchRequestNonce: Int = 0,
+    onConsumeLaunchTarget: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val auth = Firebase.auth
@@ -108,6 +169,11 @@ private fun AppAuthGate(
             MainAppNavHost(
                 currentUserId = uid,
                 themePreferencesRepository = themePreferencesRepository,
+                launchChatId = launchChatId,
+                launchMessageId = launchMessageId,
+                launchCallId = launchCallId,
+                launchRequestNonce = launchRequestNonce,
+                onConsumeLaunchTarget = onConsumeLaunchTarget,
             )
         }
     }

@@ -78,6 +78,7 @@ class HomeViewModel(
     private val authRepository: AuthRepository,
     private val callRepository: CallRepository,
     val currentUserId: String,
+    private val themePreferencesRepository: ThemePreferencesRepository? = null,
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
@@ -132,6 +133,29 @@ class HomeViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
+    val directoryUsers: StateFlow<UiState<List<DirectoryUser>>> = chatRepository.observeDirectoryUsers()
+        .map<List<DirectoryUser>, UiState<List<DirectoryUser>>> { list ->
+            UiState.Success(list.filter { it.uid != currentUserId })
+        }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل جهات الاتصال")))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val directoryMap: StateFlow<Map<String, DirectoryUser>> = directoryUsers
+        .map { state ->
+            ((state as? UiState.Success)?.data ?: emptyList()).associateBy { it.uid }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
+
+    val draftsMap: StateFlow<Map<String, String>> = (themePreferencesRepository?.allDraftsFlow
+        ?: MutableStateFlow(emptyMap()))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
+
     val filteredChats: StateFlow<UiState<List<Chat>>> = combine(
         rawChatsState,
         _searchQuery,
@@ -139,6 +163,9 @@ class HomeViewModel(
         _selectedCustomFolderId,
         currentUserProfile,
     ) { state, query, filter, customFolderId, profile ->
+        Triple(state, query, Triple(filter, customFolderId, profile))
+    }.combine(directoryMap) { (state, query, meta), dirMap ->
+        val (filter, customFolderId, profile) = meta
         when (state) {
             is UiState.Loading -> UiState.Loading
             is UiState.Error -> state
@@ -165,7 +192,7 @@ class HomeViewModel(
                             ChatFilter.ARCHIVED -> isArchived
                         }
                     }
-                    val title = chat.displayTitle(currentUserId).lowercase()
+                    val title = chat.displayTitle(currentUserId, dirMap).lowercase()
                     val preview = chat.lastMessageText.lowercase()
                     val handle = chat.channelHandle?.lowercase().orEmpty()
                     val matchesSearch = q.isEmpty() || title.contains(q) || preview.contains(q) || handle.contains(q)
@@ -179,31 +206,17 @@ class HomeViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    val directoryUsers: StateFlow<UiState<List<DirectoryUser>>> = chatRepository.observeDirectoryUsers()
-        .map<List<DirectoryUser>, UiState<List<DirectoryUser>>> { list ->
-            UiState.Success(list.filter { it.uid != currentUserId })
+    val incomingRingingCall: StateFlow<CallRecord?> = combine(
+        callRepository.observeCalls(currentUserId),
+        currentUserProfile,
+    ) { calls, profile ->
+        val blockedIds = profile?.blockedUserIds?.toSet() ?: emptySet()
+        calls.firstOrNull {
+            it.calleeId == currentUserId &&
+                it.resolvedStatus() == CallStatus.RINGING &&
+                it.callerId !in blockedIds
         }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل جهات الاتصال")))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val directoryMap: StateFlow<Map<String, DirectoryUser>> = directoryUsers
-        .map { state ->
-            ((state as? UiState.Success)?.data ?: emptyList()).associateBy { it.uid }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
-
-    val incomingRingingCall: StateFlow<CallRecord?> = callRepository.observeCalls(currentUserId)
-        .map { calls ->
-            calls.firstOrNull {
-                it.calleeId == currentUserId && it.resolvedStatus() == CallStatus.RINGING
-            }
-        }
+    }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
@@ -212,6 +225,26 @@ class HomeViewModel(
             emit(null)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    init {
+        viewModelScope.launch {
+            combine(
+                callRepository.observeCalls(currentUserId).catch { emit(emptyList()) },
+                currentUserProfile,
+            ) { calls, profile ->
+                val blockedIds = profile?.blockedUserIds?.toSet() ?: emptySet()
+                calls.filter {
+                    it.calleeId == currentUserId &&
+                        it.resolvedStatus() == CallStatus.RINGING &&
+                        it.callerId in blockedIds
+                }
+            }.collect { blockedIncoming ->
+                blockedIncoming.forEach { call ->
+                    callRepository.updateCallStatus(call.id, CallStatus.DECLINED, 0L)
+                }
+            }
+        }
+    }
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
@@ -372,6 +405,7 @@ class ChatRoomViewModel(
     private val callRepository: CallRepository,
     val chatId: String,
     val currentUserId: String,
+    private val themePreferencesRepository: ThemePreferencesRepository? = null,
 ) : ViewModel() {
 
     private val _events = MutableSharedFlow<String>()
@@ -389,8 +423,21 @@ class ChatRoomViewModel(
     private val _selectedMessageIds = MutableStateFlow<Set<String>>(emptySet())
     val selectedMessageIds: StateFlow<Set<String>> = _selectedMessageIds.asStateFlow()
 
+    private val _visibleMessageLimit = MutableStateFlow(60)
+    val visibleMessageLimit: StateFlow<Int> = _visibleMessageLimit.asStateFlow()
+
+    private val _initialDraft = MutableStateFlow<String?>(null)
+    val initialDraft: StateFlow<String?> = _initialDraft.asStateFlow()
+
     private var typingClearJob: Job? = null
     private var lastTypingSentAt: Long = 0L
+
+    init {
+        viewModelScope.launch {
+            val saved = themePreferencesRepository?.allDraftsFlow?.firstOrNull()?.get(chatId).orEmpty()
+            _initialDraft.value = saved
+        }
+    }
 
     val currentUserProfile: StateFlow<PrivateUser?> = authRepository.observePrivateProfile(currentUserId)
         .catch { error ->
@@ -431,6 +478,57 @@ class ChatRoomViewModel(
     val directoryUsers: StateFlow<List<DirectoryUser>> = chatRepository.observeDirectoryUsers()
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val directoryMap: StateFlow<Map<String, DirectoryUser>> = directoryUsers
+        .map { list -> list.associateBy { it.uid } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
+
+    val bookmarkedMessageIds: StateFlow<Set<String>> = authRepository.observeBookmarks(currentUserId)
+        .map { list -> list.map { it.messageId }.toSet() }
+        .catch { emit(emptySet()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    fun loadOlderMessages() {
+        _visibleMessageLimit.value += 60
+    }
+
+    fun ensureMessageVisible(allMessages: List<Message>, messageId: String) {
+        if (messageId.isBlank()) return
+        val idx = allMessages.indexOfFirst { it.id == messageId }
+        if (idx >= 0) {
+            val fromEnd = allMessages.size - idx
+            if (fromEnd > _visibleMessageLimit.value) {
+                _visibleMessageLimit.value = fromEnd + 20
+            }
+        }
+    }
+
+    fun saveDraft(text: String) {
+        viewModelScope.launch {
+            themePreferencesRepository?.saveChatDraft(chatId, text)
+        }
+    }
+
+    fun clearDraft() {
+        viewModelScope.launch {
+            themePreferencesRepository?.clearChatDraft(chatId)
+        }
+    }
+
+    fun toggleBookmark(message: Message) {
+        val chatTitle = (chatState.value as? UiState.Success)?.data
+            ?.displayTitle(currentUserId, directoryMap.value)
+            ?: "محادثة وصال"
+        viewModelScope.launch {
+            authRepository.toggleBookmark(message, chatTitle)
+                .onSuccess { added ->
+                    _events.emit(if (added) "تمت إضافة الرسالة للمحفوظات المميزة بنجمة" else "تمت إزالة النجمة من الرسالة")
+                }
+                .onFailure { err ->
+                    _events.emit(err.localizedMessage ?: "تعذر حفظ الرسالة")
+                }
+        }
+    }
 
     fun setReplyTarget(message: Message?) {
         _editingMessage.value = null
@@ -690,6 +788,7 @@ class ChatRoomViewModel(
                 replyPreview = reply?.let { buildReplyPreview(it) },
             ).onSuccess {
                 _replyingTo.value = null
+                themePreferencesRepository?.clearChatDraft(chatId)
             }.onFailure { err ->
                 _events.emit(err.localizedMessage ?: "تعذر إرسال الرسالة")
             }
@@ -834,10 +933,35 @@ class ChatRoomViewModel(
             }
             return
         }
+        val blockedIds = currentUserProfile.value?.blockedUserIds ?: emptyList()
+        if (peerId in blockedIds) {
+            viewModelScope.launch {
+                _events.emit("قم بإلغاء حظر جهة الاتصال أولاً لإجراء مكالمة")
+            }
+            return
+        }
         val myName = currentUserProfile.value?.displayName ?: "مستخدم وصال"
-        val peerName = chat.displayTitle(currentUserId)
+        val peerName = chat.displayTitle(currentUserId, directoryMap.value)
         viewModelScope.launch {
             callRepository.startCall(myName, peerId, peerName, callType)
+                .onSuccess { callId -> onCallCreated(callId) }
+                .onFailure { err ->
+                    _events.emit(err.localizedMessage ?: "تعذر بدء المكالمة")
+                }
+        }
+    }
+
+    fun initiateCallForPeer(peer: DirectoryUser, callType: CallType, onCallCreated: (String) -> Unit) {
+        val blockedIds = currentUserProfile.value?.blockedUserIds ?: emptyList()
+        if (peer.uid in blockedIds) {
+            viewModelScope.launch {
+                _events.emit("قم بإلغاء حظر جهة الاتصال أولاً لإجراء مكالمة")
+            }
+            return
+        }
+        val myName = currentUserProfile.value?.displayName ?: "مستخدم وصال"
+        viewModelScope.launch {
+            callRepository.startCall(myName, peer.uid, peer.displayName, callType)
                 .onSuccess { callId -> onCallCreated(callId) }
                 .onFailure { err ->
                     _events.emit(err.localizedMessage ?: "تعذر بدء المكالمة")
@@ -894,18 +1018,32 @@ class StatusViewModel(
         directoryUsers,
     ) { items, profile, contacts ->
         val contactIds = contacts.map { it.uid }.toSet()
+        val dirById = contacts.associateBy { it.uid }
         val mutedAuthors = profile?.mutedStoryAuthorIds?.toSet() ?: emptySet()
-        val visibleItems = items.filter { it.isVisibleTo(currentUserId, contactIds) }
+        val blockedIds = profile?.blockedUserIds?.toSet() ?: emptySet()
+        val visibleItems = items.filter { it.authorId !in blockedIds && it.isVisibleTo(currentUserId, contactIds) }
         val grouped = visibleItems.groupBy { it.authorId }.map { (authorId, list) ->
             val first = list.first()
+            val dir = dirById[authorId]
             val unseen = list.any { currentUserId !in it.viewerIds }
+            val resolvedName = if (authorId == currentUserId) {
+                profile?.displayName?.takeIf { it.isNotBlank() } ?: first.authorName
+            } else {
+                dir?.displayName?.takeIf { it.isNotBlank() } ?: first.authorName
+            }
+            val resolvedPhoto = if (authorId == currentUserId) {
+                profile?.photoBase64?.takeIf { it.isNotBlank() }
+            } else {
+                dir?.visiblePhotoBase64()
+            }
             AuthorStatusGroup(
                 authorId = authorId,
-                authorName = first.authorName,
+                authorName = resolvedName,
                 authorColorIndex = first.authorColorIndex.toInt(),
                 statuses = list,
                 hasUnseen = unseen,
                 isMuted = authorId in mutedAuthors,
+                authorPhotoBase64 = resolvedPhoto,
             )
         }.sortedWith(
             compareByDescending<AuthorStatusGroup> { it.authorId == currentUserId }
@@ -1153,11 +1291,25 @@ class CallsViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    val directoryMap: StateFlow<Map<String, DirectoryUser>> = contacts
+        .map { list -> list.associateBy { it.uid } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
+
+    val blockedUserIds: StateFlow<Set<String>> = currentUserProfile
+        .map { it?.blockedUserIds?.toSet() ?: emptySet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
     fun selectFilter(filter: CallFilter) {
         _selectedFilter.value = filter
     }
 
     fun startCallWithPeer(calleeId: String, calleeName: String, callType: CallType, onCallStarted: (String) -> Unit) {
+        if (calleeId in blockedUserIds.value) {
+            viewModelScope.launch {
+                _events.emit("قم بإلغاء حظر جهة الاتصال أولاً لإجراء مكالمة")
+            }
+            return
+        }
         val myName = currentUserProfile.value?.displayName ?: "مستخدم وصال"
         viewModelScope.launch {
             callRepository.startCall(myName, calleeId, calleeName, callType)
@@ -1213,6 +1365,7 @@ class ActiveCallViewModel(
     private var pendingAcceptCall = false
     private var pendingAcceptWithVideo = true
     private var iceObserverJob: Job? = null
+    private var ringingTimeoutJob: Job? = null
     private val appliedIceIds = mutableSetOf<String>()
 
     val eglContext: EglBase.Context?
@@ -1227,8 +1380,23 @@ class ActiveCallViewModel(
                 val callStatus = record.resolvedStatus()
 
                 if (callStatus == CallStatus.ENDED || callStatus == CallStatus.DECLINED || callStatus == CallStatus.MISSED) {
+                    ringingTimeoutJob?.cancel()
+                    ringingTimeoutJob = null
                     _connectionState.value = WebRtcConnectionState.ENDED
                     return@collect
+                }
+
+                if (callStatus == CallStatus.ACTIVE) {
+                    ringingTimeoutJob?.cancel()
+                    ringingTimeoutJob = null
+                } else if (isCaller && callStatus == CallStatus.RINGING && ringingTimeoutJob == null) {
+                    ringingTimeoutJob = viewModelScope.launch {
+                        delay(45_000L)
+                        val latest = (callState.value as? UiState.Success)?.data
+                        if (latest?.resolvedStatus() == CallStatus.RINGING) {
+                            callRepository.updateCallStatus(callId, CallStatus.MISSED, 0L)
+                        }
+                    }
                 }
 
                 if (isCaller && !offerStarted && webRtcManager != null && callStatus == CallStatus.RINGING) {
@@ -1370,6 +1538,8 @@ class ActiveCallViewModel(
     }
 
     fun endCall(durationSeconds: Long, wasAnswered: Boolean, isCaller: Boolean) {
+        ringingTimeoutJob?.cancel()
+        ringingTimeoutJob = null
         iceObserverJob?.cancel()
         webRtcManager?.dispose()
         webRtcManager = null
@@ -1384,6 +1554,7 @@ class ActiveCallViewModel(
     }
 
     override fun onCleared() {
+        ringingTimeoutJob?.cancel()
         iceObserverJob?.cancel()
         webRtcManager?.dispose()
         webRtcManager = null
@@ -1494,9 +1665,16 @@ class SettingsViewModel(
         }
     }
 
-    fun updateProfile(displayName: String, about: String, username: String = "", onSaved: () -> Unit) {
+    fun updateProfile(
+        displayName: String,
+        about: String,
+        username: String = "",
+        photoBase64: String? = null,
+        clearPhoto: Boolean = false,
+        onSaved: () -> Unit = {},
+    ) {
         viewModelScope.launch {
-            authRepository.updateProfile(displayName, about, username)
+            authRepository.updateProfile(displayName, about, username, photoBase64, clearPhoto)
                 .onSuccess {
                     _events.emit("تم تحديث الملف الشخصي")
                     onSaved()
