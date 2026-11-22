@@ -12,6 +12,87 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
+sealed interface UsernameValidationResult {
+    data class Valid(
+        val username: String,
+        val normalizedUsername: String,
+    ) : UsernameValidationResult
+
+    data class Invalid(val message: String) : UsernameValidationResult
+}
+
+sealed interface UsernameAvailability {
+    data object Idle : UsernameAvailability
+    data class Checking(val username: String) : UsernameAvailability
+    data class Invalid(val message: String) : UsernameAvailability
+    data class OwnCurrent(val username: String, val normalizedUsername: String) : UsernameAvailability
+    data class Available(val username: String, val normalizedUsername: String) : UsernameAvailability
+    data class Taken(val normalizedUsername: String) : UsernameAvailability
+    data class Error(val message: String) : UsernameAvailability
+}
+
+sealed interface UsernameLookupState {
+    data object Idle : UsernameLookupState
+    data class Searching(val normalizedQuery: String) : UsernameLookupState
+    data class Found(val user: DirectoryUser, val normalizedQuery: String) : UsernameLookupState
+    data class NotFound(val normalizedQuery: String) : UsernameLookupState
+    data class InvalidFormat(val message: String) : UsernameLookupState
+    data class Error(val message: String, val lastQuery: String) : UsernameLookupState
+}
+
+object UsernamePolicy {
+    const val MIN_LENGTH = 3
+    const val MAX_LENGTH = 30
+    private val ALLOWED_CHARS_REGEX = Regex("^[a-zA-Z0-9_]+$")
+    private val HAS_LETTER_REGEX = Regex(".*[a-zA-Z].*")
+
+    fun normalizeInput(raw: String): String =
+        raw.trim().removePrefix("@").trim()
+
+    fun normalizeKey(raw: String): String =
+        normalizeInput(raw).lowercase()
+
+    fun validate(raw: String): UsernameValidationResult {
+        val clean = normalizeInput(raw)
+        if (clean.isEmpty()) {
+            return UsernameValidationResult.Invalid("يرجى إدخال اسم مستخدم")
+        }
+        if (clean.any { it.isWhitespace() }) {
+            return UsernameValidationResult.Invalid("اسم المستخدم لا يمكن أن يحتوي على مسافات")
+        }
+        if (clean.length < MIN_LENGTH) {
+            return UsernameValidationResult.Invalid("يجب أن يكون اسم المستخدم 3 أحرف على الأقل")
+        }
+        if (clean.length > MAX_LENGTH) {
+            return UsernameValidationResult.Invalid("يجب أن لا يتجاوز اسم المستخدم 30 حرفاً")
+        }
+        if (!ALLOWED_CHARS_REGEX.matches(clean)) {
+            return UsernameValidationResult.Invalid("يُسمح فقط بالأحرف الإنجليزية والأرقام والشرطة السفلية (_)")
+        }
+        if (!HAS_LETTER_REGEX.matches(clean)) {
+            return UsernameValidationResult.Invalid("يجب أن يحتوي اسم المستخدم على حرف إنجليزي واحد على الأقل")
+        }
+        return UsernameValidationResult.Valid(
+            username = clean,
+            normalizedUsername = clean.lowercase(),
+        )
+    }
+
+    fun looksLikeUsernameQuery(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return false
+        if (trimmed.startsWith("@")) return trimmed.length > 1
+        return trimmed.length in MIN_LENGTH..MAX_LENGTH &&
+            ALLOWED_CHARS_REGEX.matches(trimmed) &&
+            HAS_LETTER_REGEX.matches(trimmed)
+    }
+
+    fun directChatId(uid1: String, uid2: String): String {
+        val sorted = listOf(uid1.trim(), uid2.trim()).filter { it.isNotEmpty() }.distinct().sorted()
+        return if (sorted.size <= 1) "${sorted.firstOrNull().orEmpty()}_self" else sorted.joinToString("_")
+    }
+}
+
 enum class ChatType {
     DIRECT,
     GROUP,
@@ -30,11 +111,72 @@ enum class MessageType {
     AUDIO,
     FILE,
     POLL,
+    LOCATION,
     SYSTEM;
 
     companion object {
         fun fromRaw(raw: String?): MessageType =
             entries.firstOrNull { it.name == raw } ?: TEXT
+    }
+}
+
+enum class PresenceStatus(
+    val labelAr: String,
+    val badgeEmoji: String,
+    val showsOnlineDot: Boolean,
+) {
+    AVAILABLE("متاح", "🟢", true),
+    BUSY("مشغول", "🔴", true),
+    STUDYING("أدرس", "📚", true),
+    WORKING("أعمل", "💻", true),
+    AWAY("بالخارج", "🌙", false),
+    INVISIBLE("مخفي", "👻", false);
+
+    companion object {
+        fun fromRaw(raw: String?): PresenceStatus = when (raw) {
+            "ONLINE" -> AVAILABLE
+            "OFFLINE", "RECENTLY" -> AWAY
+            else -> entries.firstOrNull { it.name == raw } ?: AVAILABLE
+        }
+    }
+}
+
+enum class GroupActivityType(val labelAr: String, val badgeEmoji: String) {
+    EVENT("فعالية", "📅"),
+    ANNOUNCEMENT("إعلان", "📢"),
+    TASK("مهمة", "✅");
+
+    companion object {
+        fun fromRaw(raw: String?): GroupActivityType =
+            entries.firstOrNull { it.name == raw } ?: EVENT
+    }
+}
+
+enum class ProfileThemePreset(
+    val labelAr: String,
+    val startColorLong: Long,
+    val endColorLong: Long,
+) {
+    DEFAULT("الإفتراضي الزمردي", 0xFF0EA5A4, 0xFF2DD4BF),
+    EMERALD_GOLD("زمردي ذهبي", 0xFF047857, 0xFFF59E0B),
+    OCEAN_MIST("ضباب المحيط", 0xFF0284C7, 0xFF38BDF8),
+    ROSE_QUARTZ("كوارتز وردي", 0xFFBE185D, 0xFFFB7185),
+    MIDNIGHT_AURORA("شفق منتصف الليل", 0xFF4338CA, 0xFF0EA5E9);
+
+    companion object {
+        fun fromRaw(raw: String?): ProfileThemePreset =
+            entries.firstOrNull { it.name == raw } ?: DEFAULT
+    }
+}
+
+enum class RsvpResponse(val labelAr: String) {
+    GOING("سأحضر"),
+    MAYBE("ربما"),
+    DECLINED("أعتذر");
+
+    companion object {
+        fun fromRaw(raw: String?): RsvpResponse? =
+            entries.firstOrNull { it.name == raw }
     }
 }
 
@@ -127,6 +269,7 @@ data class PrivateUser(
     val uid: String = "",
     val displayName: String = "",
     val username: String? = null,
+    val normalizedUsername: String? = null,
     val email: String? = null,
     val about: String = "",
     val photoUrl: String? = null,
@@ -135,6 +278,8 @@ data class PrivateUser(
     val archivedChatIds: List<String> = emptyList(),
     val mutedChatIds: List<String> = emptyList(),
     val blockedUserIds: List<String> = emptyList(),
+    val savedContactIds: List<String> = emptyList(),
+    val recentDiscoveredIds: List<String> = emptyList(),
     val mutedStoryAuthorIds: List<String> = emptyList(),
     val customFolders: List<String> = emptyList(),
     val lastSeenPrivacy: String = "EVERYONE",
@@ -143,13 +288,25 @@ data class PrivateUser(
     val storyExcludedIds: List<String> = emptyList(),
     val readReceiptsEnabled: Boolean = true,
     val wallpaperPreset: String = "AURORA_LAVENDER",
+    val fcmToken: String? = null,
+    val onlineStatus: String = "ONLINE",
+    val presenceStatus: String = "AVAILABLE",
+    val customStatusText: String = "",
+    val profileTheme: String = "DEFAULT",
+    val profileCoverBase64: String? = null,
+    val profileLinks: List<String> = emptyList(),
+    @ServerTimestamp val lastSeen: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
+    fun hasClaimedUsername(): Boolean =
+        !username.isNullOrBlank() && !normalizedUsername.isNullOrBlank()
+
     fun decodedFolders(): List<CustomFolder> = customFolders.mapNotNull { CustomFolder.decode(it) }
     fun resolvedLastSeenPrivacy(): VisibilityLevel = VisibilityLevel.fromRaw(lastSeenPrivacy)
     fun resolvedPhotoPrivacy(): VisibilityLevel = VisibilityLevel.fromRaw(profilePhotoPrivacy)
     fun resolvedStoryPrivacy(): StoryPrivacy = StoryPrivacy.fromRaw(storyPrivacyDefault)
+    fun resolvedPresenceStatus(): PresenceStatus = PresenceStatus.fromRaw(presenceStatus)
 }
 
 @Keep
@@ -189,12 +346,18 @@ data class DirectoryUser(
     val displayName: String = "",
     val searchName: String = "",
     val username: String? = null,
+    val normalizedUsername: String? = null,
     val searchUsername: String? = null,
     val about: String = "",
     val avatarColorIndex: Long = 0L,
     val photoUrl: String? = null,
     val photoBase64: String? = null,
     val online: Boolean = false,
+    val presenceStatus: String = "AVAILABLE",
+    val customStatusText: String = "",
+    val profileTheme: String = "DEFAULT",
+    val profileCoverBase64: String? = null,
+    val profileLinks: List<String> = emptyList(),
     val discoverable: Boolean = true,
     val showOnlineStatus: Boolean = true,
     val showPhoto: Boolean = true,
@@ -202,6 +365,149 @@ data class DirectoryUser(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     fun visiblePhotoBase64(): String? = if (showPhoto) photoBase64?.takeIf { it.isNotBlank() } else null
+    fun formattedUsername(): String? = username?.takeIf { it.isNotBlank() }?.let { "@$it" }
+    fun resolvedPresenceStatus(): PresenceStatus = PresenceStatus.fromRaw(presenceStatus)
+    fun visiblePresenceStatus(): PresenceStatus? =
+        if (!showOnlineStatus) null else resolvedPresenceStatus().takeIf { it != PresenceStatus.INVISIBLE }
+    fun visibleCustomStatusText(): String =
+        if (!showOnlineStatus || resolvedPresenceStatus() == PresenceStatus.INVISIBLE) "" else customStatusText.trim()
+}
+
+enum class ChatNotifMode(val labelAr: String) {
+    ALL("كل الرسائل"),
+    MENTIONS("الإشارات فقط"),
+    MUTED("مكتوم");
+
+    companion object {
+        fun fromRaw(raw: String?): ChatNotifMode =
+            entries.firstOrNull { it.name == raw } ?: ALL
+    }
+}
+
+enum class ChatSortOrder(val labelAr: String) {
+    RECENT("الأحدث نشاطاً"),
+    UNREAD_FIRST("غير المقروءة أولاً"),
+    PINNED_FIRST("المثبتة أولاً"),
+    NAME_AZ("الاسم أبجدياً");
+}
+
+data class MessageReminder(
+    val id: String,
+    val chatId: String,
+    val chatTitle: String,
+    val messageId: String,
+    val previewText: String,
+    val remindAtMillis: Long,
+)
+
+data class InChatSearchFilter(
+    val query: String = "",
+    val senderUid: String? = null,
+    val mediaType: MessageType? = null,
+    val importantOnly: Boolean = false,
+    val daysWindow: Int? = null,
+) {
+    val isActive: Boolean
+        get() = query.isNotBlank() || senderUid != null || mediaType != null || importantOnly || daysWindow != null
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ScheduledMessage(
+    @DocumentId val id: String = "",
+    val chatId: String = "",
+    val chatTitle: String = "",
+    val text: String = "",
+    val type: String = "TEXT",
+    val scheduledForMillis: Long = 0L,
+    val status: String = "PENDING",
+    val replyToId: String? = null,
+    val replyPreview: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+enum class OutboxStatus(val labelAr: String) {
+    QUEUED("في انتظار الشبكة"),
+    SENDING("جارٍ الإرسال…"),
+    FAILED("تعذر الإرسال"),
+    SENT("تم الإرسال");
+
+    companion object {
+        fun fromRaw(raw: String?): OutboxStatus =
+            entries.firstOrNull { it.name == raw } ?: QUEUED
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class OutboxMessage(
+    @DocumentId val id: String = "",
+    val chatId: String = "",
+    val chatTitle: String = "",
+    val type: String = "TEXT",
+    val text: String = "",
+    val mediaBase64: String? = null,
+    val thumbnailBase64: String? = null,
+    val fileName: String? = null,
+    val mimeType: String? = null,
+    val fileSizeBytes: Long? = null,
+    val durationMs: Long? = null,
+    val waveform: List<Long>? = null,
+    val replyToId: String? = null,
+    val replyPreview: String? = null,
+    val forwardedFrom: String? = null,
+    val pollQuestion: String? = null,
+    val pollOptions: List<String>? = null,
+    val pollAnonymous: Boolean? = null,
+    val pollMultiChoice: Boolean? = null,
+    val important: Boolean = false,
+    val ephemeral: Boolean = false,
+    val locationLat: Double? = null,
+    val locationLng: Double? = null,
+    val locationLabel: String? = null,
+    val expiresAtMillis: Long? = null,
+    val status: String = OutboxStatus.QUEUED.name,
+    val retryCount: Long = 0L,
+    val maxRetries: Long = DEFAULT_MAX_RETRIES,
+    val lastError: String = "",
+    val nextRetryAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    fun resolvedType(): MessageType = MessageType.fromRaw(type)
+
+    fun resolvedStatus(): OutboxStatus = OutboxStatus.fromRaw(status)
+
+    fun hasRemainingRetries(): Boolean = retryCount < maxRetries
+
+    fun isReadyForAttempt(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val state = resolvedStatus()
+        if (state == OutboxStatus.FAILED || state == OutboxStatus.SENT) return false
+        return hasRemainingRetries() && nextRetryAtMillis <= nowMillis
+    }
+
+    fun previewText(): String = when (resolvedType()) {
+        MessageType.TEXT -> text.ifBlank { "رسالة نصية" }
+        MessageType.IMAGE -> if (text.isNotBlank()) "📷 $text" else "📷 صورة"
+        MessageType.VIDEO -> if (text.isNotBlank()) "🎬 $text" else "🎬 فيديو"
+        MessageType.AUDIO -> "🎤 رسالة صوتية"
+        MessageType.FILE -> "📎 ${fileName ?: "ملف"}"
+        MessageType.POLL -> "📊 ${pollQuestion ?: text.ifBlank { "استطلاع" }}"
+        MessageType.LOCATION -> "📍 ${locationLabel ?: "موقع مشارَك"}"
+        MessageType.SYSTEM -> text
+    }
+
+    companion object {
+        const val DEFAULT_MAX_RETRIES = 6L
+        private const val BASE_BACKOFF_MS = 10_000L
+        private const val MAX_BACKOFF_MS = 15L * 60_000L
+
+        fun computeBackoffDelayMillis(retryAttemptIndex: Int): Long {
+            val clamped = retryAttemptIndex.coerceIn(0, 10)
+            val multiplier = 1L shl clamped
+            return (BASE_BACKOFF_MS * multiplier).coerceAtMost(MAX_BACKOFF_MS)
+        }
+    }
 }
 
 @Keep
@@ -226,6 +532,8 @@ data class Chat(
     val unreadCounts: Map<String, Long> = emptyMap(),
     val pinnedMessageId: String? = null,
     val pinnedMessagePreview: String? = null,
+    val disappearAfterSeconds: Long = 0L,
+    val themePreset: String? = null,
     val typingUsers: Map<String, Timestamp> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -233,6 +541,8 @@ data class Chat(
     fun resolvedType(): ChatType = ChatType.fromRaw(type)
 
     fun resolvedLastMessageType(): MessageType = MessageType.fromRaw(lastMessageType)
+
+    fun resolvedThemePreset(): String? = themePreset?.takeIf { it.isNotBlank() }
 
     fun displayTitle(
         currentUserId: String,
@@ -325,6 +635,14 @@ data class Message(
     val pollClosed: Boolean = false,
     val viewedBy: List<String> = emptyList(),
     val viewCount: Long = 0L,
+    val important: Boolean = false,
+    val ephemeral: Boolean = false,
+    val revealedBy: List<String> = emptyList(),
+    val locationLat: Double? = null,
+    val locationLng: Double? = null,
+    val locationLabel: String? = null,
+    val editHistory: List<String> = emptyList(),
+    val expiresAt: Timestamp? = null,
     val edited: Boolean = false,
     val editedAt: Timestamp? = null,
     val readBy: List<String> = emptyList(),
@@ -332,6 +650,9 @@ data class Message(
     @ServerTimestamp val createdAt: Timestamp? = null,
 ) {
     fun resolvedType(): MessageType = MessageType.fromRaw(type)
+
+    fun isExpired(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        expiresAt != null && expiresAt.toDate().time <= nowMillis
 
     fun groupedReactions(): List<Pair<String, Int>> {
         if (reactions.isEmpty()) return emptyList()
@@ -417,6 +738,10 @@ data class CallRecord(
     val calleeId: String = "",
     val calleeName: String = "",
     val participantIds: List<String> = emptyList(),
+    val activeParticipantIds: List<String> = emptyList(),
+    val groupCall: Boolean = false,
+    val chatId: String? = null,
+    val chatTitle: String = "",
     val callType: String = "AUDIO",
     val status: String = "RINGING",
     val durationSeconds: Long = 0L,
@@ -429,7 +754,25 @@ data class CallRecord(
 ) {
     fun resolvedCallType(): CallType = CallType.fromRaw(callType)
     fun resolvedStatus(): CallStatus = CallStatus.fromRaw(status)
+
+    companion object {
+        fun pairKey(uidA: String, uidB: String): String =
+            listOf(uidA.trim(), uidB.trim()).sorted().joinToString("_")
+    }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class CallPeerSignal(
+    @DocumentId val id: String = "",
+    val callerId: String = "",
+    val calleeId: String = "",
+    val participantIds: List<String> = emptyList(),
+    val offerSdp: String? = null,
+    val answerSdp: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -490,4 +833,28 @@ data class AppNotification(
     fun resolvedType(): AppNotificationType = AppNotificationType.fromRaw(type)
     fun effectiveTimeMillis(): Long = createdAt?.toDate()?.time ?: timestampMillis
 }
+
+@Keep
+@IgnoreExtraProperties
+data class GroupActivity(
+    @DocumentId val id: String = "",
+    val chatId: String = "",
+    val creatorId: String = "",
+    val creatorName: String = "",
+    val participantIds: List<String> = emptyList(),
+    val type: String = "EVENT",
+    val title: String = "",
+    val description: String = "",
+    val scheduledAtMillis: Long = 0L,
+    val rsvps: Map<String, String> = emptyMap(),
+    val completedBy: List<String> = emptyList(),
+    val completed: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+) {
+    fun resolvedType(): GroupActivityType = GroupActivityType.fromRaw(type)
+    fun rsvpFor(uid: String): RsvpResponse? = RsvpResponse.fromRaw(rsvps[uid])
+    fun goingCount(): Int = rsvps.values.count { it == RsvpResponse.GOING.name }
+    fun maybeCount(): Int = rsvps.values.count { it == RsvpResponse.MAYBE.name }
+}
+
 

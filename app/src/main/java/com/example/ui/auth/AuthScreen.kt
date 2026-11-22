@@ -50,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -170,20 +169,31 @@ fun onGoogleSignInClicked(
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
     onGuestSignIn: () -> Unit = {},
+    allowAutoSignIn: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManagerLazy = remember(context) { lazy { CredentialManager.create(context) } }
     var isLoading by remember { mutableStateOf(false) }
+    var isAutoChecking by remember { mutableStateOf(allowAutoSignIn) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(300L)
+    LaunchedEffect(allowAutoSignIn) {
+        if (!allowAutoSignIn) {
+            isAutoChecking = false
+            return@LaunchedEffect
+        }
+        isAutoChecking = true
         attemptAutoSignIn(
             context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = {},
+            credentialManager = credentialManagerLazy.value,
+            onAuthSuccess = {
+                isAutoChecking = false
+                onAuthSuccess()
+            },
+            onUnauthenticated = {
+                isAutoChecking = false
+            },
             scope = scope,
         )
     }
@@ -309,6 +319,33 @@ fun AuthScreen(
                             subtitle = "عزل تام للمحادثات وملفاتك الشخصية عبر حساب Google.",
                         )
 
+                        AnimatedVisibility(visible = isAutoChecking && !isLoading) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("auto_sign_in_banner"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Text(
+                                        text = "جارٍ التحقق من جلسة Google المحفوظة…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
+
                         AnimatedVisibility(visible = errorMessage != null) {
                             Surface(
                                 color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
@@ -332,7 +369,7 @@ fun AuthScreen(
                                 isLoading = true
                                 onGoogleSignInClicked(
                                     context = context,
-                                    credentialManager = credentialManager,
+                                    credentialManager = credentialManagerLazy.value,
                                     onAuthSuccess = {
                                         isLoading = false
                                         onAuthSuccess()
@@ -357,11 +394,6 @@ fun AuthScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(54.dp)
-                                .shadow(
-                                    elevation = 12.dp,
-                                    shape = RoundedCornerShape(18.dp),
-                                    ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                                )
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(
                                     Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
@@ -417,6 +449,17 @@ fun AuthScreen(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
+
+                        Text(
+                            text = "وضع الضيف محلي لتجربة المظهر والمفكرة فقط؛ ولا يشمل البحث عن الحسابات عبر @username أو إرسال رسائل حقيقية أو المزامنة السحابية.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp)
+                                .testTag("guest_limitations_hint"),
+                        )
                     }
                 }
 

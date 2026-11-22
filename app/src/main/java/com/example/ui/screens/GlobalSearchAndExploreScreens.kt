@@ -33,11 +33,15 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -72,6 +76,7 @@ import com.example.data.model.ChatType
 import com.example.data.model.CustomFolder
 import com.example.data.model.DirectoryUser
 import com.example.data.model.UiState
+import com.example.data.model.UsernameLookupState
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
@@ -91,10 +96,12 @@ import java.util.UUID
 fun GlobalSearchScreen(
     viewModel: GlobalSearchViewModel,
     directoryMap: Map<String, DirectoryUser> = emptyMap(),
+    savedContactIds: Set<String> = emptySet(),
     onBack: () -> Unit,
     onOpenChat: (chatId: String, focusMessageId: String) -> Unit,
     onOpenContactInfo: (String) -> Unit = {},
     onStartDirectChat: (DirectoryUser) -> Unit,
+    onToggleSaveContact: ((DirectoryUser) -> Unit)? = null,
     onSubscribeChannel: (Chat) -> Unit,
 ) {
     val glass = LocalWesalColors.current
@@ -102,6 +109,7 @@ fun GlobalSearchScreen(
     val category by viewModel.category.collectAsStateWithLifecycle()
     val timeFilter by viewModel.timeFilter.collectAsStateWithLifecycle()
     val results by viewModel.results.collectAsStateWithLifecycle()
+    val usernameLookupState by viewModel.usernameLookupState.collectAsStateWithLifecycle()
 
     BackHandler(onBack = onBack)
 
@@ -202,9 +210,30 @@ fun GlobalSearchScreen(
                     SearchCategoryFilter.ALL,
                     SearchCategoryFilter.MESSAGES,
                     SearchCategoryFilter.MEDIA,
+                    SearchCategoryFilter.VOICE,
                     SearchCategoryFilter.FILES,
+                    SearchCategoryFilter.POLL,
+                    SearchCategoryFilter.IMPORTANT,
                     SearchCategoryFilter.LINKS,
                 )
+
+                val showExactUsernameLookup = showContacts && usernameLookupState !is UsernameLookupState.Idle
+                if (showExactUsernameLookup) {
+                    item(key = "gs_exact_username_header") {
+                        SectionLabel("البحث المباشر عبر @username")
+                    }
+                    item(key = "gs_exact_username_panel") {
+                        UsernameLookupResultPanel(
+                            state = usernameLookupState,
+                            currentUserId = viewModel.currentUserId,
+                            savedIds = savedContactIds,
+                            onOpenProfile = { peer -> onOpenContactInfo(peer.uid) },
+                            onStartChat = { peer -> onStartDirectChat(peer) },
+                            onToggleSave = onToggleSaveContact,
+                            onRetry = { viewModel.retryUsernameLookup() },
+                        )
+                    }
+                }
 
                 if (showChats && results.matchingChats.isNotEmpty()) {
                     item {
@@ -399,7 +428,8 @@ fun GlobalSearchScreen(
                 val isAllEmpty = results.matchingChats.isEmpty() &&
                     results.matchingChannels.isEmpty() &&
                     results.matchingContacts.isEmpty() &&
-                    results.matchingMessages.isEmpty()
+                    results.matchingMessages.isEmpty() &&
+                    !showExactUsernameLookup
                 if (isAllEmpty && !results.isSearchingMessages) {
                     item {
                         EmptyStatePanel(
@@ -666,6 +696,26 @@ fun ChannelsExplorerSheet(
     }
 }
 
+fun folderIconForKey(iconKey: String): androidx.compose.ui.graphics.vector.ImageVector = when (iconKey) {
+    "WORK" -> Icons.Rounded.Work
+    "FAMILY" -> Icons.Rounded.Favorite
+    "STUDY" -> Icons.Rounded.School
+    "STAR" -> Icons.Rounded.Star
+    "GROUP" -> Icons.Rounded.Group
+    "CAMPAIGN" -> Icons.Rounded.Campaign
+    else -> Icons.Rounded.Folder
+}
+
+private val FolderIconChoices = listOf(
+    "FOLDER" to "مجلد",
+    "WORK" to "العمل",
+    "FAMILY" to "العائلة",
+    "STUDY" to "الدراسة",
+    "STAR" to "مهم",
+    "GROUP" to "مجموعات",
+    "CAMPAIGN" to "قنوات",
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CustomFoldersManagerSheet(
@@ -680,6 +730,7 @@ fun CustomFoldersManagerSheet(
     val workingFolders = remember(folders) { mutableStateListOf<CustomFolder>().apply { addAll(folders) } }
     var creatingNew by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
+    var newFolderIconKey by remember { mutableStateOf("FOLDER") }
     val selectedChatIds = remember { mutableStateListOf<String>() }
 
     ModalBottomSheet(
@@ -721,6 +772,36 @@ fun CustomFoldersManagerSheet(
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Text("أيقونة المجلد", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(FolderIconChoices) { (key, label) ->
+                        val selected = newFolderIconKey == key
+                        FrostedGlassSurface(
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = if (selected) MaterialTheme.colorScheme.primary else glass.glassMedium,
+                            elevation = 0.dp,
+                            onClick = { newFolderIconKey = key },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = folderIconForKey(key),
+                                    contentDescription = label,
+                                    tint = if (selected) Color.White else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                }
                 Text("اختر المحادثات المضمنة (${selectedChatIds.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 allChats.forEach { chat ->
                     val checked = chat.id in selectedChatIds
@@ -752,10 +833,12 @@ fun CustomFoldersManagerSheet(
                             CustomFolder(
                                 id = "fld_${UUID.randomUUID().toString().take(8)}",
                                 name = newFolderName.trim(),
+                                iconKey = newFolderIconKey,
                                 chatIds = selectedChatIds.toList(),
                             )
                         )
                         newFolderName = ""
+                        newFolderIconKey = "FOLDER"
                         selectedChatIds.clear()
                         creatingNew = false
                     },
@@ -784,7 +867,7 @@ fun CustomFoldersManagerSheet(
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                GlassIconContainer(icon = Icons.Rounded.Folder, containerSize = 40.dp, iconSize = 20.dp)
+                                GlassIconContainer(icon = folderIconForKey(folder.iconKey), containerSize = 40.dp, iconSize = 20.dp)
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(folder.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)

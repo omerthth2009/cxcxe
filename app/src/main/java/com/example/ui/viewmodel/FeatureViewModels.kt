@@ -61,8 +61,8 @@ class ContactProfileViewModel(
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val peerUser: StateFlow<DirectoryUser?> = allDirectory
-        .map { list -> list.firstOrNull { it.uid == peerId } }
+    val peerUser: StateFlow<DirectoryUser?> = chatRepository.observeDirectoryUser(peerId)
+        .catch { emit(null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     val allChats: StateFlow<List<Chat>> = chatRepository.observeUserChats(currentUserId)
@@ -71,6 +71,10 @@ class ContactProfileViewModel(
 
     val isBlocked: StateFlow<Boolean> = currentUserProfile
         .map { peerId in (it?.blockedUserIds ?: emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    val isSavedContact: StateFlow<Boolean> = currentUserProfile
+        .map { peerId in (it?.savedContactIds ?: emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
     val mutualGroups: StateFlow<List<Chat>> = allChats
@@ -116,11 +120,12 @@ class ContactProfileViewModel(
         statusRepository.observeActiveStatuses(currentUserId).catch { emit(emptyList()) },
         currentUserProfile,
         allDirectory,
-    ) { items, profile, contacts ->
+        peerUser,
+    ) { items, profile, contacts, directPeer ->
         val blockedIds = profile?.blockedUserIds?.toSet() ?: emptySet()
         if (peerId in blockedIds) return@combine null
-        val contactIds = contacts.map { it.uid }.toSet()
-        val peerDir = contacts.firstOrNull { it.uid == peerId }
+        val contactIds = contacts.map { it.uid }.toSet() + (profile?.savedContactIds ?: emptyList())
+        val peerDir = directPeer ?: contacts.firstOrNull { it.uid == peerId }
         val peerItems = items.filter {
             it.authorId == peerId && it.isVisibleTo(currentUserId, contactIds)
         }
@@ -160,6 +165,20 @@ class ContactProfileViewModel(
             callRepository.startCall(myName, peerId, peerName, callType)
                 .onSuccess(onCallStarted)
                 .onFailure { err -> _events.emit(err.localizedMessage ?: "تعذر بدء المكالمة") }
+        }
+    }
+
+    fun toggleSavedContact() {
+        if (peerId == currentUserId) return
+        viewModelScope.launch {
+            val current = currentUserProfile.value?.savedContactIds ?: emptyList()
+            authRepository.toggleSavedContact(peerId, current)
+                .onSuccess { added ->
+                    _events.emit(if (added) "تمت الإضافة إلى جهات الاتصال المحفوظة" else "تمت الإزالة من جهات الاتصال المحفوظة")
+                }
+                .onFailure { err ->
+                    _events.emit(err.localizedMessage ?: "تعذر تحديث جهات الاتصال")
+                }
         }
     }
 

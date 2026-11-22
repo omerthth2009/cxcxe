@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -41,21 +43,25 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PersonAddAlt1
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Report
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -93,6 +99,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -101,6 +109,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.media.MediaCompressor
 import com.example.data.media.PlaybackState
 import com.example.data.media.VoiceNoteManager
@@ -109,12 +118,14 @@ import com.example.data.model.Chat
 import com.example.data.model.ChatType
 import com.example.data.model.Message
 import com.example.data.model.MessageType
+import com.example.data.model.ProfileThemePreset
 import com.example.data.model.UiState
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.FullscreenVideoPlayerDialog
 import com.example.ui.components.GlassIconContainer
+import com.example.ui.components.GroupActivitiesBottomSheet
 import com.example.ui.components.SegmentedStatusRing
 import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.WesalActionIconButton
@@ -134,21 +145,29 @@ fun ContactProfileScreen(
     onBack: () -> Unit,
     onStartCall: (String) -> Unit,
     onOpenChat: (String) -> Unit,
+    sharedVoiceManager: VoiceNoteManager? = null,
 ) {
     val context = LocalContext.current
+    val appName = stringResource(id = R.string.app_name)
     val scope = rememberCoroutineScope()
     val peer by viewModel.peerUser.collectAsStateWithLifecycle()
     val mutualGroups by viewModel.mutualGroups.collectAsStateWithLifecycle()
     val messages by viewModel.sharedMedia.collectAsStateWithLifecycle()
     val peerStories by viewModel.peerStories.collectAsStateWithLifecycle()
     val isBlocked by viewModel.isBlocked.collectAsStateWithLifecycle()
+    val isSavedContact by viewModel.isSavedContact.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val glass = LocalWesalColors.current
 
-    val voiceManager = remember(context) { VoiceNoteManager(context.applicationContext) }
+    val ownsVoiceManager = sharedVoiceManager == null
+    val voiceManager = remember(context, sharedVoiceManager) {
+        sharedVoiceManager ?: VoiceNoteManager(context.applicationContext)
+    }
     val playbackState by voiceManager.playbackState.collectAsStateWithLifecycle()
-    DisposableEffect(Unit) {
-        onDispose { voiceManager.release() }
+    DisposableEffect(ownsVoiceManager) {
+        onDispose {
+            if (ownsVoiceManager) voiceManager.release()
+        }
     }
 
     val displayName = peer?.displayName ?: "مستخدم وصال"
@@ -159,6 +178,7 @@ fun ContactProfileScreen(
     var showReportDialog by remember { mutableStateOf(false) }
     var showPeerStoryViewer by remember { mutableStateOf(false) }
     var fullscreenStoryVideo by remember { mutableStateOf<com.example.data.model.StatusItem?>(null) }
+    var showPeerQrDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { snackbarHostState.showSnackbar(it) }
@@ -211,19 +231,34 @@ fun ContactProfileScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
+                            val coverBitmap = remember(peer?.profileCoverBase64) {
+                                MediaCompressor.decodeBase64ToBitmap(peer?.profileCoverBase64)
+                            }
+                            val themePreset = remember(peer?.profileTheme) {
+                                ProfileThemePreset.fromRaw(peer?.profileTheme)
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(74.dp)
+                                    .height(120.dp)
                                     .background(
                                         Brush.linearGradient(
                                             listOf(
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
-                                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f),
+                                                Color(themePreset.startColorLong),
+                                                Color(themePreset.endColorLong),
                                             )
                                         )
+                                    ),
+                            ) {
+                                if (coverBitmap != null) {
+                                    Image(
+                                        bitmap = coverBitmap.asImageBitmap(),
+                                        contentDescription = "صورة غلاف الملف",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
                                     )
-                            )
+                                }
+                            }
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -301,6 +336,31 @@ fun ContactProfileScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (currentPeer?.online == true && currentPeer.showOnlineStatus) glass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                val visiblePresence = currentPeer?.visiblePresenceStatus()
+                                val visibleCustomText = currentPeer?.visibleCustomStatusText().orEmpty()
+                                if (visiblePresence != null || visibleCustomText.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f),
+                                        shape = RoundedCornerShape(14.dp),
+                                    ) {
+                                        Text(
+                                            text = buildString {
+                                                if (visiblePresence != null) {
+                                                    append("${visiblePresence.badgeEmoji} ${visiblePresence.labelAr}")
+                                                }
+                                                if (visibleCustomText.isNotBlank()) {
+                                                    if (isNotEmpty()) append(" • ")
+                                                    append(visibleCustomText)
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
                                 Spacer(modifier = Modifier.height(12.dp))
                                 Surface(
                                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
@@ -319,6 +379,68 @@ fun ContactProfileScreen(
                     }
                 }
 
+                // External Profile Links Card
+                val peerLinks = peer?.profileLinks?.filter { it.isNotBlank() }.orEmpty()
+                if (peerLinks.isNotEmpty()) {
+                    item {
+                        FrostedGlassSurface(
+                            shape = RoundedCornerShape(22.dp),
+                            containerColor = glass.glassHigh,
+                            elevation = 4.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "روابط الملف الشخصي",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                peerLinks.forEach { linkUrl ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(linkUrl)))
+                                                }.onFailure {
+                                                    scope.launch { snackbarHostState.showSnackbar("تعذر فتح الرابط") }
+                                                }
+                                            }
+                                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        GlassIconContainer(
+                                            icon = Icons.Rounded.Link,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            containerSize = 34.dp,
+                                            iconSize = 18.dp,
+                                        )
+                                        Text(
+                                            text = linkUrl,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.OpenInNew,
+                                            contentDescription = "فتح الرابط",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Quick Glass Actions
                 item {
                     Row(
@@ -329,7 +451,9 @@ fun ContactProfileScreen(
                             icon = Icons.Rounded.ChatBubble,
                             label = "مراسلة",
                             onClick = { viewModel.openOrCreateDirectChat(onOpenChat) },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("profile_message_button"),
                         )
                         ProfileQuickActionCard(
                             icon = Icons.Rounded.Call,
@@ -343,6 +467,129 @@ fun ContactProfileScreen(
                             onClick = { viewModel.startCall(CallType.VIDEO, onStartCall) },
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                }
+
+                // Save Contact & Share @username Actions
+                val peerUsername = peer?.username?.takeIf { it.isNotBlank() }
+                if (viewModel.peerId != viewModel.currentUserId || peerUsername != null) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (viewModel.peerId != viewModel.currentUserId) {
+                                FrostedGlassSurface(
+                                    shape = RoundedCornerShape(22.dp),
+                                    containerColor = glass.glassHigh,
+                                    elevation = 4.dp,
+                                    onClick = { viewModel.toggleSavedContact() },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("profile_save_contact_button"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        GlassIconContainer(
+                                            icon = if (isSavedContact) Icons.Rounded.PersonRemove else Icons.Rounded.PersonAddAlt1,
+                                            tint = if (isSavedContact) glass.onlinePulse else MaterialTheme.colorScheme.primary,
+                                            containerSize = 38.dp,
+                                            iconSize = 20.dp,
+                                        )
+                                        Text(
+                                            text = if (isSavedContact) "محفوظ بجهاتك" else "حفظ جهة الاتصال",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (isSavedContact) glass.onlinePulse else MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (peerUsername != null) {
+                                FrostedGlassSurface(
+                                    shape = RoundedCornerShape(22.dp),
+                                    containerColor = glass.glassHigh,
+                                    elevation = 4.dp,
+                                    onClick = {
+                                        val shareText = "حساب $displayName على $appName: @$peerUsername"
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, shareText)
+                                        }
+                                        context.startActivity(Intent.createChooser(intent, "مشاركة المعرّف @$peerUsername"))
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("profile_share_username_button"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        GlassIconContainer(
+                                            icon = Icons.Rounded.Share,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            containerSize = 38.dp,
+                                            iconSize = 20.dp,
+                                        )
+                                        Text(
+                                            text = "مشاركة @$peerUsername",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (peerUsername != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            FrostedGlassSurface(
+                                shape = RoundedCornerShape(22.dp),
+                                containerColor = glass.glassHigh,
+                                elevation = 4.dp,
+                                onClick = { showPeerQrDialog = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("profile_show_qr_button"),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    GlassIconContainer(
+                                        icon = Icons.Rounded.QrCode2,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        containerSize = 38.dp,
+                                        iconSize = 20.dp,
+                                    )
+                                    Text(
+                                        text = "عرض بطاقة QR لـ @$peerUsername",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -495,6 +742,15 @@ fun ContactProfileScreen(
             onDismiss = { fullscreenImageBase64 = null },
         )
     }
+
+    val qrUser = peer?.username?.takeIf { it.isNotBlank() }
+    if (showPeerQrDialog && qrUser != null) {
+        QrProfileModalDialog(
+            displayName = displayName,
+            username = qrUser,
+            onDismiss = { showPeerQrDialog = false },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -504,21 +760,28 @@ fun GroupInfoScreen(
     onBack: () -> Unit,
     onOpenChat: (String) -> Unit,
     onOpenContactInfo: (String) -> Unit = {},
+    sharedVoiceManager: VoiceNoteManager? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val chatState by viewModel.chatState.collectAsStateWithLifecycle()
     val messagesState by viewModel.messagesState.collectAsStateWithLifecycle()
+    val groupActivitiesState by viewModel.groupActivitiesState.collectAsStateWithLifecycle()
     val directoryUsers by viewModel.directoryUsers.collectAsStateWithLifecycle()
     val profile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val glass = LocalWesalColors.current
 
-    val voiceManager = remember(context) { VoiceNoteManager(context.applicationContext) }
+    val ownsVoiceManager = sharedVoiceManager == null
+    val voiceManager = remember(context, sharedVoiceManager) {
+        sharedVoiceManager ?: VoiceNoteManager(context.applicationContext)
+    }
     val playbackState by voiceManager.playbackState.collectAsStateWithLifecycle()
-    DisposableEffect(Unit) {
-        onDispose { voiceManager.release() }
+    DisposableEffect(ownsVoiceManager) {
+        onDispose {
+            if (ownsVoiceManager) voiceManager.release()
+        }
     }
 
     val chat = (chatState as? UiState.Success)?.data
@@ -529,6 +792,7 @@ fun GroupInfoScreen(
 
     var showEditGroupDialog by remember { mutableStateOf(false) }
     var showAddMemberSheet by remember { mutableStateOf(false) }
+    var showGroupActivitiesSheet by remember { mutableStateOf(false) }
     var showLeaveConfirm by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
     var selectedGalleryTab by remember { mutableIntStateOf(0) }
@@ -675,6 +939,56 @@ fun GroupInfoScreen(
                                 onClick = { showReportDialog = true },
                                 modifier = Modifier.weight(1f),
                             )
+                        }
+                    }
+
+                    if (!isChannel) {
+                        val activeActivityCount = (groupActivitiesState as? UiState.Success)?.data?.size ?: 0
+                        item {
+                            FrostedGlassSurface(
+                                shape = RoundedCornerShape(22.dp),
+                                containerColor = glass.glassHigh,
+                                elevation = 4.dp,
+                                onClick = { showGroupActivitiesSheet = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("group_info_activities_card"),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 56.dp)
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    GlassIconContainer(
+                                        icon = Icons.Rounded.Event,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        containerSize = 42.dp,
+                                        iconSize = 21.dp,
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "أنشطة ومهام المجموعة",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = if (activeActivityCount > 0) "$activeActivityCount فعالية / مهمة / إعلان نشط"
+                                            else "تنظيم فعاليات وإعلانات ومهام مشتركة",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.OpenInNew,
+                                        contentDescription = "فتح",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1039,6 +1353,19 @@ fun GroupInfoScreen(
         FullscreenImageViewerDialog(
             base64 = fullImg,
             onDismiss = { fullscreenImageBase64 = null },
+        )
+    }
+
+    if (showGroupActivitiesSheet && chat != null) {
+        GroupActivitiesBottomSheet(
+            activitiesState = groupActivitiesState,
+            currentUserId = viewModel.currentUserId,
+            isAdmin = isAdmin,
+            onCreateActivity = viewModel::createGroupActivity,
+            onRsvp = viewModel::rsvpGroupActivity,
+            onToggleTask = viewModel::toggleGroupActivityTask,
+            onDelete = viewModel::deleteGroupActivity,
+            onDismiss = { showGroupActivitiesSheet = false },
         )
     }
 }

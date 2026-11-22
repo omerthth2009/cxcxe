@@ -68,6 +68,24 @@ class CallRepository(
                 throw error
             }
 
+    fun observePeerSignals(callId: String, uid: String): Flow<List<com.example.data.model.CallPeerSignal>> =
+        db.collection("calls").document(callId)
+            .collection("peerSignals")
+            .whereArrayContains("participantIds", uid)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    com.example.data.model.CallPeerSignal::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+            .catch { error ->
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(error, OperationType.LIST, "calls/$callId/peerSignals")
+                }
+                throw error
+            }
+
     fun observeIceCandidates(callId: String, uid: String): Flow<List<IceCandidateSignal>> =
         db.collection("calls").document(callId)
             .collection("iceCandidates")
@@ -101,6 +119,8 @@ class CallRepository(
                 "calleeId" to calleeId,
                 "calleeName" to calleeName.ifBlank { "مستخدم وصال" }.take(60),
                 "participantIds" to listOf(uid, calleeId),
+                "activeParticipantIds" to listOf(uid),
+                "groupCall" to false,
                 "callType" to callType.name,
                 "status" to CallStatus.RINGING.name,
                 "durationSeconds" to 0L,
@@ -115,6 +135,152 @@ class CallRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "calls")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun startGroupCall(
+        callerName: String,
+        chatId: String,
+        chatTitle: String,
+        participantIds: List<String>,
+        callType: CallType,
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val normalizedParticipants = (listOf(uid) + participantIds).distinct().take(32)
+            if (normalizedParticipants.size < 2) {
+                return Result.failure(IllegalStateException("يجب أن تضم المجموعة عضوين على الأقل لبدء مكالمة جماعية."))
+            }
+            val safeTitle = chatTitle.ifBlank { "مكالمة جماعية" }.take(60)
+            val docRef = db.collection("calls").document()
+            val payload = mapOf(
+                "callerId" to uid,
+                "callerName" to callerName.ifBlank { "مستخدم وصال" }.take(60),
+                "calleeId" to chatId,
+                "calleeName" to safeTitle,
+                "participantIds" to normalizedParticipants,
+                "activeParticipantIds" to listOf(uid),
+                "groupCall" to true,
+                "chatId" to chatId,
+                "chatTitle" to safeTitle,
+                "callType" to callType.name,
+                "status" to CallStatus.RINGING.name,
+                "durationSeconds" to 0L,
+                "callerVideoEnabled" to (callType == CallType.VIDEO),
+                "calleeVideoEnabled" to (callType == CallType.VIDEO),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "calls")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinGroupCall(callId: String, currentActiveIds: List<String>): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val nextActive = (currentActiveIds + uid).distinct().take(32)
+            db.collection("calls").document(callId).update(
+                mapOf(
+                    "activeParticipantIds" to nextActive,
+                    "status" to CallStatus.ACTIVE.name,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "calls/$callId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun leaveGroupCall(
+        callId: String,
+        currentActiveIds: List<String>,
+        durationSeconds: Long,
+        endForAll: Boolean = false,
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val nextActive = currentActiveIds.filter { it != uid }
+            val updates = mutableMapOf<String, Any>(
+                "activeParticipantIds" to nextActive,
+                "durationSeconds" to durationSeconds.coerceIn(0L, 86400L),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (endForAll || nextActive.isEmpty()) {
+                updates["status"] = CallStatus.ENDED.name
+            }
+            db.collection("calls").document(callId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "calls/$callId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun publishPeerOffer(
+        callId: String,
+        peerUid: String,
+        offerSdp: String,
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val sorted = listOf(uid, peerUid).sorted()
+            val pairId = sorted.joinToString("_")
+            val payload = mapOf(
+                "callerId" to uid,
+                "calleeId" to peerUid,
+                "participantIds" to sorted,
+                "offerSdp" to offerSdp.take(30000),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            db.collection("calls").document(callId)
+                .collection("peerSignals").document(pairId)
+                .set(payload)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "calls/$callId/peerSignals")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun publishPeerAnswer(
+        callId: String,
+        peerUid: String,
+        answerSdp: String,
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val sorted = listOf(uid, peerUid).sorted()
+            val pairId = sorted.joinToString("_")
+            db.collection("calls").document(callId)
+                .collection("peerSignals").document(pairId)
+                .update(
+                    mapOf(
+                        "answerSdp" to answerSdp.take(30000),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "calls/$callId/peerSignals")
             Result.failure(e)
         }
     }
@@ -191,7 +357,7 @@ class CallRepository(
                 .add(
                     mapOf(
                         "senderId" to uid,
-                        "participantIds" to participantIds.distinct().take(2),
+                        "participantIds" to participantIds.distinct().take(32),
                         "sdpMid" to sdpMid.take(64),
                         "sdpMLineIndex" to sdpMLineIndex.coerceIn(0, 32),
                         "candidate" to candidate.take(2000),

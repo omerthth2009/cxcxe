@@ -7,6 +7,9 @@ import com.example.data.model.DirectoryUser
 import com.example.data.model.Message
 import com.example.data.model.MessageType
 import com.example.data.model.UiState
+import com.example.data.model.UsernameLookupState
+import com.example.data.model.UsernamePolicy
+import com.example.data.model.UsernameValidationResult
 import com.example.data.repository.ChatRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -26,7 +29,10 @@ enum class SearchCategoryFilter(val labelAr: String) {
     CHANNELS("القنوات"),
     MESSAGES("الرسائل"),
     MEDIA("الوسائط"),
+    VOICE("الصوتيات"),
     FILES("الملفات"),
+    POLL("الاستطلاعات"),
+    IMPORTANT("المهمة"),
     LINKS("الروابط"),
     CONTACTS("الأشخاص"),
 }
@@ -62,7 +68,11 @@ class GlobalSearchViewModel(
 
     private val _messageMatches = MutableStateFlow<List<Pair<Chat, Message>>>(emptyList())
     private val _isSearchingMessages = MutableStateFlow(false)
+    private val _usernameLookupState = MutableStateFlow<UsernameLookupState>(UsernameLookupState.Idle)
+    val usernameLookupState: StateFlow<UsernameLookupState> = _usernameLookupState.asStateFlow()
     private var searchJob: Job? = null
+    private var usernameLookupJob: Job? = null
+    private var lastUsernameQuery: String? = null
 
     val userChats: StateFlow<List<Chat>> = chatRepository.observeUserChats(currentUserId)
         .catch { emit(emptyList()) }
@@ -112,13 +122,17 @@ class GlobalSearchViewModel(
             }
         }
 
-        val contactMatches = if (cleanQ.isEmpty()) {
+        val cleanContactQ = cleanQ.removePrefix("@")
+        val contactMatches = if (cleanContactQ.isEmpty()) {
             allContacts.take(8)
         } else {
             allContacts.filter {
-                it.displayName.lowercase().contains(cleanQ) ||
-                    it.username?.lowercase()?.contains(cleanQ) == true ||
-                    it.about.lowercase().contains(cleanQ)
+                it.displayName.lowercase().contains(cleanContactQ) ||
+                    it.searchName.lowercase().contains(cleanContactQ) ||
+                    it.username?.lowercase()?.contains(cleanContactQ) == true ||
+                    it.normalizedUsername?.contains(cleanContactQ) == true ||
+                    it.searchUsername?.contains(cleanContactQ) == true ||
+                    it.about.lowercase().contains(cleanContactQ)
             }
         }
 
@@ -128,7 +142,10 @@ class GlobalSearchViewModel(
             val inTime = cutoffMillis == null || msgMillis >= cutoffMillis
             val matchesCat = when (category) {
                 SearchCategoryFilter.MEDIA -> msg.resolvedType() == MessageType.IMAGE || msg.resolvedType() == MessageType.VIDEO
+                SearchCategoryFilter.VOICE -> msg.resolvedType() == MessageType.AUDIO
                 SearchCategoryFilter.FILES -> msg.resolvedType() == MessageType.FILE
+                SearchCategoryFilter.POLL -> msg.resolvedType() == MessageType.POLL
+                SearchCategoryFilter.IMPORTANT -> msg.important
                 SearchCategoryFilter.LINKS -> urlRegex.containsMatchIn(msg.text)
                 else -> true
             }
@@ -151,14 +168,57 @@ class GlobalSearchViewModel(
         if (trimmed.length < 2) {
             _messageMatches.value = emptyList()
             _isSearchingMessages.value = false
+        } else {
+            searchJob = viewModelScope.launch {
+                _isSearchingMessages.value = true
+                delay(280L)
+                val hits = chatRepository.searchGlobalMessages(userChats.value, trimmed)
+                _messageMatches.value = hits
+                _isSearchingMessages.value = false
+            }
+        }
+
+        if (UsernamePolicy.looksLikeUsernameQuery(trimmed)) {
+            triggerUsernameLookup(trimmed, forceRetry = false)
+        } else {
+            usernameLookupJob?.cancel()
+            lastUsernameQuery = null
+            _usernameLookupState.value = UsernameLookupState.Idle
+        }
+    }
+
+    fun retryUsernameLookup() {
+        val current = _query.value.trim()
+        if (current.isNotEmpty()) {
+            triggerUsernameLookup(current, forceRetry = true)
+        }
+    }
+
+    private fun triggerUsernameLookup(raw: String, forceRetry: Boolean) {
+        val validation = UsernamePolicy.validate(raw)
+        if (validation is UsernameValidationResult.Invalid) {
+            usernameLookupJob?.cancel()
+            lastUsernameQuery = null
+            _usernameLookupState.value = if (raw.startsWith("@")) {
+                UsernameLookupState.InvalidFormat(validation.message)
+            } else {
+                UsernameLookupState.Idle
+            }
             return
         }
-        searchJob = viewModelScope.launch {
-            _isSearchingMessages.value = true
+        val normalized = (validation as UsernameValidationResult.Valid).normalizedUsername
+        val currentState = _usernameLookupState.value
+        if (!forceRetry) {
+            if (usernameLookupJob?.isActive == true && lastUsernameQuery == normalized) return
+            if (currentState is UsernameLookupState.Found && currentState.normalizedQuery == normalized) return
+            if (currentState is UsernameLookupState.NotFound && currentState.normalizedQuery == normalized) return
+        }
+        usernameLookupJob?.cancel()
+        lastUsernameQuery = normalized
+        usernameLookupJob = viewModelScope.launch {
+            _usernameLookupState.value = UsernameLookupState.Searching(normalized)
             delay(280L)
-            val hits = chatRepository.searchGlobalMessages(userChats.value, trimmed)
-            _messageMatches.value = hits
-            _isSearchingMessages.value = false
+            _usernameLookupState.value = chatRepository.findUserByUsername(raw)
         }
     }
 

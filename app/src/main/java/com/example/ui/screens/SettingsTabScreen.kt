@@ -1,17 +1,23 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,10 +29,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
@@ -34,24 +42,32 @@ import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,29 +79,41 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.media.MediaCompressor
+import com.example.data.model.PresenceStatus
+import com.example.data.model.ProfileThemePreset
 import com.example.data.model.UiState
+import com.example.data.model.UsernameAvailability
+import com.example.data.model.UsernamePolicy
+import com.example.data.model.UsernameValidationResult
 import com.example.data.repository.AuthRepository
-import com.example.ui.components.ChatAuroraWallpaper
+import com.example.ui.auth.UsernameAvailabilityFeedback
+import com.example.ui.components.AppearanceSettingsCard
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.theme.LocalWesalColors
-import com.example.ui.theme.WallpaperPreset
 import com.example.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsTabScreen(
     viewModel: SettingsViewModel,
@@ -100,20 +128,29 @@ fun SettingsTabScreen(
     onOpenAboutLanguage: () -> Unit = {},
     onOpenBookmarks: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
+    onOpenQrIdentity: () -> Unit = {},
+    onOpenQrScanner: () -> Unit = {},
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val appName = stringResource(id = R.string.app_name)
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val glass = LocalWesalColors.current
 
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
+    val usernameAvailability by viewModel.usernameAvailability.collectAsStateWithLifecycle()
     val wallpaperPreset by viewModel.wallpaperPreset.collectAsStateWithLifecycle()
+    val accentPalette by viewModel.accentPalette.collectAsStateWithLifecycle()
+    val bubbleStyle by viewModel.bubbleStyle.collectAsStateWithLifecycle()
+    val fontScale by viewModel.fontScale.collectAsStateWithLifecycle()
+    val aiFeaturesOptIn by viewModel.aiFeaturesOptIn.collectAsStateWithLifecycle()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsStateWithLifecycle()
     val inAppSoundsEnabled by viewModel.inAppSoundsEnabled.collectAsStateWithLifecycle()
 
     var showEditProfileDialog by remember { mutableStateOf(false) }
+    var showAdvancedProfileDialog by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -148,7 +185,10 @@ fun SettingsTabScreen(
             shape = RoundedCornerShape(26.dp),
             containerColor = glass.glassHigh,
             elevation = 8.dp,
-            onClick = { showEditProfileDialog = true },
+            onClick = {
+                viewModel.resetUsernameAvailability()
+                showEditProfileDialog = true
+            },
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -195,8 +235,49 @@ fun SettingsTabScreen(
                         )
                     }
                 }
+                val myUsername = user?.username?.takeIf { it.isNotBlank() }
+                if (myUsername != null) {
+                    IconButton(
+                        onClick = onOpenQrIdentity,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("settings_qr_button"),
+                    ) {
+                        GlassIconContainer(
+                            icon = Icons.Rounded.QrCode2,
+                            contentDescription = "بطاقة QR الخاصة بي",
+                            tint = MaterialTheme.colorScheme.primary,
+                            containerSize = 42.dp,
+                            iconSize = 21.dp,
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val shareText = "ابحث عني في $appName: @$myUsername"
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            context.startActivity(Intent.createChooser(intent, "مشاركة معرّفك على $appName"))
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("settings_share_username_button"),
+                    ) {
+                        GlassIconContainer(
+                            icon = Icons.Rounded.Share,
+                            contentDescription = "مشاركة اسم المستخدم",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            containerSize = 42.dp,
+                            iconSize = 20.dp,
+                        )
+                    }
+                }
                 IconButton(
-                    onClick = { showEditProfileDialog = true },
+                    onClick = {
+                        viewModel.resetUsernameAvailability()
+                        showEditProfileDialog = true
+                    },
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("edit_profile_button"),
@@ -210,6 +291,113 @@ fun SettingsTabScreen(
                 }
             }
         }
+
+        // Custom Social Presence Card
+        if (user != null) {
+            var selectedPresence by remember(user.presenceStatus) { mutableStateOf(user.resolvedPresenceStatus()) }
+            var customStatusInput by remember(user.customStatusText) { mutableStateOf(user.customStatusText) }
+            FrostedGlassSurface(
+                shape = RoundedCornerShape(24.dp),
+                containerColor = glass.glassHigh,
+                elevation = 5.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        GlassIconContainer(
+                            icon = Icons.Rounded.Mood,
+                            tint = MaterialTheme.colorScheme.primary,
+                            containerSize = 40.dp,
+                            iconSize = 21.dp,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "الحالة الاجتماعية المخصصة",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "${selectedPresence.badgeEmoji} ${selectedPresence.labelAr}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PresenceStatus.entries.forEach { st ->
+                            val sel = selectedPresence == st
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (sel) MaterialTheme.colorScheme.primary else glass.glassLow,
+                                border = BorderStroke(1.dp, if (sel) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { selectedPresence = st }
+                                    .testTag("presence_chip_${st.name}"),
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "${st.badgeEmoji} ${st.labelAr}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = customStatusInput,
+                            onValueChange = { customStatusInput = it.take(60) },
+                            label = { Text("رسالة حالة قصيرة (حتى 60 حرفاً)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("custom_status_input"),
+                        )
+                        Button(
+                            onClick = {
+                                viewModel.updatePresenceStatus(selectedPresence, customStatusInput)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("save_presence_button"),
+                        ) {
+                            Text("تحديث")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Advanced Social Profile Appearance Shortcut
+        SettingsNavCard(
+            icon = Icons.Rounded.AutoAwesome,
+            title = "تخصيص المظهر المتقدم للملف",
+            subtitle = "غلاف الملف، ثيم الألوان، والروابط الشخصية",
+            onClick = { showAdvancedProfileDialog = true },
+        )
 
         // Saved Messages, Bookmarks & Notifications Shortcuts
         SettingsNavCard(
@@ -240,6 +428,22 @@ fun SettingsTabScreen(
                     subtitle = "تنبيهات الرسائل والمكالمات الفائتة والقصص الجديدة",
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = onOpenNotifications,
+                )
+                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f), modifier = Modifier.padding(horizontal = 16.dp))
+                SettingsListRow(
+                    icon = Icons.Rounded.QrCode2,
+                    title = "بطاقة QR السريعة",
+                    subtitle = "مشاركة رمزك الشخصي أو إضافة الأصدقاء بالكاميرا",
+                    tint = MaterialTheme.colorScheme.secondary,
+                    onClick = onOpenQrIdentity,
+                )
+                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f), modifier = Modifier.padding(horizontal = 16.dp))
+                SettingsListRow(
+                    icon = Icons.Rounded.QrCodeScanner,
+                    title = "مسح رمز QR لمستخدم",
+                    subtitle = "افتح الكاميرا أو اختر صورة رمز للتواصل المباشر",
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    onClick = onOpenQrScanner,
                 )
             }
         }
@@ -363,135 +567,66 @@ fun SettingsTabScreen(
             }
         }
 
-        // Chat Wallpaper Presets with Live Glass Chat Preview
+        // Optional Gemini AI Tools Card (Strict Opt-In, disabled by default)
         FrostedGlassSurface(
             shape = RoundedCornerShape(24.dp),
             containerColor = glass.glassHigh,
-            elevation = 6.dp,
+            elevation = 5.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    GlassIconContainer(
-                        icon = Icons.Rounded.Palette,
-                        containerSize = 42.dp,
-                        iconSize = 22.dp,
-                    )
-                    Text(
-                        text = "خلفية الدردشة الزجاجية",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(108.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .border(1.dp, glass.glassBorderSubtle, RoundedCornerShape(20.dp)),
-                ) {
-                    ChatAuroraWallpaper(preset = wallpaperPreset)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.Start)
-                                .clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 6.dp))
-                                .background(glass.receivedBubble)
-                                .border(1.dp, glass.glassBorderHighlight, RoundedCornerShape(16.dp, 16.dp, 16.dp, 6.dp))
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
+                        GlassIconContainer(
+                            icon = Icons.Rounded.AutoAwesome,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            containerSize = 42.dp,
+                            iconSize = 22.dp,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "أهلاً! التصميم الزجاجي هادئ ومريح ✨",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                text = "الأدوات الذكية الاختيارية (AI)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
                             )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.End)
-                                .clip(RoundedCornerShape(16.dp, 16.dp, 6.dp, 16.dp))
-                                .background(
-                                    Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
-                                )
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
                             Text(
-                                text = "معاينة فورية للخلفية المختارة",
+                                text = "ترجمة الرسائل وتلخيص المحادثات واقتراح ردود سريعة عند طلبك فقط",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                }
-
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp),
-                ) {
-                    items(WallpaperPreset.entries) { preset ->
-                        val selected = wallpaperPreset == preset
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(18.dp))
-                                .clickable { viewModel.setWallpaperPreset(preset) }
-                                .padding(4.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(
-                                        Brush.linearGradient(listOf(preset.primaryTint, preset.secondaryTint))
-                                    )
-                                    .border(
-                                        width = if (selected) 2.5.dp else 1.dp,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle,
-                                        shape = RoundedCornerShape(18.dp),
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (selected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(26.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = "محدد",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            Text(
-                                text = preset.displayName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            )
-                        }
-                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = aiFeaturesOptIn,
+                        onCheckedChange = viewModel::setAiFeaturesOptIn,
+                        modifier = Modifier.testTag("settings_ai_opt_in_switch"),
+                    )
                 }
             }
         }
+
+        AppearanceSettingsCard(
+            wallpaperPreset = wallpaperPreset,
+            accentPalette = accentPalette,
+            bubbleStyle = bubbleStyle,
+            fontScale = fontScale,
+            onSelectWallpaper = viewModel::setWallpaperPreset,
+            onSelectAccent = viewModel::setAccentPalette,
+            onSelectBubbleStyle = viewModel::setBubbleStyle,
+            onFontScaleChange = viewModel::setFontScale,
+        )
 
         // Sign Out Button
         Button(
@@ -521,11 +656,17 @@ fun SettingsTabScreen(
     }
 
     if (showEditProfileDialog) {
-        var nameInput by remember(user) { mutableStateOf(user?.displayName ?: "") }
-        var usernameInput by remember(user) { mutableStateOf(user?.username.orEmpty()) }
-        var aboutInput by remember(user) { mutableStateOf(user?.about ?: "متاح على وصال") }
-        var pendingPhotoBase64 by remember(user) { mutableStateOf<String?>(null) }
-        var clearPhotoRequested by remember(user) { mutableStateOf(false) }
+        var nameInput by remember(user?.uid) { mutableStateOf(user?.displayName ?: "") }
+        var usernameInput by remember(user?.uid) { mutableStateOf(user?.username.orEmpty()) }
+        var aboutInput by remember(user?.uid) { mutableStateOf(user?.about ?: "متاح على وصال") }
+        var pendingPhotoBase64 by remember(user?.uid) { mutableStateOf<String?>(null) }
+        var clearPhotoRequested by remember(user?.uid) { mutableStateOf(false) }
+        var isSaving by remember { mutableStateOf(false) }
+        var saveError by remember { mutableStateOf<String?>(null) }
+
+        LaunchedEffect(showEditProfileDialog) {
+            viewModel.onUsernameDraftChanged(usernameInput)
+        }
 
         val avatarPickerLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.PickVisualMedia(),
@@ -551,12 +692,31 @@ fun SettingsTabScreen(
             else -> user?.photoBase64
         }
 
+        val normalizedDraft = UsernamePolicy.normalizeKey(usernameInput)
+        val currentNormalized = user?.normalizedUsername?.takeIf { it.isNotBlank() }
+            ?: user?.username?.lowercase().orEmpty()
+        val isLocalValid = UsernamePolicy.validate(usernameInput) is UsernameValidationResult.Valid
+        val isUsernameReady = isLocalValid && (
+            usernameAvailability is UsernameAvailability.Available ||
+                usernameAvailability is UsernameAvailability.OwnCurrent ||
+                (normalizedDraft.isNotEmpty() && normalizedDraft == currentNormalized)
+            )
+        val canSave = nameInput.trim().isNotEmpty() && isUsernameReady && !isSaving
+
         AlertDialog(
-            onDismissRequest = { showEditProfileDialog = false },
+            onDismissRequest = {
+                if (!isSaving) {
+                    viewModel.resetUsernameAvailability()
+                    showEditProfileDialog = false
+                }
+            },
             containerColor = glass.glassHigh,
             title = { Text("تعديل الملف الشخصي") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -598,47 +758,292 @@ fun SettingsTabScreen(
                         onValueChange = { nameInput = it.take(60) },
                         label = { Text("الاسم الظاهر") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_profile_name_input"),
                     )
-                    OutlinedTextField(
-                        value = usernameInput,
-                        onValueChange = { usernameInput = it.take(30) },
-                        label = { Text("اسم المستخدم (@username)") },
-                        prefix = { Text("@") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(
+                            value = usernameInput,
+                            onValueChange = { raw ->
+                                val cleaned = raw
+                                    .removePrefix("@")
+                                    .replace(" ", "")
+                                    .take(UsernamePolicy.MAX_LENGTH)
+                                usernameInput = cleaned
+                                saveError = null
+                                viewModel.onUsernameDraftChanged(cleaned)
+                            },
+                            label = { Text("اسم المستخدم (@username)") },
+                            prefix = { Text("@") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Ascii,
+                                imeAction = ImeAction.Next,
+                            ),
+                            isError = usernameAvailability is UsernameAvailability.Invalid ||
+                                usernameAvailability is UsernameAvailability.Taken ||
+                                usernameAvailability is UsernameAvailability.Error,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("edit_profile_username_input"),
+                        )
+                    }
+                    UsernameAvailabilityFeedback(
+                        availability = usernameAvailability,
+                        onRetry = { viewModel.onUsernameDraftChanged(usernameInput, forceRetry = true) },
                     )
                     OutlinedTextField(
                         value = aboutInput,
                         onValueChange = { aboutInput = it.take(140) },
                         label = { Text("النبذة / الحالة") },
                         maxLines = 2,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_profile_about_input"),
                     )
+                    if (!saveError.isNullOrBlank()) {
+                        Text(
+                            text = saveError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
+                        isSaving = true
+                        saveError = null
                         viewModel.updateProfile(
                             displayName = nameInput,
                             about = aboutInput,
                             username = usernameInput,
                             photoBase64 = pendingPhotoBase64,
                             clearPhoto = clearPhotoRequested,
-                        ) {
-                            showEditProfileDialog = false
-                        }
+                            onError = { msg ->
+                                saveError = msg
+                                isSaving = false
+                            },
+                            onSaved = {
+                                isSaving = false
+                                viewModel.resetUsernameAvailability()
+                                showEditProfileDialog = false
+                            },
+                        )
                     },
-                    enabled = nameInput.isNotBlank(),
+                    enabled = canSave,
+                    modifier = Modifier.testTag("edit_profile_save_button"),
                 ) {
-                    Text("حفظ")
+                    if (isSaving) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("حفظ")
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showEditProfileDialog = false }) {
+                TextButton(
+                    onClick = {
+                        if (!isSaving) {
+                            viewModel.resetUsernameAvailability()
+                            showEditProfileDialog = false
+                        }
+                    },
+                    enabled = !isSaving,
+                ) {
                     Text("إلغاء")
                 }
+            },
+        )
+    }
+
+    if (showAdvancedProfileDialog && user != null) {
+        var selectedTheme by remember(user.profileTheme) {
+            mutableStateOf(ProfileThemePreset.fromRaw(user.profileTheme))
+        }
+        var pendingCover by remember(user.uid) { mutableStateOf<String?>(null) }
+        var clearCoverRequested by remember(user.uid) { mutableStateOf(false) }
+        var link1 by remember(user.profileLinks) { mutableStateOf(user.profileLinks.getOrElse(0) { "" }) }
+        var link2 by remember(user.profileLinks) { mutableStateOf(user.profileLinks.getOrElse(1) { "" }) }
+        var link3 by remember(user.profileLinks) { mutableStateOf(user.profileLinks.getOrElse(2) { "" }) }
+        var isSavingAdv by remember { mutableStateOf(false) }
+
+        val coverPickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickVisualMedia(),
+            onResult = { uri ->
+                if (uri != null) {
+                    scope.launch {
+                        MediaCompressor.compressCoverToBase64(context, uri)
+                            .onSuccess { b64 ->
+                                pendingCover = b64
+                                clearCoverRequested = false
+                            }
+                            .onFailure { err ->
+                                onShowMessage(err.localizedMessage ?: "تعذر معالجة صورة الغلاف")
+                            }
+                    }
+                }
+            },
+        )
+
+        val previewCover = when {
+            clearCoverRequested -> null
+            pendingCover != null -> pendingCover
+            else -> user.profileCoverBase64?.takeIf { it.isNotBlank() }
+        }
+        val previewBmp = remember(previewCover) { MediaCompressor.decodeBase64ToBitmap(previewCover) }
+
+        AlertDialog(
+            onDismissRequest = { if (!isSavingAdv) showAdvancedProfileDialog = false },
+            containerColor = glass.glassHigh,
+            title = { Text("تخصيص المظهر المتقدم للملف") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(92.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color(selectedTheme.startColorLong),
+                                        Color(selectedTheme.endColorLong),
+                                    )
+                                )
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (previewBmp != null) {
+                            Image(
+                                bitmap = previewBmp.asImageBitmap(),
+                                contentDescription = "معاينة الغلاف",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Text(
+                                text = selectedTheme.labelAr,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = {
+                                coverPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                        ) {
+                            Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("اختيار صورة غلاف")
+                        }
+                        if (!previewCover.isNullOrBlank()) {
+                            TextButton(
+                                onClick = {
+                                    pendingCover = null
+                                    clearCoverRequested = true
+                                },
+                            ) {
+                                Text("إزالة الغلاف", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+
+                    Text("ثيم بطاقة الملف الشخصي", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ProfileThemePreset.entries.forEach { preset ->
+                            val sel = selectedTheme == preset
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (sel) Color(preset.startColorLong) else glass.glassLow,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { selectedTheme = preset },
+                            ) {
+                                Text(
+                                    text = preset.labelAr,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    Text("روابط ملفك الشخصي (حتى 3 روابط)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = link1,
+                                onValueChange = { link1 = it.take(180) },
+                                label = { Text("الرابط 1 (https://...)") },
+                                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = link2,
+                                onValueChange = { link2 = it.take(180) },
+                                label = { Text("الرابط 2") },
+                                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = link3,
+                                onValueChange = { link3 = it.take(180) },
+                                label = { Text("الرابط 3") },
+                                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isSavingAdv,
+                    onClick = {
+                        isSavingAdv = true
+                        viewModel.updateAdvancedProfile(
+                            profileTheme = selectedTheme.name,
+                            profileCoverBase64 = pendingCover,
+                            clearCover = clearCoverRequested,
+                            profileLinks = listOf(link1, link2, link3),
+                            onError = { isSavingAdv = false },
+                            onSaved = {
+                                isSavingAdv = false
+                                showAdvancedProfileDialog = false
+                            },
+                        )
+                    },
+                    modifier = Modifier.testTag("save_advanced_profile_button"),
+                ) {
+                    if (isSavingAdv) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else Text("حفظ")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSavingAdv,
+                    onClick = { showAdvancedProfileDialog = false },
+                ) { Text("إلغاء") }
             },
         )
     }

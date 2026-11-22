@@ -257,7 +257,8 @@ fun CallsTabScreen(
                     if (q.isEmpty()) state.data
                     else state.data.filter {
                         it.callerName.contains(q, ignoreCase = true) ||
-                            it.calleeName.contains(q, ignoreCase = true)
+                            it.calleeName.contains(q, ignoreCase = true) ||
+                            it.chatTitle.contains(q, ignoreCase = true)
                     }
                 }
                 if (visibleCalls.isEmpty()) {
@@ -439,9 +440,14 @@ private fun GlassCallLogCard(
 ) {
     val glass = LocalWesalColors.current
     val isOutgoing = call.callerId == currentUserId
-    val peerId = if (isOutgoing) call.calleeId else call.callerId
-    val peerDir = directoryMap[peerId]
-    val rawPeerName = if (isOutgoing) call.calleeName else call.callerName
+    val isGroup = call.groupCall
+    val peerId = if (isGroup) "" else if (isOutgoing) call.calleeId else call.callerId
+    val peerDir = if (isGroup) null else directoryMap[peerId]
+    val rawPeerName = when {
+        isGroup -> call.chatTitle.ifBlank { call.calleeName }.ifBlank { "مكالمة جماعية" }
+        isOutgoing -> call.calleeName
+        else -> call.callerName
+    }
     val peerName = peerDir?.displayName?.takeIf { it.isNotBlank() } ?: rawPeerName
     val status = call.resolvedStatus()
     val isMissed = status == CallStatus.MISSED || status == CallStatus.DECLINED
@@ -458,8 +464,7 @@ private fun GlassCallLogCard(
         containerColor = glass.glassMedium,
         elevation = 4.dp,
         onClick = {
-            if (peerId.isNotBlank()) onOpenContactInfo(peerId)
-            else onCallAgain(peerId, peerName, call.resolvedCallType())
+            if (!isGroup && peerId.isNotBlank()) onOpenContactInfo(peerId)
         },
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -473,8 +478,9 @@ private fun GlassCallLogCard(
                 name = peerName,
                 colorIndex = peerDir?.avatarColorIndex?.toInt() ?: kotlin.math.abs(peerName.hashCode()),
                 size = 52.dp,
-                online = peerDir?.online == true && peerDir.showOnlineStatus,
-                photoBase64 = peerDir?.visiblePhotoBase64(),
+                online = !isGroup && peerDir?.online == true && peerDir.showOnlineStatus,
+                isGroup = isGroup,
+                photoBase64 = if (isGroup) null else peerDir?.visiblePhotoBase64(),
             )
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -498,6 +504,9 @@ private fun GlassCallLogCard(
                         modifier = Modifier.size(17.dp),
                     )
                     val statusLabel = buildString {
+                        if (isGroup) {
+                            append("جماعية • ")
+                        }
                         append(formatChatListTime(call.createdAt))
                         if (call.durationSeconds > 0L) {
                             append(" • ")
@@ -513,20 +522,22 @@ private fun GlassCallLogCard(
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .clickable { onCallAgain(peerId, peerName, call.resolvedCallType()) },
-                contentAlignment = Alignment.Center,
-            ) {
-                GlassIconContainer(
-                    icon = if (call.resolvedCallType() == CallType.VIDEO) Icons.Rounded.Videocam else Icons.Rounded.Call,
-                    contentDescription = "إعادة الاتصال",
-                    containerSize = 44.dp,
-                    iconSize = 22.dp,
-                    shape = CircleShape,
-                )
+            if (!isGroup) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable { onCallAgain(peerId, peerName, call.resolvedCallType()) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GlassIconContainer(
+                        icon = if (call.resolvedCallType() == CallType.VIDEO) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                        contentDescription = "إعادة الاتصال",
+                        containerSize = 44.dp,
+                        iconSize = 22.dp,
+                        shape = CircleShape,
+                    )
+                }
             }
         }
     }

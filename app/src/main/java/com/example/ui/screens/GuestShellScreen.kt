@@ -107,7 +107,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -177,7 +176,7 @@ fun GuestAppShell(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManagerLazy = remember(context) { lazy { CredentialManager.create(context) } }
     val snackbarHostState = remember { SnackbarHostState() }
     val glass = LocalWesalColors.current
     val wallpaperPreset by themePreferencesRepository.wallpaperPresetFlow.collectAsStateWithLifecycle(
@@ -240,7 +239,7 @@ fun GuestAppShell(
     val triggerGoogleUpgrade: () -> Unit = {
         onGoogleSignInClicked(
             context = context,
-            credentialManager = credentialManager,
+            credentialManager = credentialManagerLazy.value,
             onAuthSuccess = onGoogleSignInSuccess,
             onAuthError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
             scope = scope,
@@ -435,7 +434,6 @@ fun GuestAppShell(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = Color.White,
                                     shape = CircleShape,
-                                    modifier = Modifier.shadow(10.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                                 ) {
                                     Icon(Icons.Rounded.AddComment, contentDescription = "مفكرة جديدة", modifier = Modifier.size(25.dp))
                                 }
@@ -445,7 +443,6 @@ fun GuestAppShell(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = Color.White,
                                     shape = CircleShape,
-                                    modifier = Modifier.shadow(10.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                                 ) {
                                     Icon(Icons.Rounded.CameraAlt, contentDescription = "إضافة قصة صورة أو فيديو", modifier = Modifier.size(25.dp))
                                 }
@@ -455,7 +452,6 @@ fun GuestAppShell(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = Color.White,
                                     shape = CircleShape,
-                                    modifier = Modifier.shadow(10.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                                 ) {
                                     Icon(Icons.Rounded.GroupAdd, contentDescription = "مجموعة محلية جديدة", modifier = Modifier.size(25.dp))
                                 }
@@ -498,7 +494,47 @@ fun GuestAppShell(
                                         TopBarOverflowAction("تسجيل الدخول بحساب Google", Icons.Rounded.Lock, onClick = triggerGoogleUpgrade),
                                     ),
                                 )
-                                Spacer(modifier = Modifier.height(6.dp))
+                                FrostedGlassSurface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
+                                    elevation = 2.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                                        .testTag("guest_local_mode_banner"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            text = "أنت في الوضع المحلي بدون سحابة؛ لن تصلك رسائل الآخرين ولن يعمل البحث عبر @username.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TextButton(
+                                            onClick = triggerGoogleUpgrade,
+                                            modifier = Modifier.testTag("guest_upgrade_google_button"),
+                                        ) {
+                                            Text(
+                                                text = "تسجيل Google",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
 
                                 if (filteredLocal.isEmpty()) {
                                     Box(

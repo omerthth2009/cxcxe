@@ -25,10 +25,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
@@ -43,7 +47,10 @@ import com.example.data.model.ChatType
 import com.example.data.model.DirectoryUser
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
+import com.example.data.model.UsernameAvailability
+import com.example.data.model.UsernameLookupState
 import com.example.data.preferences.ThemePreferencesRepository
+import com.example.ui.auth.UsernameSetupScreen
 import com.example.ui.components.DockTabItem
 import com.example.ui.components.FloatingGlassBottomDock
 import com.example.ui.components.TopBarOverflowAction
@@ -53,6 +60,7 @@ import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.screens.GuestAppShell
 import com.example.ui.screens.StatusStoryViewerDialog
+import com.example.ui.screens.UsernameLookupResultPanel
 import com.example.ui.theme.WesalTheme
 import com.example.ui.viewmodel.CallFilter
 import com.google.firebase.Timestamp
@@ -393,4 +401,122 @@ class WesalUiRobolectricTest {
         assertEquals("chat1", bookmark.chatId)
         assertEquals("msg1", bookmark.messageId)
     }
+
+    @Test
+    fun `username setup screen validates short, taken, and available handles and triggers callbacks`() {
+        var reservedUsername = ""
+        var signOutClicked = false
+        var completed = false
+
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    UsernameSetupScreen(
+                        initialDisplayName = "أحمد العراقي",
+                        initialAbout = "متاح على وصال",
+                        onCheckAvailability = { candidate ->
+                            if (candidate.equals("taken_user", ignoreCase = true)) {
+                                UsernameAvailability.Taken("taken_user")
+                            } else {
+                                UsernameAvailability.Available(candidate, candidate.lowercase())
+                            }
+                        },
+                        onReserveProfile = { username, _, _ ->
+                            reservedUsername = username
+                            Result.success(username)
+                        },
+                        onSignOut = { signOutClicked = true },
+                        onCompleted = { completed = true },
+                    )
+                }
+            }
+        }
+
+        // Initially disabled
+        composeRule.onNodeWithTag("username_setup_submit_button").assertIsNotEnabled()
+
+        // Short invalid input
+        composeRule.onNodeWithTag("username_setup_input").performTextInput("ab")
+        composeRule.onNodeWithTag("username_availability_invalid").assertIsDisplayed()
+        composeRule.onNodeWithTag("username_setup_submit_button").assertIsNotEnabled()
+
+        // Taken username keeps submit disabled
+        composeRule.onNodeWithTag("username_setup_input").performTextClearance()
+        composeRule.onNodeWithTag("username_setup_input").performTextInput("taken_user")
+        composeRule.mainClock.advanceTimeBy(450L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("username_availability_taken").assertIsDisplayed()
+        composeRule.onNodeWithTag("username_setup_submit_button").assertIsNotEnabled()
+
+        // Available username enables submit and reserves handle
+        composeRule.onNodeWithTag("username_setup_input").performTextClearance()
+        composeRule.onNodeWithTag("username_setup_input").performTextInput("ahmed_iraq")
+        composeRule.mainClock.advanceTimeBy(450L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("username_availability_available").assertIsDisplayed()
+        composeRule.onNodeWithTag("username_setup_submit_button").performScrollTo()
+        composeRule.onNodeWithTag("username_setup_submit_button").assertIsEnabled()
+        composeRule.onNodeWithTag("username_setup_submit_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals("ahmed_iraq", reservedUsername)
+        assertTrue(completed)
+
+        // Sign out button
+        composeRule.onNodeWithTag("username_setup_signout_button").performScrollTo()
+        composeRule.onNodeWithTag("username_setup_signout_button").performClick()
+        assertTrue(signOutClicked)
+    }
+
+    @Test
+    fun `username lookup result panel renders not found, error retry, and found actions cleanly`() {
+        var lookupState by mutableStateOf<UsernameLookupState>(UsernameLookupState.NotFound("unknown_user"))
+        var retried = false
+        var messagedUid = ""
+        var profiledUid = ""
+        var savedUid = ""
+
+        val samplePeer = DirectoryUser(
+            uid = "uid_ahmed",
+            displayName = "أحمد",
+            username = "ahmed_iraq",
+            normalizedUsername = "ahmed_iraq",
+            about = "مطور تطبيقات",
+        )
+
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    UsernameLookupResultPanel(
+                        state = lookupState,
+                        currentUserId = "uid_me",
+                        savedIds = emptySet(),
+                        onOpenProfile = { profiledUid = it.uid },
+                        onStartChat = { messagedUid = it.uid },
+                        onToggleSave = { savedUid = it.uid },
+                        onRetry = { retried = true },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("username_lookup_not_found").assertIsDisplayed()
+
+        lookupState = UsernameLookupState.Error("فشل الاتصال", "ahmed_iraq")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("username_lookup_error").assertIsDisplayed()
+        composeRule.onNodeWithText("إعادة").performClick()
+        assertTrue(retried)
+
+        lookupState = UsernameLookupState.Found(samplePeer, "ahmed_iraq")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("username_lookup_result_card").assertIsDisplayed()
+        composeRule.onNodeWithText("@ahmed_iraq").assertIsDisplayed()
+        composeRule.onNodeWithTag("username_lookup_message_button").performClick()
+        assertEquals("uid_ahmed", messagedUid)
+        composeRule.onNodeWithTag("username_lookup_profile_button").performClick()
+        assertEquals("uid_ahmed", profiledUid)
+        composeRule.onNodeWithTag("username_lookup_save_button").performClick()
+        assertEquals("uid_ahmed", savedUid)
+    }
 }
+

@@ -25,11 +25,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -42,11 +44,14 @@ import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,15 +59,24 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,9 +94,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.Chat
+import com.example.data.model.ChatSortOrder
 import com.example.data.model.ChatType
 import com.example.data.model.DirectoryUser
 import com.example.data.model.UiState
+import com.example.data.model.UsernameLookupState
+import com.example.data.model.UsernamePolicy
 import com.example.ui.components.AnimatedTypingDots
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
@@ -96,6 +113,8 @@ import com.example.ui.components.formatChatListTime
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.viewmodel.ChatFilter
 import com.example.ui.viewmodel.HomeViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,22 +139,40 @@ fun ChatsTabScreen(
     val directoryState by viewModel.directoryUsers.collectAsStateWithLifecycle()
     val directoryMap by viewModel.directoryMap.collectAsStateWithLifecycle()
     val draftsMap by viewModel.draftsMap.collectAsStateWithLifecycle()
+    val scheduledCounts by viewModel.scheduledCountsByChat.collectAsStateWithLifecycle()
     val profile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
     val selectedCustomFolderId by viewModel.selectedCustomFolderId.collectAsStateWithLifecycle()
     val customFolders by viewModel.customFolders.collectAsStateWithLifecycle()
+    val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
+    val usernameLookupState by viewModel.usernameLookupState.collectAsStateWithLifecycle()
     val glass = LocalWesalColors.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
     var showNewChatSheet by remember { mutableStateOf(false) }
     var showChannelsExplorer by remember { mutableStateOf(false) }
     var showFoldersManager by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(false) }
     var actionTargetChat by remember { mutableStateOf<Chat?>(null) }
 
     BackHandler(enabled = isSearchExpanded) {
         isSearchExpanded = false
         viewModel.updateSearchQuery("")
+        viewModel.clearUsernameLookup()
+    }
+
+    LaunchedEffect(isSearchExpanded, searchQuery) {
+        val q = searchQuery.trim()
+        if (!isSearchExpanded || q.isEmpty() || !UsernamePolicy.looksLikeUsernameQuery(q)) {
+            viewModel.clearUsernameLookup()
+        } else {
+            delay(350L)
+            viewModel.lookupUserByUsername(q)
+        }
     }
 
     LaunchedEffect(newChatTrigger) {
@@ -158,8 +195,9 @@ fun ChatsTabScreen(
     val mutedIds = profile?.mutedChatIds?.toSet() ?: emptySet()
     val archivedIds = profile?.archivedChatIds?.toSet() ?: emptySet()
 
+    Box(modifier = modifier.fillMaxSize()) {
     Column(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
     ) {
         WesalSectionTopBar(
             title = stringResource(id = R.string.app_name),
@@ -249,7 +287,7 @@ fun ChatsTabScreen(
                     shape = RoundedCornerShape(20.dp),
                     containerColor = if (selected) MaterialTheme.colorScheme.primary else glass.glassMedium,
                     borderHighlight = !selected,
-                    elevation = if (selected) 5.dp else 1.dp,
+                    elevation = 0.dp,
                     onClick = { viewModel.selectFilter(filter) },
                 ) {
                     Text(
@@ -267,7 +305,7 @@ fun ChatsTabScreen(
                     shape = RoundedCornerShape(20.dp),
                     containerColor = if (selected) MaterialTheme.colorScheme.primary else glass.glassMedium,
                     borderHighlight = !selected,
-                    elevation = if (selected) 5.dp else 1.dp,
+                    elevation = 0.dp,
                     onClick = { viewModel.selectCustomFolder(folder.id) },
                 ) {
                     Row(
@@ -276,7 +314,7 @@ fun ChatsTabScreen(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Folder,
+                            imageVector = folderIconForKey(folder.iconKey),
                             contentDescription = null,
                             tint = if (selected) Color.White else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp),
@@ -286,6 +324,55 @@ fun ChatsTabScreen(
                             style = MaterialTheme.typography.labelLarge,
                             color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
                         )
+                    }
+                }
+            }
+
+            item {
+                Box {
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(20.dp),
+                        containerColor = glass.glassMedium,
+                        borderHighlight = true,
+                        elevation = 0.dp,
+                        onClick = { showSortMenu = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                contentDescription = "فرز المحادثات",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Text(
+                                text = sortOrder.labelAr,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = showSortMenu,
+                        onDismissRequest = { showSortMenu = false },
+                    ) {
+                        ChatSortOrder.entries.forEach { order ->
+                            DropdownMenuItem(
+                                text = { Text(order.labelAr) },
+                                trailingIcon = {
+                                    if (sortOrder == order) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                },
+                                onClick = {
+                                    viewModel.setSortOrder(order)
+                                    showSortMenu = false
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -345,16 +432,21 @@ fun ChatsTabScreen(
             }
             is UiState.Success -> {
                 val query = searchQuery.trim()
-                val matchingContacts = remember(directoryState, query) {
-                    if (query.isBlank()) emptyList()
+                val cleanUserQuery = query.removePrefix("@").trim()
+                val matchingContacts = remember(directoryState, cleanUserQuery) {
+                    if (cleanUserQuery.isBlank()) emptyList()
                     else ((directoryState as? UiState.Success)?.data ?: emptyList()).filter {
-                        it.displayName.contains(query, ignoreCase = true) ||
-                            it.about.contains(query, ignoreCase = true) ||
-                            (it.username?.contains(query, ignoreCase = true) == true)
+                        it.displayName.contains(cleanUserQuery, ignoreCase = true) ||
+                            it.searchName.contains(cleanUserQuery, ignoreCase = true) ||
+                            it.about.contains(cleanUserQuery, ignoreCase = true) ||
+                            (it.username?.contains(cleanUserQuery, ignoreCase = true) == true) ||
+                            (it.normalizedUsername?.contains(cleanUserQuery, ignoreCase = true) == true) ||
+                            (it.searchUsername?.contains(cleanUserQuery, ignoreCase = true) == true)
                     }
                 }
+                val showLookupCard = isSearchExpanded && query.isNotBlank() && usernameLookupState !is UsernameLookupState.Idle
 
-                if (state.data.isEmpty() && matchingContacts.isEmpty()) {
+                if (state.data.isEmpty() && matchingContacts.isEmpty() && !showLookupCard) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -396,36 +488,129 @@ fun ChatsTabScreen(
                         )
                     }
                 } else {
-                    LazyColumn(
+                    PullToRefreshBox(
+                        isRefreshing = isRefreshing,
+                        onRefresh = {
+                            isRefreshing = true
+                            scope.launch {
+                                delay(450L)
+                                isRefreshing = false
+                            }
+                        },
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(
-                            start = 14.dp,
-                            end = 14.dp,
-                            top = 6.dp,
-                            bottom = bottomPadding + 88.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        if (state.data.isNotEmpty()) {
-                            items(state.data, key = { it.id }) { chat ->
-                                val peerId = chat.peerId(viewModel.currentUserId)
-                                val peer = peerId?.let { directoryMap[it] }
-                                val isSaved = peerId == null && chat.resolvedType() == ChatType.DIRECT
-                                GlassChatRowCard(
-                                    chat = chat,
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = 14.dp,
+                                end = 14.dp,
+                                top = 6.dp,
+                                bottom = bottomPadding + 88.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (state.data.isNotEmpty()) {
+                                items(state.data, key = { it.id }) { chat ->
+                                    val peerId = chat.peerId(viewModel.currentUserId)
+                                    val peer = peerId?.let { directoryMap[it] }
+                                    val isSaved = peerId == null && chat.resolvedType() == ChatType.DIRECT
+                                    val isChatPinned = chat.id in pinnedIds
+                                    val isChatArchived = chat.id in archivedIds
+                                    val dismissState = rememberSwipeToDismissBoxState(
+                                        confirmValueChange = { value ->
+                                            when (value) {
+                                                SwipeToDismissBoxValue.EndToStart -> {
+                                                    viewModel.toggleArchiveChat(chat.id)
+                                                    scope.launch {
+                                                        val res = snackbarHostState.showSnackbar(
+                                                            message = if (isChatArchived) "تمت الاستعادة من الأرشيف" else "تم النقل إلى الأرشيف",
+                                                            actionLabel = "تراجع",
+                                                            duration = SnackbarDuration.Short,
+                                                        )
+                                                        if (res == SnackbarResult.ActionPerformed) {
+                                                            viewModel.toggleArchiveChat(chat.id)
+                                                        }
+                                                    }
+                                                    false
+                                                }
+                                                SwipeToDismissBoxValue.StartToEnd -> {
+                                                    viewModel.togglePinChat(chat.id)
+                                                    scope.launch {
+                                                        val res = snackbarHostState.showSnackbar(
+                                                            message = if (isChatPinned) "تم إلغاء التثبيت" else "تم التثبيت في الأعلى",
+                                                            actionLabel = "تراجع",
+                                                            duration = SnackbarDuration.Short,
+                                                        )
+                                                        if (res == SnackbarResult.ActionPerformed) {
+                                                            viewModel.togglePinChat(chat.id)
+                                                        }
+                                                    }
+                                                    false
+                                                }
+                                                SwipeToDismissBoxValue.Settled -> false
+                                            }
+                                        }
+                                    )
+                                    SwipeToDismissBox(
+                                        state = dismissState,
+                                        backgroundContent = {
+                                            val dir = dismissState.dismissDirection
+                                            val bgColor = when (dir) {
+                                                SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
+                                                SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                                SwipeToDismissBoxValue.Settled -> Color.Transparent
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clip(RoundedCornerShape(24.dp))
+                                                    .background(bgColor)
+                                                    .padding(horizontal = 20.dp),
+                                                contentAlignment = if (dir == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
+                                            ) {
+                                                if (dir == SwipeToDismissBoxValue.StartToEnd) {
+                                                    Icon(Icons.Rounded.PushPin, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                } else if (dir == SwipeToDismissBoxValue.EndToStart) {
+                                                    Icon(
+                                                        if (isChatArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.secondary,
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    ) {
+                                        GlassChatRowCard(
+                                            chat = chat,
+                                            currentUserId = viewModel.currentUserId,
+                                            directoryMap = directoryMap,
+                                            draftText = draftsMap[chat.id].orEmpty(),
+                                            scheduledCount = scheduledCounts[chat.id] ?: 0,
+                                            photoBase64 = peer?.visiblePhotoBase64(),
+                                            isOnline = peer?.online == true && peer.showOnlineStatus,
+                                            isPinned = isChatPinned,
+                                            isMuted = chat.id in mutedIds,
+                                            isSavedMessages = isSaved,
+                                            onAvatarClick = if (peerId != null && !isSaved) {
+                                                { onOpenContactInfo(peerId) }
+                                            } else null,
+                                            onClick = { onOpenChat(chat.id) },
+                                            onLongClick = { actionTargetChat = chat },
+                                        )
+                                    }
+                                }
+                            }
+
+                        if (showLookupCard) {
+                            item(key = "chats_username_lookup_card") {
+                                UsernameLookupResultPanel(
+                                    state = usernameLookupState,
                                     currentUserId = viewModel.currentUserId,
-                                    directoryMap = directoryMap,
-                                    draftText = draftsMap[chat.id].orEmpty(),
-                                    photoBase64 = peer?.visiblePhotoBase64(),
-                                    isOnline = peer?.online == true && peer.showOnlineStatus,
-                                    isPinned = chat.id in pinnedIds,
-                                    isMuted = chat.id in mutedIds,
-                                    isSavedMessages = isSaved,
-                                    onAvatarClick = if (peerId != null && !isSaved) {
-                                        { onOpenContactInfo(peerId) }
-                                    } else null,
-                                    onClick = { onOpenChat(chat.id) },
-                                    onLongClick = { actionTargetChat = chat },
+                                    savedIds = profile?.savedContactIds?.toSet() ?: emptySet(),
+                                    onOpenProfile = { peer -> onOpenContactInfo(peer.uid) },
+                                    onStartChat = { peer -> viewModel.startDirectChat(peer, onOpenChat) },
+                                    onToggleSave = { peer -> viewModel.toggleSavedContact(peer.uid) },
+                                    onRetry = { viewModel.lookupUserByUsername(query, forceRetry = true) },
                                 )
                             }
                         }
@@ -489,9 +674,17 @@ fun ChatsTabScreen(
                             }
                         }
                     }
+                    }
                 }
             }
         }
+    }
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = bottomPadding + 10.dp),
+    )
     }
 
     // Long-press Chat Actions Modal Bottom Sheet
@@ -674,6 +867,7 @@ private fun GlassChatRowCard(
     currentUserId: String,
     directoryMap: Map<String, DirectoryUser> = emptyMap(),
     draftText: String = "",
+    scheduledCount: Int = 0,
     photoBase64: String? = null,
     isOnline: Boolean,
     isPinned: Boolean,
@@ -691,6 +885,10 @@ private fun GlassChatRowCard(
     val isChannel = chatType == ChatType.CHANNEL
     val isSentByMe = chat.lastMessageSenderId == currentUserId
     val typingNames = chat.activeTypingNames(currentUserId, directoryMap = directoryMap)
+    val peerDir = if (chatType == ChatType.DIRECT && !isSavedMessages) {
+        chat.peerId(currentUserId)?.let { directoryMap[it] }
+    } else null
+    val peerPresence = peerDir?.visiblePresenceStatus()
 
     FrostedGlassSurface(
         shape = RoundedCornerShape(24.dp),
@@ -769,6 +967,12 @@ private fun GlassChatRowCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (peerPresence != null && peerPresence != com.example.data.model.PresenceStatus.AVAILABLE) {
+                            Text(
+                                text = peerPresence.badgeEmoji,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
                         if (isMuted) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
@@ -785,6 +989,14 @@ private fun GlassChatRowCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
+                        if (scheduledCount > 0) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = "رسائل مجدولة",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                         if (isPinned) {
                             Icon(
                                 imageVector = Icons.Rounded.PushPin,
@@ -849,7 +1061,11 @@ private fun GlassChatRowCard(
                             }
                             Text(
                                 text = chat.lastMessageText.ifBlank {
-                                    if (isChannel) "قناة • ${chat.effectiveMemberCount()} مشترك" else "انقر لبدء المحادثة…"
+                                    when {
+                                        isChannel -> "قناة • ${chat.effectiveMemberCount()} مشترك"
+                                        !peerDir?.visibleCustomStatusText().isNullOrBlank() -> peerDir?.visibleCustomStatusText().orEmpty()
+                                        else -> "انقر لبدء المحادثة…"
+                                    }
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -1,0 +1,93 @@
+package com.example.data.work
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.example.R
+import com.example.data.model.ScheduledMessage
+import com.example.data.repository.ChatRepository
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.tasks.await
+import java.util.concurrent.TimeUnit
+
+class ScheduledMessageWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val uid = Firebase.auth.currentUser?.uid ?: return Result.success()
+        val databaseId = applicationContext.getString(R.string.firestore_database_id)
+        val db = FirebaseFirestore.getInstance(databaseId)
+        val chatRepository = ChatRepository(db, Firebase.auth)
+
+        val senderName = runCatching {
+            val snap = db.collection("users").document(uid).get().await()
+            snap.getString("displayName")?.takeIf { it.isNotBlank() }
+        }.getOrNull() ?: Firebase.auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "مستخدم وصال"
+
+        return try {
+            chatRepository.dispatchDueScheduledMessages(emptyList(), senderName)
+            Result.success()
+        } catch (_: Exception) {
+            if (runAttemptCount < 4) Result.retry() else Result.failure()
+        }
+    }
+}
+
+object ScheduledMessageScheduler {
+    private const val WORK_PREFIX = "wesal_scheduled_msg_"
+    private const val TAG_SCHEDULED = "wesal_scheduled_message"
+
+    fun schedule(
+        context: Context,
+        scheduledId: String,
+        triggerAtMillis: Long,
+    ) {
+        if (scheduledId.isBlank()) return
+        val delayMs = (triggerAtMillis - System.currentTimeMillis()).coerceAtLeast(0L)
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
+        val request = OneTimeWorkRequestBuilder<ScheduledMessageWorker>()
+            .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+            .setConstraints(constraints)
+            .addTag(TAG_SCHEDULED)
+            .build()
+
+        runCatching {
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                uniqueWorkName = "$WORK_PREFIX$scheduledId",
+                existingWorkPolicy = ExistingWorkPolicy.REPLACE,
+                request = request,
+            )
+        }
+    }
+
+    fun cancel(context: Context, scheduledId: String) {
+        if (scheduledId.isBlank()) return
+        runCatching {
+            WorkManager.getInstance(context.applicationContext)
+                .cancelUniqueWork("$WORK_PREFIX$scheduledId")
+        }
+    }
+
+    fun syncPending(context: Context, items: List<ScheduledMessage>) {
+        val pendingIds = mutableSetOf<String>()
+        items.filter { it.status == "PENDING" && it.id.isNotBlank() }.forEach { item ->
+            pendingIds.add(item.id)
+            schedule(context, item.id, item.scheduledForMillis)
+        }
+        items.filter { it.status != "PENDING" && it.id.isNotBlank() }.forEach { item ->
+            cancel(context, item.id)
+        }
+    }
+}

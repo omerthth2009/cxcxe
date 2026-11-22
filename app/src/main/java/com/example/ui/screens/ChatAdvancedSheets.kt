@@ -1,0 +1,637 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import com.example.data.model.Chat
+import com.example.data.model.ChatNotifMode
+import com.example.data.model.Message
+import com.example.data.model.ScheduledMessage
+import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.FrostedGlassSurface
+import com.example.ui.components.GlassGradientButton
+import com.example.ui.components.GlassIconContainer
+import com.example.ui.components.formatTimeShort
+import com.example.ui.theme.AppAccentPalette
+import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WallpaperPreset
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReplyThreadBottomSheet(
+    rootMessage: Message,
+    threadReplies: List<Message>,
+    onSendThreadReply: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val glass = LocalWesalColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var replyText by remember { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = glass.glassHigh,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GlassIconContainer(icon = Icons.Rounded.Forum, containerSize = 42.dp, iconSize = 21.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("سلسلة الردود", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("${threadReplies.size} ردود متصلة", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            FrostedGlassSurface(
+                shape = RoundedCornerShape(18.dp),
+                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                elevation = 0.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(rootMessage.senderName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = rootMessage.text.ifBlank { rootMessage.fileName ?: rootMessage.pollQuestion ?: "رسالة وسائط" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (threadReplies.isEmpty()) {
+                EmptyStatePanel(
+                    icon = Icons.Rounded.Forum,
+                    title = "لا توجد ردود في هذه السلسلة بعد",
+                    subtitle = "اكتب أول رد أدناه لبدء نقاش منظم حول هذه الرسالة",
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(threadReplies, key = { it.id }) { reply ->
+                        FrostedGlassSurface(
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = glass.glassMedium,
+                            elevation = 1.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(reply.senderName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                    Text(formatTimeShort(reply.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(
+                                    text = reply.text.ifBlank { reply.fileName ?: "مرفق" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = replyText,
+                    onValueChange = { replyText = it },
+                    placeholder = { Text("اكتب رداً داخل السلسلة…") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("thread_reply_input"),
+                )
+                IconButton(
+                    onClick = {
+                        val clean = replyText.trim()
+                        if (clean.isNotEmpty()) {
+                            onSendThreadReply(clean)
+                            replyText = ""
+                        }
+                    },
+                    enabled = replyText.isNotBlank(),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "إرسال الرد", tint = Color.White)
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+fun EditHistoryDialog(
+    message: Message,
+    onDismiss: () -> Unit,
+) {
+    val glass = LocalWesalColors.current
+    Dialog(onDismissRequest = onDismiss) {
+        FrostedGlassSurface(
+            shape = RoundedCornerShape(26.dp),
+            containerColor = glass.glassHigh,
+            elevation = 14.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    GlassIconContainer(icon = Icons.Rounded.History, containerSize = 40.dp, iconSize = 20.dp)
+                    Text("سجل التعديلات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                            Text("النسخة الحالية", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(message.text, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    message.editHistory.reversed().forEachIndexed { idx, oldVersion ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = glass.glassMedium,
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                Text("نسخة سابقة #${message.editHistory.size - idx}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(oldVersion, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
+                    Text("إغلاق")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ScheduleMessageDialog(
+    initialText: String,
+    onSchedule: (text: String, triggerAtMillis: Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val glass = LocalWesalColors.current
+    var msgText by remember { mutableStateOf(initialText) }
+    val options = remember {
+        listOf(
+            "بعد 15 دقيقة" to 15 * 60_000L,
+            "بعد ساعة واحدة" to 60 * 60_000L,
+            "بعد 3 ساعات" to 3 * 60 * 60_000L,
+            "غداً في نفس الوقت" to 24 * 60 * 60_000L,
+        )
+    }
+    var selectedDelayMs by remember { mutableLongStateOf(options.first().second) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        FrostedGlassSurface(
+            shape = RoundedCornerShape(26.dp),
+            containerColor = glass.glassHigh,
+            elevation = 14.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    GlassIconContainer(icon = Icons.Rounded.Schedule, containerSize = 40.dp, iconSize = 20.dp)
+                    Text("جدولة الرسالة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+                OutlinedTextField(
+                    value = msgText,
+                    onValueChange = { msgText = it },
+                    label = { Text("نص الرسالة") },
+                    maxLines = 4,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text("موعد الإرسال", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                options.forEach { (label, delayMs) ->
+                    val selected = selectedDelayMs == delayMs
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else glass.glassMedium,
+                        border = if (selected) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary) else null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { selectedDelayMs = delayMs },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss) { Text("إلغاء") }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    GlassGradientButton(
+                        text = "جدولة الآن",
+                        icon = Icons.Rounded.Schedule,
+                        enabled = msgText.isNotBlank(),
+                        onClick = {
+                            onSchedule(msgText.trim(), System.currentTimeMillis() + selectedDelayMs)
+                            onDismiss()
+                        },
+                        modifier = Modifier.testTag("confirm_schedule_message_button"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ScheduledQueueSheet(
+    scheduledMessages: List<ScheduledMessage>,
+    onCancel: (String) -> Unit,
+    onSendNow: (ScheduledMessage) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val glass = LocalWesalColors.current
+    val fmt = remember { SimpleDateFormat("dd MMM • hh:mm a", Locale("ar")) }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = glass.glassHigh,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GlassIconContainer(icon = Icons.Rounded.Schedule, containerSize = 42.dp, iconSize = 21.dp)
+                Text("الرسائل المجدولة (${scheduledMessages.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+            if (scheduledMessages.isEmpty()) {
+                EmptyStatePanel(
+                    icon = Icons.Rounded.Schedule,
+                    title = "لا توجد رسائل مجدولة",
+                    subtitle = "اكتب رسالة واضغط على أيقونة الساعة بجانب الإرسال لجدولتها",
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(scheduledMessages, key = { it.id }) { item ->
+                        FrostedGlassSurface(
+                            shape = RoundedCornerShape(18.dp),
+                            containerColor = glass.glassMedium,
+                            elevation = 2.dp,
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(item.text, style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = fmt.format(Date(item.scheduledForMillis)),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        TextButton(onClick = { onSendNow(item) }) { Text("إرسال الآن") }
+                                        IconButton(onClick = { onCancel(item.id) }) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "إلغاء الجدولة", tint = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun ChatCustomizationAndDisappearSheet(
+    chat: Chat,
+    currentWallpaper: WallpaperPreset?,
+    currentAccent: AppAccentPalette?,
+    currentNotifMode: ChatNotifMode,
+    canEditDisappear: Boolean,
+    onSelectWallpaper: (WallpaperPreset?) -> Unit,
+    onSelectAccent: (AppAccentPalette?) -> Unit,
+    onSelectNotifMode: (ChatNotifMode, Int) -> Unit,
+    onSelectDisappearSeconds: (Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val glass = LocalWesalColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val disappearOptions = listOf(
+        "إيقاف" to 0L,
+        "ساعة" to 3_600L,
+        "24 ساعة" to 86_400L,
+        "7 أيام" to 604_800L,
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = glass.glassHigh,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassIconContainer(icon = Icons.Rounded.Palette, containerSize = 42.dp, iconSize = 21.dp)
+                Text("تخصيص الدردشة والخصوصية", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Text("الرسائل ذاتية الاختفاء", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    disappearOptions.forEach { (label, secs) ->
+                        val selected = chat.disappearAfterSeconds == secs
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primary else glass.glassMedium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(enabled = canEditDisappear) { onSelectDisappearSeconds(secs) },
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Text("إشعارات هذه المحادثة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChatNotifMode.entries.forEach { mode ->
+                        val selected = currentNotifMode == mode
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primary else glass.glassMedium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onSelectNotifMode(mode, if (mode == ChatNotifMode.MUTED) 8 else 0) },
+                        ) {
+                            Text(
+                                text = mode.labelAr,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Text("خلفية ولوحة ألوان خاصة بالدردشة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+                    if (currentWallpaper != null || currentAccent != null) {
+                        TextButton(onClick = {
+                            onSelectWallpaper(null)
+                            onSelectAccent(null)
+                        }) { Text("افتراضي") }
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 2.dp)) {
+                    items(WallpaperPreset.entries) { preset ->
+                        val selected = currentWallpaper == preset
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = preset.primaryTint,
+                            border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onSelectWallpaper(preset) },
+                        ) {
+                            Text(
+                                text = preset.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            )
+                        }
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 2.dp)) {
+                    items(AppAccentPalette.entries) { pal ->
+                        val selected = currentAccent == pal
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(pal.primary)
+                                .clickable { onSelectAccent(pal) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) Icon(Icons.Rounded.Check, contentDescription = pal.displayName, tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                Text("تم")
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+fun UnreadReminderSheet(
+    onPickDelayMillis: (Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val glass = LocalWesalColors.current
+    val delays = listOf(
+        "تذكير بعد 15 دقيقة" to 15 * 60_000L,
+        "تذكير بعد ساعة" to 60 * 60_000L,
+        "تذكير غداً" to 24 * 60 * 60_000L,
+    )
+    Dialog(onDismissRequest = onDismiss) {
+        FrostedGlassSurface(
+            shape = RoundedCornerShape(24.dp),
+            containerColor = glass.glassHigh,
+            elevation = 14.dp,
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GlassIconContainer(icon = Icons.Rounded.Alarm, containerSize = 40.dp, iconSize = 20.dp)
+                    Text("تذكير للرسالة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+                delays.forEach { (label, delayMs) ->
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = glass.glassMedium,
+                        elevation = 1.dp,
+                        onClick = {
+                            onPickDelayMillis(System.currentTimeMillis() + delayMs)
+                            onDismiss()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(14.dp))
+                    }
+                }
+                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("إلغاء") }
+            }
+        }
+    }
+}

@@ -14,9 +14,13 @@ import com.example.data.model.BackupRecord
 import com.example.data.model.BookmarkedMessage
 import com.example.data.model.CustomFolder
 import com.example.data.model.Message
+import com.example.data.model.PresenceStatus
 import com.example.data.model.PrivateUser
 import com.example.data.model.SessionRecord
 import com.example.data.model.StoryPrivacy
+import com.example.data.model.UsernameAvailability
+import com.example.data.model.UsernamePolicy
+import com.example.data.model.UsernameValidationResult
 import com.example.data.model.VisibilityLevel
 import com.google.firebase.Timestamp
 import com.google.firebase.Firebase
@@ -148,22 +152,18 @@ class AuthRepository(
             val safeEmail = firebaseUser.email?.trim()?.take(254)
             val safePhoto = firebaseUser.photoUrl?.toString()?.take(500)
             val colorIdx = (abs(uid.hashCode()) % 16).toLong()
-            val defaultUsername = (firebaseUser.email?.substringBefore("@") ?: safeName)
-                .lowercase()
-                .replace(Regex("[^a-z0-9_]"), "")
-                .ifBlank { "wesal_${uid.take(6).lowercase()}" }
-                .take(28)
 
             val privateRef = db.collection("users").document(uid)
             val existingPrivate = privateRef.get().await()
             var showOnline = true
             var showPhoto = true
-            var resolvedUsername = defaultUsername
+            var existingUsername: String? = null
+            var existingNormalized: String? = null
+
             if (!existingPrivate.exists()) {
-                val payload = mapOf(
+                val payload = mutableMapOf<String, Any?>(
                     "uid" to uid,
                     "displayName" to safeName,
-                    "username" to defaultUsername,
                     "email" to safeEmail,
                     "about" to "متاح على وصال",
                     "photoUrl" to safePhoto,
@@ -171,6 +171,8 @@ class AuthRepository(
                     "archivedChatIds" to emptyList<String>(),
                     "mutedChatIds" to emptyList<String>(),
                     "blockedUserIds" to emptyList<String>(),
+                    "savedContactIds" to emptyList<String>(),
+                    "recentDiscoveredIds" to emptyList<String>(),
                     "mutedStoryAuthorIds" to emptyList<String>(),
                     "customFolders" to emptyList<String>(),
                     "lastSeenPrivacy" to "EVERYONE",
@@ -179,33 +181,36 @@ class AuthRepository(
                     "storyExcludedIds" to emptyList<String>(),
                     "readReceiptsEnabled" to true,
                     "wallpaperPreset" to "AURORA_LAVENDER",
+                    "onlineStatus" to "ONLINE",
+                    "lastSeen" to FieldValue.serverTimestamp(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
-                ).filterValues { it != null }
-                privateRef.set(payload).await()
+                )
+                privateRef.set(payload.filterValues { it != null }).await()
             } else {
                 val obj = existingPrivate.toObject(PrivateUser::class.java)
                 showOnline = obj?.lastSeenPrivacy != "NOBODY"
                 showPhoto = obj?.profilePhotoPrivacy != "NOBODY"
-                resolvedUsername = obj?.username?.takeIf { it.isNotBlank() } ?: defaultUsername
+                existingUsername = obj?.username?.takeIf { it.isNotBlank() }
+                existingNormalized = obj?.normalizedUsername?.takeIf { it.isNotBlank() }
                 val updates = mutableMapOf<String, Any>(
-                    "updatedAt" to FieldValue.serverTimestamp()
+                    "onlineStatus" to if (showOnline) "ONLINE" else "OFFLINE",
+                    "lastSeen" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
                 )
                 if (safeEmail != null) updates["email"] = safeEmail
                 if (safePhoto != null) updates["photoUrl"] = safePhoto
-                if (obj?.username.isNullOrBlank()) updates["username"] = defaultUsername
                 privateRef.update(updates).await()
             }
 
             val dirRef = db.collection("directory").document(uid)
             val existingDir = dirRef.get().await()
+            val canAttachClaimedUsername = !existingUsername.isNullOrBlank() && !existingNormalized.isNullOrBlank()
             if (!existingDir.exists()) {
-                val dirPayload = mapOf(
+                val dirPayload = mutableMapOf<String, Any?>(
                     "uid" to uid,
                     "displayName" to safeName,
                     "searchName" to safeSearchName,
-                    "username" to resolvedUsername,
-                    "searchUsername" to resolvedUsername.lowercase(),
                     "about" to "متاح على وصال",
                     "avatarColorIndex" to colorIdx,
                     "photoUrl" to safePhoto,
@@ -215,18 +220,43 @@ class AuthRepository(
                     "showPhoto" to showPhoto,
                     "lastSeenAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
-                ).filterValues { it != null }
-                dirRef.set(dirPayload).await()
+                )
+                if (canAttachClaimedUsername) {
+                    dirPayload["username"] = existingUsername
+                    dirPayload["normalizedUsername"] = existingNormalized
+                    dirPayload["searchUsername"] = existingNormalized
+                }
+                dirRef.set(dirPayload.filterValues { it != null }).await()
             } else {
+                val resolvedDirName = existingDir.getString("displayName")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: existingPrivate.getString("displayName")?.takeIf { it.isNotBlank() }
+                    ?: safeName
                 val dirUpdates = mutableMapOf<String, Any>(
                     "online" to showOnline,
                     "showOnlineStatus" to showOnline,
                     "showPhoto" to showPhoto,
-                    "username" to resolvedUsername,
-                    "searchUsername" to resolvedUsername.lowercase(),
                     "lastSeenAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
+                if (existingDir.getString("displayName").isNullOrBlank()) {
+                    dirUpdates["displayName"] = resolvedDirName
+                    dirUpdates["searchName"] = resolvedDirName.lowercase()
+                } else if (existingDir.getString("searchName").isNullOrBlank()) {
+                    dirUpdates["searchName"] = resolvedDirName.lowercase()
+                }
+                if (!existingDir.contains("discoverable")) {
+                    dirUpdates["discoverable"] = true
+                }
+                if (canAttachClaimedUsername) {
+                    val dirNorm = existingDir.getString("normalizedUsername")
+                    val dirUser = existingDir.getString("username")
+                    if (dirNorm != existingNormalized || dirUser != existingUsername || existingDir.getString("searchUsername").isNullOrBlank()) {
+                        dirUpdates["username"] = existingUsername!!
+                        dirUpdates["normalizedUsername"] = existingNormalized!!
+                        dirUpdates["searchUsername"] = existingNormalized
+                    }
+                }
                 if (safePhoto != null) dirUpdates["photoUrl"] = safePhoto
                 dirRef.update(dirUpdates).await()
             }
@@ -235,6 +265,204 @@ class AuthRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "$privatePath & $directoryPath")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun checkUsernameAvailability(rawUsername: String): UsernameAvailability {
+        val validation = UsernamePolicy.validate(rawUsername)
+        if (validation is UsernameValidationResult.Invalid) {
+            return UsernameAvailability.Invalid(validation.message)
+        }
+        val valid = validation as UsernameValidationResult.Valid
+        return try {
+            val uid = auth.currentUser?.uid
+                ?: return UsernameAvailability.Error("يجب تسجيل الدخول بحساب Google أولاً.")
+            val snap = db.collection("usernames").document(valid.normalizedUsername).get().await()
+            when {
+                !snap.exists() -> UsernameAvailability.Available(valid.username, valid.normalizedUsername)
+                snap.getString("uid") == uid -> UsernameAvailability.OwnCurrent(valid.username, valid.normalizedUsername)
+                else -> UsernameAvailability.Taken(valid.normalizedUsername)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "usernames/${valid.normalizedUsername}")
+            UsernameAvailability.Error("تعذر التحقق من توفر اسم المستخدم. تحقق من اتصالك.")
+        }
+    }
+
+    suspend fun reserveOrUpdateUsername(
+        rawUsername: String,
+        displayName: String? = null,
+        about: String? = null,
+        photoBase64: String? = null,
+        clearPhoto: Boolean = false,
+    ): Result<String> {
+        val validation = UsernamePolicy.validate(rawUsername)
+        if (validation is UsernameValidationResult.Invalid) {
+            return Result.failure(IllegalArgumentException(validation.message))
+        }
+        val valid = validation as UsernameValidationResult.Valid
+        val cleanDisplayName = displayName?.trim()?.take(60)
+        if (displayName != null && cleanDisplayName.isNullOrEmpty()) {
+            return Result.failure(IllegalArgumentException("الاسم لا يمكن أن يكون فارغاً"))
+        }
+        val cleanAbout = about?.trim()?.take(140)
+
+        return try {
+            val user = auth.currentUser
+                ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً."))
+            val uid = user.uid
+            val userRef = db.collection("users").document(uid)
+            val dirRef = db.collection("directory").document(uid)
+            val targetUsernameRef = db.collection("usernames").document(valid.normalizedUsername)
+
+            db.runTransaction { transaction ->
+                // All reads must precede all writes in Firestore transactions
+                val userSnap = transaction.get(userRef)
+                val dirSnap = transaction.get(dirRef)
+                val targetUsernameSnap = transaction.get(targetUsernameRef)
+
+                val previousNormalized = userSnap.getString("normalizedUsername")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: userSnap.getString("username")?.lowercase()?.takeIf { it.isNotBlank() }
+
+                val oldUsernameRef = if (!previousNormalized.isNullOrBlank() && previousNormalized != valid.normalizedUsername) {
+                    db.collection("usernames").document(previousNormalized)
+                } else {
+                    null
+                }
+                val oldUsernameSnap = oldUsernameRef?.let { transaction.get(it) }
+
+                if (targetUsernameSnap.exists()) {
+                    val ownerUid = targetUsernameSnap.getString("uid")
+                    if (ownerUid != uid) {
+                        throw IllegalStateException("اسم المستخدم @${valid.normalizedUsername} محجوز بالفعل، اختر معرّفاً آخر")
+                    }
+                } else {
+                    transaction.set(
+                        targetUsernameRef,
+                        mapOf(
+                            "uid" to uid,
+                            "username" to valid.username,
+                            "normalizedUsername" to valid.normalizedUsername,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                    if (oldUsernameRef != null && oldUsernameSnap != null && oldUsernameSnap.exists() && oldUsernameSnap.getString("uid") == uid) {
+                        transaction.delete(oldUsernameRef)
+                    }
+                }
+
+                val effectiveName = cleanDisplayName
+                    ?: userSnap.getString("displayName")?.takeIf { it.isNotBlank() }
+                    ?: user.displayName?.trim()?.takeIf { it.isNotBlank() }
+                    ?: "مستخدم وصال"
+                val safeEffectiveName = effectiveName.take(60)
+                val effectiveAbout = cleanAbout
+                    ?: userSnap.getString("about")
+                    ?: "متاح على وصال"
+                val showOnline = userSnap.getString("lastSeenPrivacy") != "NOBODY"
+                val showPhoto = userSnap.getString("profilePhotoPrivacy") != "NOBODY"
+                val colorIdx = (abs(uid.hashCode()) % 16).toLong()
+                val safeEmail = user.email?.trim()?.take(254)
+                val safePhotoUrl = user.photoUrl?.toString()?.take(500)
+
+                if (userSnap.exists()) {
+                    val userUpdates = mutableMapOf<String, Any>(
+                        "username" to valid.username,
+                        "normalizedUsername" to valid.normalizedUsername,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                    if (cleanDisplayName != null) userUpdates["displayName"] = safeEffectiveName
+                    if (cleanAbout != null) userUpdates["about"] = effectiveAbout
+                    if (clearPhoto) {
+                        userUpdates["photoBase64"] = ""
+                    } else if (!photoBase64.isNullOrBlank()) {
+                        userUpdates["photoBase64"] = photoBase64.take(180_000)
+                    }
+                    transaction.update(userRef, userUpdates)
+                } else {
+                    val newUserPayload = mutableMapOf<String, Any?>(
+                        "uid" to uid,
+                        "displayName" to safeEffectiveName,
+                        "username" to valid.username,
+                        "normalizedUsername" to valid.normalizedUsername,
+                        "email" to safeEmail,
+                        "about" to effectiveAbout,
+                        "photoUrl" to safePhotoUrl,
+                        "photoBase64" to if (!clearPhoto && !photoBase64.isNullOrBlank()) photoBase64.take(180_000) else null,
+                        "pinnedChatIds" to emptyList<String>(),
+                        "archivedChatIds" to emptyList<String>(),
+                        "mutedChatIds" to emptyList<String>(),
+                        "blockedUserIds" to emptyList<String>(),
+                        "savedContactIds" to emptyList<String>(),
+                        "recentDiscoveredIds" to emptyList<String>(),
+                        "mutedStoryAuthorIds" to emptyList<String>(),
+                        "customFolders" to emptyList<String>(),
+                        "lastSeenPrivacy" to "EVERYONE",
+                        "profilePhotoPrivacy" to "EVERYONE",
+                        "storyPrivacyDefault" to "EVERYONE",
+                        "storyExcludedIds" to emptyList<String>(),
+                        "readReceiptsEnabled" to true,
+                        "wallpaperPreset" to "AURORA_LAVENDER",
+                        "onlineStatus" to "ONLINE",
+                        "lastSeen" to FieldValue.serverTimestamp(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ).filterValues { it != null }
+                    transaction.set(userRef, newUserPayload)
+                }
+
+                if (dirSnap.exists()) {
+                    val dirUpdates = mutableMapOf<String, Any>(
+                        "username" to valid.username,
+                        "normalizedUsername" to valid.normalizedUsername,
+                        "searchUsername" to valid.normalizedUsername,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                    if (cleanDisplayName != null) {
+                        dirUpdates["displayName"] = safeEffectiveName
+                        dirUpdates["searchName"] = safeEffectiveName.lowercase().take(60)
+                    }
+                    if (cleanAbout != null) dirUpdates["about"] = effectiveAbout
+                    if (clearPhoto) {
+                        dirUpdates["photoBase64"] = ""
+                    } else if (!photoBase64.isNullOrBlank()) {
+                        dirUpdates["photoBase64"] = photoBase64.take(180_000)
+                    }
+                    transaction.update(dirRef, dirUpdates)
+                } else {
+                    val newDirPayload = mutableMapOf<String, Any?>(
+                        "uid" to uid,
+                        "displayName" to safeEffectiveName,
+                        "searchName" to safeEffectiveName.lowercase().take(60),
+                        "username" to valid.username,
+                        "normalizedUsername" to valid.normalizedUsername,
+                        "searchUsername" to valid.normalizedUsername,
+                        "about" to effectiveAbout,
+                        "avatarColorIndex" to colorIdx,
+                        "photoUrl" to safePhotoUrl,
+                        "photoBase64" to if (!clearPhoto && !photoBase64.isNullOrBlank()) photoBase64.take(180_000) else null,
+                        "online" to showOnline,
+                        "discoverable" to true,
+                        "showOnlineStatus" to showOnline,
+                        "showPhoto" to showPhoto,
+                        "lastSeenAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ).filterValues { it != null }
+                    transaction.set(dirRef, newDirPayload)
+                }
+            }.await()
+
+            Result.success(valid.username)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalStateException) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "usernames/${valid.normalizedUsername}")
             Result.failure(e)
         }
     }
@@ -300,9 +528,18 @@ class AuthRepository(
     ): Result<Unit> {
         val cleanName = displayName.trim().take(60)
         val cleanAbout = about.trim().take(140)
-        val cleanUsername = username.trim().lowercase().replace(Regex("[^a-z0-9_]"), "").take(32)
         if (cleanName.isEmpty()) {
             return Result.failure(IllegalArgumentException("الاسم لا يمكن أن يكون فارغاً"))
+        }
+        val rawUsername = username.trim()
+        if (rawUsername.isNotEmpty()) {
+            return reserveOrUpdateUsername(
+                rawUsername = rawUsername,
+                displayName = cleanName,
+                about = cleanAbout,
+                photoBase64 = photoBase64,
+                clearPhoto = clearPhoto,
+            ).map { }
         }
         return try {
             val uid = requireUserId()
@@ -311,7 +548,6 @@ class AuthRepository(
                 "about" to cleanAbout,
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
-            if (cleanUsername.isNotEmpty()) userUpdates["username"] = cleanUsername
             if (clearPhoto) {
                 userUpdates["photoBase64"] = ""
             } else if (!photoBase64.isNullOrBlank()) {
@@ -325,10 +561,6 @@ class AuthRepository(
                 "about" to cleanAbout,
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
-            if (cleanUsername.isNotEmpty()) {
-                dirUpdates["username"] = cleanUsername
-                dirUpdates["searchUsername"] = cleanUsername
-            }
             if (clearPhoto) {
                 dirUpdates["photoBase64"] = ""
             } else if (!photoBase64.isNullOrBlank()) {
@@ -511,13 +743,18 @@ class AuthRepository(
         currentList: List<String>,
     ): Result<Boolean> {
         if (targetId.isBlank()) return Result.success(false)
+        val maxItems = when (fieldName) {
+            "savedContactIds" -> 500
+            "recentDiscoveredIds" -> 50
+            else -> 100
+        }
         return try {
             val uid = requireUserId()
             val exists = targetId in currentList
             val nextList = if (exists) {
                 currentList.filterNot { it == targetId }
             } else {
-                (currentList + targetId).distinct().take(100)
+                (currentList + targetId).distinct().take(maxItems)
             }
             db.collection("users").document(uid).update(
                 mapOf(
@@ -531,6 +768,38 @@ class AuthRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "users/${auth.currentUser?.uid}")
             Result.failure(e)
+        }
+    }
+
+    suspend fun toggleSavedContact(
+        peerUid: String,
+        currentList: List<String>,
+    ): Result<Boolean> {
+        val myUid = auth.currentUser?.uid
+        if (peerUid.isBlank() || peerUid == myUid) return Result.success(false)
+        return updateChatPreferenceList("savedContactIds", peerUid, currentList)
+    }
+
+    suspend fun recordRecentlyDiscovered(
+        peerUid: String,
+        currentList: List<String>,
+    ): Result<Unit> {
+        val myUid = auth.currentUser?.uid ?: return Result.success(Unit)
+        if (peerUid.isBlank() || peerUid == myUid) return Result.success(Unit)
+        return try {
+            val nextList = (listOf(peerUid) + currentList.filterNot { it == peerUid }).distinct().take(25)
+            if (nextList == currentList) return Result.success(Unit)
+            db.collection("users").document(myUid).update(
+                mapOf(
+                    "recentDiscoveredIds" to nextList,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.success(Unit)
         }
     }
 
@@ -678,6 +947,91 @@ class AuthRepository(
         }
     }
 
+    suspend fun updatePresenceStatus(
+        status: PresenceStatus,
+        customText: String,
+    ): Result<Unit> {
+        val cleanText = customText.trim().take(60)
+        return try {
+            val uid = requireUserId()
+            val showOnline = status.showsOnlineDot
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "onlineStatus" to status.name,
+                    "presenceStatus" to status.name,
+                    "customStatusText" to cleanText,
+                    "lastSeen" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            db.collection("directory").document(uid).update(
+                mapOf(
+                    "online" to showOnline,
+                    "presenceStatus" to status.name,
+                    "customStatusText" to cleanText,
+                    "lastSeenAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/${auth.currentUser?.uid}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateAdvancedProfile(
+        profileTheme: String,
+        profileCoverBase64: String? = null,
+        clearCover: Boolean = false,
+        profileLinks: List<String> = emptyList(),
+    ): Result<Unit> {
+        val cleanTheme = profileTheme.trim().ifBlank { "DEFAULT" }.take(40)
+        val cleanLinks = profileLinks
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { raw ->
+                if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+                    raw
+                } else {
+                    "https://$raw"
+                }
+            }
+            .distinct()
+            .take(3)
+        return try {
+            val uid = requireUserId()
+            val userUpdates = mutableMapOf<String, Any>(
+                "profileTheme" to cleanTheme,
+                "profileLinks" to cleanLinks,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            val dirUpdates = mutableMapOf<String, Any>(
+                "profileTheme" to cleanTheme,
+                "profileLinks" to cleanLinks,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (clearCover) {
+                userUpdates["profileCoverBase64"] = ""
+                dirUpdates["profileCoverBase64"] = ""
+            } else if (!profileCoverBase64.isNullOrBlank()) {
+                val safeCover = profileCoverBase64.take(245_000)
+                userUpdates["profileCoverBase64"] = safeCover
+                dirUpdates["profileCoverBase64"] = safeCover
+            }
+            db.collection("users").document(uid).update(userUpdates).await()
+            db.collection("directory").document(uid).update(dirUpdates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/${auth.currentUser?.uid}")
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateOnlinePresence(online: Boolean): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
         return try {
@@ -688,6 +1042,15 @@ class AuthRepository(
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
+            runCatching {
+                db.collection("users").document(uid).update(
+                    mapOf(
+                        "onlineStatus" to if (online) "ONLINE" else "OFFLINE",
+                        "lastSeen" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -701,8 +1064,18 @@ class AuthRepository(
         return try {
             val user = auth.currentUser ?: return Result.failure(IllegalStateException("لا يوجد حساب مسجل"))
             val uid = user.uid
-            // Clean backups, sessions, bookmarks, notifications then user docs
+            // Clean username mapping, backups, sessions, bookmarks, notifications then user docs
             runCatching {
+                val userDoc = db.collection("users").document(uid).get().await()
+                val normalized = userDoc.getString("normalizedUsername")
+                    ?: userDoc.getString("username")?.lowercase()
+                if (!normalized.isNullOrBlank()) {
+                    val usernameRef = db.collection("usernames").document(normalized)
+                    val usernameSnap = usernameRef.get().await()
+                    if (usernameSnap.exists() && usernameSnap.getString("uid") == uid) {
+                        usernameRef.delete().await()
+                    }
+                }
                 val backups = db.collection("users").document(uid).collection("backups").get().await()
                 backups.documents.forEach { it.reference.delete().await() }
                 val sessions = db.collection("users").document(uid).collection("sessions").get().await()

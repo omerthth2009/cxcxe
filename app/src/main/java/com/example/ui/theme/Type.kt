@@ -97,3 +97,26 @@ val WesalTypography = Typography(
         lineHeight = 16.sp,
     ),
 )
+
+fun wesalTypography(fontScale: Float = 1f): Typography {
+    val factor = fontScale.coerceIn(0.85f, 1.3f)
+    if (factor == 1f) return WesalTypography
+    fun TextStyle.scale(): TextStyle = copy(
+        fontSize = (fontSize.value * factor).sp,
+        lineHeight = (lineHeight.value * factor).sp,
+    )
+    return Typography(
+        displaySmall = WesalTypography.displaySmall.scale(),
+        headlineMedium = WesalTypography.headlineMedium.scale(),
+        headlineSmall = WesalTypography.headlineSmall.scale(),
+        titleLarge = WesalTypography.titleLarge.scale(),
+        titleMedium = WesalTypography.titleMedium.scale(),
+        titleSmall = WesalTypography.titleSmall.scale(),
+        bodyLarge = WesalTypography.bodyLarge.scale(),
+        bodyMedium = WesalTypography.bodyMedium.scale(),
+        bodySmall = WesalTypography.bodySmall.scale(),
+        labelLarge = WesalTypography.labelLarge.scale(),
+        labelMedium = WesalTypography.labelMedium.scale(),
+        labelSmall = WesalTypography.labelSmall.scale(),
+    )
+}

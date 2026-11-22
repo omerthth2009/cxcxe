@@ -18,8 +18,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +30,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,9 +42,11 @@ import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
@@ -47,9 +56,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -62,13 +69,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -77,6 +84,8 @@ import com.example.data.model.CallStatus
 import com.example.data.model.CallType
 import com.example.data.model.UiState
 import com.example.data.webrtc.AudioRoute
+import com.example.data.webrtc.CallNetworkStats
+import com.example.data.webrtc.NetworkQuality
 import com.example.data.webrtc.WebRtcConnectionState
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.FrostedGlassSurface
@@ -94,6 +103,9 @@ import org.webrtc.VideoTrack
 fun ActiveCallScreen(
     viewModel: ActiveCallViewModel,
     autoAccept: Boolean = false,
+    isInPipMode: Boolean = false,
+    onSetVideoCallPipEligible: (Boolean) -> Unit = {},
+    onRequestEnterPip: () -> Unit = {},
     onCallFinished: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -107,12 +119,27 @@ fun ActiveCallScreen(
     val bluetoothAvailable by viewModel.bluetoothAvailable.collectAsStateWithLifecycle()
     val isMuted by viewModel.isMicMuted.collectAsStateWithLifecycle()
     val isLocalVideoEnabled by viewModel.isLocalVideoEnabled.collectAsStateWithLifecycle()
+    val networkStats by viewModel.networkStats.collectAsStateWithLifecycle()
+    val groupRemoteVideoTracks by viewModel.groupRemoteVideoTracks.collectAsStateWithLifecycle()
+    val groupPeerStates by viewModel.groupPeerStates.collectAsStateWithLifecycle()
+    val directoryMap by viewModel.directoryMap.collectAsStateWithLifecycle()
 
     val call = (callState as? UiState.Success)?.data
     val isVideoCall = call?.resolvedCallType() == CallType.VIDEO
+    val isGroupCall = call?.groupCall == true
     val status = call?.resolvedStatus() ?: CallStatus.RINGING
     val isCaller = call?.callerId == viewModel.currentUserId
-    val peerName = if (isCaller) call?.calleeName ?: "مكالمة" else call?.callerName ?: "مكالمة"
+    val hasJoinedGroup = !isGroupCall || (viewModel.currentUserId in (call?.activeParticipantIds ?: emptyList()))
+    val activeOtherParticipants = remember(call?.activeParticipantIds, viewModel.currentUserId) {
+        (call?.activeParticipantIds ?: emptyList()).filter { it != viewModel.currentUserId }
+    }
+    val peerName = if (isGroupCall) {
+        call?.chatTitle?.ifBlank { call.calleeName } ?: "مكالمة جماعية"
+    } else if (isCaller) {
+        call?.calleeName ?: "مكالمة"
+    } else {
+        call?.callerName ?: "مكالمة"
+    }
 
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
     var splitVideoLayout by remember { mutableStateOf(false) }
@@ -176,6 +203,10 @@ fun ActiveCallScreen(
         }
     }
 
+    LaunchedEffect(isVideoCall, status) {
+        onSetVideoCallPipEligible(isVideoCall && status == CallStatus.ACTIVE)
+    }
+
     LaunchedEffect(status) {
         if (status == CallStatus.ACTIVE) {
             while (true) {
@@ -183,12 +214,14 @@ fun ActiveCallScreen(
                 elapsedSeconds++
             }
         } else if (status == CallStatus.ENDED || status == CallStatus.DECLINED || status == CallStatus.MISSED) {
+            onSetVideoCallPipEligible(false)
             delay(900L)
             onCallFinished()
         }
     }
 
     BackHandler {
+        onSetVideoCallPipEligible(false)
         viewModel.endCall(
             durationSeconds = elapsedSeconds,
             wasAnswered = status == CallStatus.ACTIVE,
@@ -221,7 +254,8 @@ fun ActiveCallScreen(
         status == CallStatus.ENDED -> "انتهت المكالمة"
         status == CallStatus.DECLINED -> "تم رفض المكالمة"
         status == CallStatus.MISSED -> "مكالمة فائتة"
-        status == CallStatus.RINGING -> if (isCaller) "جارٍ الرنين…" else "مكالمة واردة…"
+        status == CallStatus.RINGING -> if (isCaller) "جارٍ الرنين…" else if (isGroupCall) "مكالمة جماعية واردة…" else "مكالمة واردة…"
+        isGroupCall -> "${call?.activeParticipantIds?.size ?: 1} مشارك • ${formatDurationSeconds(elapsedSeconds)}"
         connectionState == WebRtcConnectionState.CONNECTED -> formatDurationSeconds(elapsedSeconds)
         connectionState == WebRtcConnectionState.RECONNECTING -> "إعادة الاتصال… • ${formatDurationSeconds(elapsedSeconds)}"
         else -> "جارٍ التوصيل… • ${formatDurationSeconds(elapsedSeconds)}"
@@ -229,15 +263,155 @@ fun ActiveCallScreen(
 
     val eglCtx = viewModel.eglContext
 
+    if (isInPipMode) {
+        val primaryRemoteTrack = if (isGroupCall) {
+            groupRemoteVideoTracks.values.firstOrNull()
+        } else {
+            remoteVideoTrack
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF0A1411)),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                eglCtx != null && primaryRemoteTrack != null -> {
+                    WebRtcVideoSurface(
+                        videoTrack = primaryRemoteTrack,
+                        eglContext = eglCtx,
+                        isMirror = false,
+                        isZOrderMediaOverlay = false,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                eglCtx != null && localVideoTrack != null && isLocalVideoEnabled && hasCameraPermission -> {
+                    WebRtcVideoSurface(
+                        videoTrack = localVideoTrack,
+                        eglContext = eglCtx,
+                        isMirror = true,
+                        isZOrderMediaOverlay = false,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                else -> {
+                    VideoPeerPlaceholder(peerName = peerName, subtitle = connectionBadgeText)
+                }
+            }
+        }
+        return
+    }
+
     AuroraGlassBackground {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .systemBarsPadding(),
         ) {
-            // VIDEO CALL CANVAS (Full-screen Remote + Corner PiP OR 50/50 Split)
+            // VIDEO CALL CANVAS (Group Grid OR Full-screen Remote + Corner PiP OR 50/50 Split)
             if (isVideoCall && (status == CallStatus.ACTIVE || (isCaller && isLocalVideoEnabled))) {
-                if (splitVideoLayout && eglCtx != null) {
+                if (isGroupCall && status == CallStatus.ACTIVE && eglCtx != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF0A1411))
+                            .padding(top = 84.dp, bottom = 128.dp, start = 12.dp, end = 12.dp),
+                    ) {
+                        if (activeOtherParticipants.isEmpty()) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                VideoPeerPlaceholder(
+                                    peerName = peerName,
+                                    subtitle = "بانتظار انضمام بقية الأعضاء…",
+                                )
+                            }
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = 156.dp),
+                                contentPadding = PaddingValues(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                items(activeOtherParticipants, key = { it }) { peerUid ->
+                                    val peerTrack = groupRemoteVideoTracks[peerUid]
+                                    val peerLabel = directoryMap[peerUid]?.displayName
+                                        ?.ifBlank { directoryMap[peerUid]?.username }
+                                        ?: "مشارك"
+                                    val peerConnState = groupPeerStates[peerUid] ?: WebRtcConnectionState.CONNECTING
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(0.78f)
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .background(Color(0xFF13221D))
+                                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (peerTrack != null) {
+                                            WebRtcVideoSurface(
+                                                videoTrack = peerTrack,
+                                                eglContext = eglCtx,
+                                                isMirror = false,
+                                                isZOrderMediaOverlay = false,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        } else {
+                                            VideoPeerPlaceholder(
+                                                peerName = peerLabel,
+                                                subtitle = peerConnState.labelAr,
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(8.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color.Black.copy(alpha = 0.56f))
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = peerLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (peerTrack != null && peerConnState != WebRtcConnectionState.CONNECTED) {
+                                                Text(
+                                                    text = "• ${peerConnState.labelAr}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White.copy(alpha = 0.78f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (localVideoTrack != null && isLocalVideoEnabled && hasCameraPermission) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp)
+                                    .size(width = 104.dp, height = 148.dp)
+                                    .shadow(12.dp, RoundedCornerShape(18.dp))
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .border(2.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(18.dp)),
+                            ) {
+                                WebRtcVideoSurface(
+                                    videoTrack = localVideoTrack,
+                                    eglContext = eglCtx,
+                                    isMirror = true,
+                                    isZOrderMediaOverlay = true,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    }
+                } else if (splitVideoLayout && eglCtx != null && !isGroupCall) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -288,7 +462,7 @@ fun ActiveCallScreen(
                             .background(Color(0xFF0A1411)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (eglCtx != null && remoteVideoTrack != null) {
+                        if (eglCtx != null && remoteVideoTrack != null && !isGroupCall) {
                             WebRtcVideoSurface(
                                 videoTrack = remoteVideoTrack,
                                 eglContext = eglCtx,
@@ -366,7 +540,11 @@ fun ActiveCallScreen(
                             modifier = Modifier.size(124.dp),
                         ) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                WesalAvatar(name = peerName, size = 108.dp)
+                                WesalAvatar(
+                                    name = peerName,
+                                    size = 108.dp,
+                                    isGroup = isGroupCall,
+                                )
                             }
                         }
                     }
@@ -399,23 +577,80 @@ fun ActiveCallScreen(
                                     .padding(horizontal = 14.dp, vertical = 5.dp),
                             ) {
                                 Icon(
-                                    imageVector = if (isVideoCall) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                                    imageVector = when {
+                                        isGroupCall -> Icons.Rounded.Group
+                                        isVideoCall -> Icons.Rounded.Videocam
+                                        else -> Icons.Rounded.Call
+                                    },
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = if (isVideoCall) "مكالمة مرئية • $connectionBadgeText" else "مكالمة صوتية • $connectionBadgeText",
+                                    text = when {
+                                        isGroupCall && isVideoCall -> "مرئية جماعية • $connectionBadgeText"
+                                        isGroupCall -> "صوتية جماعية • $connectionBadgeText"
+                                        isVideoCall -> "مكالمة مرئية • $connectionBadgeText"
+                                        else -> "مكالمة صوتية • $connectionBadgeText"
+                                    },
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
+                            if (status == CallStatus.ACTIVE) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                NetworkQualityBadge(
+                                    stats = networkStats,
+                                    darkSurface = false,
+                                )
+                            }
+                        }
+                    }
+
+                    if (isGroupCall && activeOtherParticipants.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                        ) {
+                            items(activeOtherParticipants, key = { it }) { peerUid ->
+                                val participantName = directoryMap[peerUid]?.displayName
+                                    ?.ifBlank { directoryMap[peerUid]?.username }
+                                    ?: "مشارك"
+                                val peerConn = groupPeerStates[peerUid] ?: WebRtcConnectionState.CONNECTING
+                                FrostedGlassSurface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    containerColor = glass.glassMedium,
+                                    elevation = 4.dp,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        WesalAvatar(name = participantName, size = 34.dp)
+                                        Column {
+                                            Text(
+                                                text = participantName,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                            )
+                                            Text(
+                                                text = peerConn.labelAr,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             } else {
-                // Active Video Floating Top Pill with Split/PiP Layout Toggle
+                // Active Video Floating Top Pill with Network Telemetry + PiP + Split Layout Toggle
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -426,24 +661,51 @@ fun ActiveCallScreen(
                 ) {
                     FrostedGlassSurface(
                         shape = RoundedCornerShape(20.dp),
-                        containerColor = Color.Black.copy(alpha = 0.45f),
+                        containerColor = Color.Black.copy(alpha = 0.48f),
                         elevation = 0.dp,
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             Text(peerName, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
                             Text(connectionBadgeText, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
+                            NetworkQualityBadge(
+                                stats = networkStats,
+                                darkSurface = true,
+                            )
                         }
                     }
 
-                    IconButton(
-                        onClick = { splitVideoLayout = !splitVideoLayout },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(if (splitVideoLayout) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f))
-                            .testTag("toggle_split_video_button"),
-                    ) {
-                        Icon(Icons.Rounded.Splitscreen, contentDescription = "تبديل تقسيم الشاشة", tint = Color.White)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            IconButton(
+                                onClick = onRequestEnterPip,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.48f))
+                                    .testTag("enter_pip_button"),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.PictureInPictureAlt,
+                                    contentDescription = "صورة داخل صورة",
+                                    tint = Color.White,
+                                )
+                            }
+                        }
+                        if (!isGroupCall) {
+                            IconButton(
+                                onClick = { splitVideoLayout = !splitVideoLayout },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(if (splitVideoLayout) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.48f))
+                                    .testTag("toggle_split_video_button"),
+                            ) {
+                                Icon(Icons.Rounded.Splitscreen, contentDescription = "تبديل تقسيم الشاشة", tint = Color.White)
+                            }
+                        }
                     }
                 }
             }
@@ -457,13 +719,21 @@ fun ActiveCallScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                val showAnswerJoin = status != CallStatus.ENDED &&
+                    status != CallStatus.DECLINED &&
+                    status != CallStatus.MISSED &&
+                    ((isGroupCall && !hasJoinedGroup) || (!isGroupCall && status == CallStatus.RINGING && !isCaller))
+
                 // Secondary option for incoming Video call: Answer with audio only
-                if (status == CallStatus.RINGING && !isCaller && isVideoCall) {
+                if (showAnswerJoin && isVideoCall) {
                     FrostedGlassSurface(
                         shape = RoundedCornerShape(22.dp),
                         containerColor = glass.glassHigh,
                         elevation = 6.dp,
-                        onClick = { viewModel.acceptCall(withVideo = false) },
+                        onClick = {
+                            if (isGroupCall) viewModel.joinGroupCall(withVideo = false)
+                            else viewModel.acceptCall(withVideo = false)
+                        },
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
@@ -471,7 +741,12 @@ fun ActiveCallScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(Icons.Rounded.Call, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                            Text("رد صوتي فقط", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (isGroupCall) "انضمام صوتي فقط" else "رد صوتي فقط",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                 }
@@ -491,11 +766,17 @@ fun ActiveCallScreen(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (status == CallStatus.RINGING && !isCaller) {
-                            // Incoming call Answer & Decline buttons
+                        if (showAnswerJoin) {
+                            // Incoming 1-to-1 Answer OR Group Call Join button
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 IconButton(
-                                    onClick = { viewModel.acceptCall(withVideo = isVideoCall && hasCameraPermission) },
+                                    onClick = {
+                                        if (isGroupCall) {
+                                            viewModel.joinGroupCall(withVideo = isVideoCall && hasCameraPermission)
+                                        } else {
+                                            viewModel.acceptCall(withVideo = isVideoCall && hasCameraPermission)
+                                        }
+                                    },
                                     modifier = Modifier
                                         .size(64.dp)
                                         .shadow(8.dp, CircleShape, ambientColor = glass.onlinePulse.copy(alpha = 0.45f))
@@ -505,13 +786,18 @@ fun ActiveCallScreen(
                                 ) {
                                     Icon(
                                         imageVector = if (isVideoCall) Icons.Rounded.Videocam else Icons.Rounded.Call,
-                                        contentDescription = "رد",
+                                        contentDescription = if (isGroupCall) "انضمام" else "رد",
                                         tint = Color.White,
                                         modifier = Modifier.size(30.dp),
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(5.dp))
-                                Text("رد", style = MaterialTheme.typography.labelSmall, color = glass.onlinePulse, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (isGroupCall) "انضمام" else "رد",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = glass.onlinePulse,
+                                    fontWeight = FontWeight.Bold,
+                                )
                             }
                         } else {
                             // Active / Outgoing Call Controls
@@ -594,6 +880,7 @@ fun ActiveCallScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             IconButton(
                                 onClick = {
+                                    onSetVideoCallPipEligible(false)
                                     viewModel.endCall(
                                         durationSeconds = elapsedSeconds,
                                         wasAnswered = status == CallStatus.ACTIVE,
@@ -616,8 +903,14 @@ fun ActiveCallScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.height(5.dp))
+                            val endLabel = when {
+                                isGroupCall && isCaller -> "إنهاء للجميع"
+                                isGroupCall -> "مغادرة"
+                                status == CallStatus.RINGING && !isCaller -> "رفض"
+                                else -> "إنهاء"
+                            }
                             Text(
-                                text = if (status == CallStatus.RINGING && !isCaller) "رفض" else "إنهاء",
+                                text = endLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = glass.missedCallRed,
                                 fontWeight = FontWeight.Bold,
@@ -627,6 +920,60 @@ fun ActiveCallScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NetworkQualityBadge(
+    stats: CallNetworkStats,
+    darkSurface: Boolean,
+) {
+    val glass = LocalWesalColors.current
+    val activeColor = when (stats.quality) {
+        NetworkQuality.EXCELLENT -> glass.onlinePulse
+        NetworkQuality.FAIR -> Color(0xFFFFB300)
+        NetworkQuality.POOR -> glass.missedCallRed
+        NetworkQuality.UNKNOWN -> if (darkSurface) Color.White.copy(alpha = 0.55f) else MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val inactiveBarColor = if (darkSurface) {
+        Color.White.copy(alpha = 0.25f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f)
+    }
+    val textColor = if (darkSurface) {
+        Color.White.copy(alpha = 0.9f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val summary = buildString {
+        append(stats.quality.labelAr)
+        stats.rttMs?.let { append(" • $it ms") }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.testTag("call_network_quality_badge"),
+    ) {
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            listOf(6.dp, 10.dp, 14.dp).forEachIndexed { index, barHeight ->
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(barHeight)
+                        .clip(RoundedCornerShape(1.5.dp))
+                        .background(if (index < stats.quality.bars) activeColor else inactiveBarColor),
+                )
+            }
+        }
+        Text(
+            text = summary,
+            style = MaterialTheme.typography.labelSmall,
+            color = textColor,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 

@@ -60,7 +60,7 @@ test("Unique username reservation, case-insensitive uniqueness, no enumeration, 
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
   const past = new Date(Date.now() - 2000);
 
-  // Invalid usernames (too short, digits-only, invalid char, uppercase doc key) must fail
+  // Invalid usernames (too short <3, digits-only, invalid char, uppercase doc key) must fail
   await assertFails(
     aliceDb.collection("usernames").doc("ab").set({
       uid: ALICE_UID,
@@ -85,6 +85,17 @@ test("Unique username reservation, case-insensitive uniqueness, no enumeration, 
       createdAt: past,
     })
   );
+
+  // Valid 3-character username (@ali) succeeds for Charlie
+  await assertSucceeds(
+    charlieDb.collection("usernames").doc("ali").set({
+      uid: CHARLIE_UID,
+      username: "Ali",
+      normalizedUsername: "ali",
+      createdAt: past,
+    })
+  );
+  await assertSucceeds(charlieDb.collection("usernames").doc("ali").delete());
 
   // Alice atomically claims @Ahmed_Iraq + users/{alice} + directory/{alice}
   const claimBatch = aliceDb.batch();
@@ -725,4 +736,639 @@ test("Profile photoBase64, owner-only bookmarks, and owner-only notifications is
       createdAt: past,
     })
   );
+});
+
+test("First-login profile sync without username, subsequent claim, case-only update, non-discoverable exact lookup, and searchUsername spoofing rejection", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+
+  // 1. First Google login creates users/{uid} + directory/{uid} WITHOUT an unreserved username
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "أحمد",
+      email: "ahmed@gmail.com",
+      about: "متاح على وصال",
+      onlineStatus: "ONLINE",
+      lastSeen: past,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("directory").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "أحمد",
+      searchName: "أحمد",
+      about: "متاح على وصال",
+      avatarColorIndex: 3,
+      online: true,
+      discoverable: false,
+      showOnlineStatus: true,
+      showPhoto: true,
+      lastSeenAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // 2. Onboarding transaction claims @Ahmed_Iraq
+  const claimBatch = aliceDb.batch();
+  claimBatch.set(aliceDb.collection("usernames").doc("ahmed_iraq"), {
+    uid: ALICE_UID,
+    username: "Ahmed_Iraq",
+    normalizedUsername: "ahmed_iraq",
+    createdAt: new Date(Date.now() - 2000),
+  });
+  claimBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    username: "Ahmed_Iraq",
+    normalizedUsername: "ahmed_iraq",
+    updatedAt: new Date(Date.now() - 2000),
+  });
+  claimBatch.update(aliceDb.collection("directory").doc(ALICE_UID), {
+    username: "Ahmed_Iraq",
+    normalizedUsername: "ahmed_iraq",
+    searchUsername: "ahmed_iraq",
+    updatedAt: new Date(Date.now() - 2000),
+  });
+  await assertSucceeds(claimBatch.commit());
+
+  // 3. Case-only casing update (@Ahmed_Iraq -> @ahmed_iraq) succeeds on users & directory without touching /usernames
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      username: "ahmed_iraq",
+      normalizedUsername: "ahmed_iraq",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("directory").doc(ALICE_UID).update({
+      username: "ahmed_iraq",
+      normalizedUsername: "ahmed_iraq",
+      searchUsername: "ahmed_iraq",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // 4. Non-discoverable user (discoverable: false) is omitted from directory list, but exact lookup via usernames/{key} + get /directory/{uid} works
+  const listSnap = await assertSucceeds(bobDb.collection("directory").where("discoverable", "==", true).get());
+  assert.equal(listSnap.size, 0);
+  const idxSnap = await assertSucceeds(bobDb.collection("usernames").doc("ahmed_iraq").get());
+  assert.equal(idxSnap.data().uid, ALICE_UID);
+  const exactDirSnap = await assertSucceeds(bobDb.collection("directory").doc(idxSnap.data().uid).get());
+  assert.equal(exactDirSnap.data().username, "ahmed_iraq");
+
+  // 5. Spoofing searchUsername mismatching normalizedUsername is rejected
+  await assertFails(
+    aliceDb.collection("directory").doc(ALICE_UID).update({
+      searchUsername: "other_user",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Disappearing messages, chat theme customization, important highlighting, edit history, and owner-only scheduledMessages", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+  const future = new Date(Date.now() + 3600_000);
+  const chatId = [ALICE_UID, BOB_UID].sort().join("_");
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).set({
+      type: "DIRECT",
+      title: "",
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "سارة" },
+      adminIds: [ALICE_UID, BOB_UID],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      disappearAfterSeconds: 3600,
+      themePreset: "GLACIER_SKY",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Participant updates disappearing timer and themePreset; non-participant Charlie denied
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).update({
+      disappearAfterSeconds: 86400,
+      themePreset: "VIOLET_BLOOM",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("chats").doc(chatId).update({
+      disappearAfterSeconds: 300,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  // Disappearing timer out of range fails
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).update({
+      disappearAfterSeconds: 99999999,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Create expiring message
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_exp_1").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "TEXT",
+      text: "رسالة مؤقتة",
+      important: false,
+      editHistory: [],
+      expiresAt: future,
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Expired timestamp beyond clock-skew tolerance rejected
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_bad_exp").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "TEXT",
+      text: "منتهية مسبقاً",
+      expiresAt: new Date(past.getTime() - 10 * 60_000),
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Sender edits message keeping bounded editHistory
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_exp_1").update({
+      text: "رسالة معدلة",
+      edited: true,
+      editedAt: new Date(Date.now() - 500),
+      editHistory: ["رسالة مؤقتة"],
+    })
+  );
+
+  // Participant marks message important; outsider Charlie rejected
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc("msg_exp_1").update({
+      important: true,
+    })
+  );
+  await assertFails(
+    charlieDb.collection("chats").doc(chatId).collection("messages").doc("msg_exp_1").update({
+      important: true,
+    })
+  );
+
+  // Scheduled messages: owner CRUD succeeds; another user denied
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("scheduledMessages").doc("sched_1").set({
+      chatId,
+      chatTitle: "سارة",
+      text: "تذكير بالاجتماع",
+      type: "TEXT",
+      scheduledForMillis: Date.now() + 3600_000,
+      status: "PENDING",
+      createdAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("scheduledMessages").doc("sched_1").update({
+      status: "CANCELLED",
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("scheduledMessages").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("scheduledMessages").doc("sched_2").set({
+      chatId,
+      chatTitle: "سارة",
+      text: "تطفل",
+      type: "TEXT",
+      scheduledForMillis: Date.now() + 3600_000,
+      status: "PENDING",
+      createdAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("scheduledMessages").doc("sched_1").delete()
+  );
+});
+
+test("Custom social presence, advanced profiles, ephemeral tap-to-reveal, location sharing, and group activities", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+  const groupId = "group_phase3_1";
+
+  // 1. Custom Presence & Advanced Social Profile fields
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "أحمد",
+      about: "مطور أندرويد",
+      onlineStatus: "STUDYING",
+      presenceStatus: "STUDYING",
+      customStatusText: "أستعد لاختبارات الجامعة",
+      profileTheme: "EMERALD_GOLD",
+      profileCoverBase64: "/9j/4AAQSkZJRg==",
+      profileLinks: ["https://github.com/ahmed", "https://wesal.app"],
+      lastSeen: past,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("directory").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "أحمد",
+      searchName: "أحمد",
+      about: "مطور أندرويد",
+      avatarColorIndex: 2,
+      online: true,
+      presenceStatus: "STUDYING",
+      customStatusText: "أستعد لاختبارات الجامعة",
+      profileTheme: "EMERALD_GOLD",
+      profileCoverBase64: "/9j/4AAQSkZJRg==",
+      profileLinks: ["https://github.com/ahmed"],
+      discoverable: true,
+      showOnlineStatus: true,
+      showPhoto: true,
+      lastSeenAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Over 3 profileLinks rejected
+  await assertFails(
+    aliceDb.collection("directory").doc(ALICE_UID).update({
+      profileLinks: ["https://a.com", "https://b.com", "https://c.com", "https://d.com"],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // 2. Group chat creation, Ephemeral photo & Location message
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(groupId).set({
+      type: "GROUP",
+      title: "مجموعة المشروع",
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "سارة" },
+      adminIds: [ALICE_UID],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(groupId).collection("messages").doc("eph_1").set({
+      chatId: groupId,
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "IMAGE",
+      text: "صورة سريعة",
+      mediaBase64: "/9j/4AAQSkZJRg==",
+      ephemeral: true,
+      revealedBy: [],
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Bob reveals ephemeral message; Charlie (non-participant) denied
+  await assertSucceeds(
+    bobDb.collection("chats").doc(groupId).collection("messages").doc("eph_1").update({
+      revealedBy: [BOB_UID],
+    })
+  );
+  await assertFails(
+    charlieDb.collection("chats").doc(groupId).collection("messages").doc("eph_1").update({
+      revealedBy: [CHARLIE_UID],
+    })
+  );
+
+  // Foreground Location message
+  await assertSucceeds(
+    bobDb.collection("chats").doc(groupId).collection("messages").doc("loc_1").set({
+      chatId: groupId,
+      senderId: BOB_UID,
+      senderName: "سارة",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "LOCATION",
+      text: "بغداد - المنصور",
+      locationLat: 33.3152,
+      locationLng: 44.3661,
+      locationLabel: "بغداد - المنصور",
+      readBy: [BOB_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Outsider Charlie cannot list group messages before joining
+  await assertFails(charlieDb.collection("chats").doc(groupId).collection("messages").get());
+
+  // Alice adds Charlie to the group -> Charlie can now read and react to pre-join message history
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(groupId).update({
+      participantIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "سارة", [CHARLIE_UID]: "علي" },
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  const groupHistory = await assertSucceeds(
+    charlieDb.collection("chats").doc(groupId).collection("messages").get()
+  );
+  assert.equal(groupHistory.size, 2);
+  await assertSucceeds(
+    charlieDb.collection("chats").doc(groupId).collection("messages").doc("loc_1").update({
+      reactions: { [CHARLIE_UID]: "❤️" },
+    })
+  );
+  await assertSucceeds(
+    charlieDb.collection("chats").doc(groupId).collection("messages").doc("loc_1").update({
+      readBy: [BOB_UID, CHARLIE_UID],
+    })
+  );
+
+  // Out-of-bounds latitude rejected
+  await assertFails(
+    bobDb.collection("chats").doc(groupId).collection("messages").doc("loc_bad").set({
+      chatId: groupId,
+      senderId: BOB_UID,
+      senderName: "سارة",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "LOCATION",
+      text: "إحداثيات غير صالحة",
+      locationLat: 195.0,
+      locationLng: 44.0,
+      readBy: [BOB_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // 3. Group Activities (Events + RSVP, Tasks, Deletion isolation)
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(groupId).collection("activities").doc("act_1").set({
+      chatId: groupId,
+      creatorId: ALICE_UID,
+      creatorName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "EVENT",
+      title: "اجتماع مراجعة الكود",
+      description: "نراجع ميزات المرحلة الثالثة",
+      scheduledAtMillis: Date.now() + 86400_000,
+      rsvps: { [ALICE_UID]: "GOING" },
+      completedBy: [],
+      completed: false,
+      createdAt: past,
+    })
+  );
+
+  // Bob responds GOING to event; Charlie denied
+  await assertSucceeds(
+    bobDb.collection("chats").doc(groupId).collection("activities").doc("act_1").update({
+      rsvps: { [ALICE_UID]: "GOING", [BOB_UID]: "GOING" },
+    })
+  );
+  await assertFails(
+    charlieDb.collection("chats").doc(groupId).collection("activities").doc("act_1").update({
+      rsvps: { [CHARLIE_UID]: "GOING" },
+    })
+  );
+
+  // Bob completes a task & cannot delete Alice's activity (since Bob is not creator/admin)
+  await assertSucceeds(
+    bobDb.collection("chats").doc(groupId).collection("activities").doc("act_1").update({
+      completed: true,
+      completedBy: [BOB_UID],
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc(groupId).collection("activities").doc("act_1").delete()
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(groupId).collection("activities").doc("act_1").delete()
+  );
+});
+
+test("Group calls, activeParticipantIds updates, peerSignals, and iceCandidates isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+  const callId = "group_call_1";
+  const pairId = `${ALICE_UID}__${BOB_UID}`;
+
+  // Alice starts a group video call with Bob
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).set({
+      callerId: ALICE_UID,
+      callerName: "أحمد",
+      calleeId: BOB_UID,
+      calleeName: "مجموعة المشروع",
+      participantIds: [ALICE_UID, BOB_UID],
+      activeParticipantIds: [ALICE_UID],
+      groupCall: true,
+      chatId: "group_phase3_1",
+      chatTitle: "مجموعة المشروع",
+      callType: "VIDEO",
+      status: "RINGING",
+      durationSeconds: 0,
+      callerVideoEnabled: true,
+      calleeVideoEnabled: false,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Outsider Charlie cannot read the group call
+  await assertFails(charlieDb.collection("calls").doc(callId).get());
+
+  // Bob joins the group call (updates activeParticipantIds & status)
+  await assertSucceeds(
+    bobDb.collection("calls").doc(callId).update({
+      activeParticipantIds: [ALICE_UID, BOB_UID],
+      status: "ACTIVE",
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+
+  // Deterministic pair peerSignal offer by Alice, answer update by Bob
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).collection("peerSignals").doc(pairId).set({
+      callerId: ALICE_UID,
+      calleeId: BOB_UID,
+      participantIds: [ALICE_UID, BOB_UID],
+      offerSdp: "v=0\r\no=- 123 2 IN IP4 127.0.0.1\r\n",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc(callId).collection("peerSignals").doc(pairId).update({
+      answerSdp: "v=0\r\no=- 456 2 IN IP4 127.0.0.1\r\n",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Pair ICE candidate allowed for Bob, denied for outsider Charlie
+  await assertSucceeds(
+    bobDb.collection("calls").doc(callId).collection("iceCandidates").doc("ice_grp_1").set({
+      senderId: BOB_UID,
+      participantIds: [ALICE_UID, BOB_UID],
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      candidate: "candidate:1 1 UDP 2122252543 192.168.1.2 54321 typ host",
+      createdAt: new Date(Date.now() - 800),
+    })
+  );
+
+  await assertFails(charlieDb.collection("calls").doc(callId).collection("peerSignals").doc(pairId).get());
+  await assertFails(
+    charlieDb.collection("calls").doc(callId).collection("peerSignals").doc("hack_pair").set({
+      callerId: CHARLIE_UID,
+      calleeId: ALICE_UID,
+      participantIds: [CHARLIE_UID, ALICE_UID],
+      offerSdp: "v=0",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertFails(
+    charlieDb.collection("calls").doc(callId).collection("iceCandidates").doc("ice_hack").set({
+      senderId: CHARLIE_UID,
+      participantIds: [CHARLIE_UID, ALICE_UID],
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      candidate: "candidate:0",
+      createdAt: past,
+    })
+  );
+
+  // Bob leaves cleanly, then Alice ends the call
+  await assertSucceeds(
+    bobDb.collection("calls").doc(callId).update({
+      activeParticipantIds: [ALICE_UID],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).update({
+      activeParticipantIds: [],
+      status: "ENDED",
+      durationSeconds: 42,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+test("Persistent Outbox Queue: create, query pending, retry backoff updates, delete, and cross-user/validation isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const past = new Date(Date.now() - 3000);
+  const outboxId = "out_retry_test_1";
+  const chatId = "dm_alice_bob";
+
+  // Unauthenticated access denied
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("outboxMessages").doc(outboxId).get());
+
+  // Alice creates a persistent queued text outbox message
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("outboxMessages").doc(outboxId).set({
+      chatId,
+      chatTitle: "سارة",
+      type: "TEXT",
+      text: "رسالة محفوظة في قائمة الانتظار",
+      status: "QUEUED",
+      retryCount: 0,
+      maxRetries: 5,
+      lastError: "",
+      nextRetryAtMillis: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Alice can query her outbox by chatId and by pending status
+  const byChat = await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("outboxMessages").where("chatId", "==", chatId).get()
+  );
+  assert.equal(byChat.size, 1);
+
+  const pending = await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("outboxMessages").where("status", "in", ["QUEUED", "SENDING"]).get()
+  );
+  assert.equal(pending.size, 1);
+
+  // Alice updates retry state & backoff timestamp
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("outboxMessages").doc(outboxId).update({
+      status: "QUEUED",
+      retryCount: 1,
+      lastError: "انقطع الاتصال مؤقتاً",
+      nextRetryAtMillis: Date.now() + 15000,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Immutable fields like chatId cannot be mutated during retry updates
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("outboxMessages").doc(outboxId).update({
+      chatId: "other_chat_hijack",
+      status: "SENDING",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Invalid status or out-of-range retryCount rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("outboxMessages").doc("out_bad_status").set({
+      chatId,
+      chatTitle: "سارة",
+      type: "TEXT",
+      text: "اختبار",
+      status: "UNKNOWN_STATUS",
+      retryCount: 0,
+      maxRetries: 5,
+      nextRetryAtMillis: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Cross-user isolation: Bob cannot read, create, update, or delete Alice's outbox
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("outboxMessages").doc(outboxId).get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("outboxMessages").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("outboxMessages").doc(outboxId).update({
+      status: "FAILED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("outboxMessages").doc(outboxId).delete());
+
+  // Alice deletes delivered outbox item cleanly
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("outboxMessages").doc(outboxId).delete());
 });

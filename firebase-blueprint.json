@@ -28,7 +28,12 @@
         "readReceiptsEnabled": { "type": "boolean" },
         "wallpaperPreset": { "type": "string" },
         "fcmToken": { "type": "string" },
-        "onlineStatus": { "type": "string", "enum": ["ONLINE", "OFFLINE", "RECENTLY"] },
+        "onlineStatus": { "type": "string", "enum": ["ONLINE", "OFFLINE", "RECENTLY", "AVAILABLE", "BUSY", "STUDYING", "WORKING", "AWAY", "INVISIBLE"] },
+        "presenceStatus": { "type": "string", "enum": ["AVAILABLE", "BUSY", "STUDYING", "WORKING", "AWAY", "INVISIBLE"] },
+        "customStatusText": { "type": "string" },
+        "profileTheme": { "type": "string" },
+        "profileCoverBase64": { "type": "string" },
+        "profileLinks": { "type": "array" },
         "lastSeen": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -96,6 +101,11 @@
         "photoUrl": { "type": "string" },
         "photoBase64": { "type": "string" },
         "online": { "type": "boolean" },
+        "presenceStatus": { "type": "string", "enum": ["AVAILABLE", "BUSY", "STUDYING", "WORKING", "AWAY", "INVISIBLE"] },
+        "customStatusText": { "type": "string" },
+        "profileTheme": { "type": "string" },
+        "profileCoverBase64": { "type": "string" },
+        "profileLinks": { "type": "array" },
         "discoverable": { "type": "boolean" },
         "showOnlineStatus": { "type": "boolean" },
         "showPhoto": { "type": "boolean" },
@@ -121,12 +131,14 @@
         "memberPermissions": { "type": "object" },
         "subscriberCount": { "type": "integer" },
         "lastMessageText": { "type": "string" },
-        "lastMessageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "FILE", "POLL", "SYSTEM"] },
+        "lastMessageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "FILE", "POLL", "LOCATION", "SYSTEM"] },
         "lastMessageSenderId": { "type": "string" },
         "lastMessageAt": { "type": "string", "format": "date-time" },
         "unreadCounts": { "type": "object" },
         "pinnedMessageId": { "type": "string" },
         "pinnedMessagePreview": { "type": "string" },
+        "disappearAfterSeconds": { "type": "integer" },
+        "themePreset": { "type": "string" },
         "typingUsers": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -155,7 +167,7 @@
         "senderId": { "type": "string" },
         "senderName": { "type": "string" },
         "participantIds": { "type": "array" },
-        "type": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "FILE", "POLL", "SYSTEM"] },
+        "type": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "FILE", "POLL", "LOCATION", "SYSTEM"] },
         "text": { "type": "string" },
         "mediaBase64": { "type": "string" },
         "thumbnailBase64": { "type": "string" },
@@ -176,6 +188,14 @@
         "pollClosed": { "type": "boolean" },
         "viewedBy": { "type": "array" },
         "viewCount": { "type": "integer" },
+        "important": { "type": "boolean" },
+        "ephemeral": { "type": "boolean" },
+        "revealedBy": { "type": "array" },
+        "locationLat": { "type": "number" },
+        "locationLng": { "type": "number" },
+        "locationLabel": { "type": "string" },
+        "editHistory": { "type": "array" },
+        "expiresAt": { "type": "string", "format": "date-time" },
         "edited": { "type": "boolean" },
         "editedAt": { "type": "string", "format": "date-time" },
         "readBy": { "type": "array" },
@@ -219,6 +239,10 @@
         "calleeId": { "type": "string" },
         "calleeName": { "type": "string" },
         "participantIds": { "type": "array" },
+        "activeParticipantIds": { "type": "array" },
+        "groupCall": { "type": "boolean" },
+        "chatId": { "type": "string" },
+        "chatTitle": { "type": "string" },
         "callType": { "type": "string", "enum": ["AUDIO", "VIDEO"] },
         "status": { "type": "string", "enum": ["RINGING", "ACTIVE", "ENDED", "MISSED", "DECLINED"] },
         "durationSeconds": { "type": "integer" },
@@ -230,6 +254,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["callerId", "callerName", "calleeId", "calleeName", "participantIds", "callType", "status", "durationSeconds", "createdAt", "updatedAt"]
+    },
+    "CallPeerSignal": {
+      "title": "CallPeerSignal",
+      "description": "Pairwise WebRTC SDP offer/answer signaling inside a multi-participant group call.",
+      "type": "object",
+      "properties": {
+        "callerId": { "type": "string" },
+        "calleeId": { "type": "string" },
+        "participantIds": { "type": "array" },
+        "offerSdp": { "type": "string" },
+        "answerSdp": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callerId", "calleeId", "participantIds", "createdAt", "updatedAt"]
     },
     "IceCandidateSignal": {
       "title": "IceCandidateSignal",
@@ -268,7 +307,7 @@
         "chatTitle": { "type": "string" },
         "senderId": { "type": "string" },
         "senderName": { "type": "string" },
-        "type": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "FILE", "POLL", "SYSTEM"] },
+        "type": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "FILE", "POLL", "LOCATION", "SYSTEM"] },
         "previewText": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -290,6 +329,82 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["type", "title", "body", "read", "createdAt"]
+    },
+    "ScheduledMessage": {
+      "title": "ScheduledMessage",
+      "description": "User-owned scheduled message queued for foreground dispatch to a specific chat.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "chatTitle": { "type": "string" },
+        "text": { "type": "string" },
+        "type": { "type": "string", "enum": ["TEXT"] },
+        "scheduledForMillis": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PENDING", "SENT", "CANCELLED"] },
+        "replyToId": { "type": "string" },
+        "replyPreview": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "chatTitle", "text", "type", "scheduledForMillis", "status", "createdAt"]
+    },
+    "OutboxMessage": {
+      "title": "OutboxMessage",
+      "description": "Persistent user-owned outgoing message queue item used by WorkManager for reliable background retries and delivery across process kills.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "chatTitle": { "type": "string" },
+        "type": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "FILE", "POLL", "LOCATION"] },
+        "text": { "type": "string" },
+        "mediaBase64": { "type": "string" },
+        "thumbnailBase64": { "type": "string" },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "durationMs": { "type": "integer" },
+        "waveform": { "type": "array" },
+        "replyToId": { "type": "string" },
+        "replyPreview": { "type": "string" },
+        "forwardedFrom": { "type": "string" },
+        "pollQuestion": { "type": "string" },
+        "pollOptions": { "type": "array" },
+        "pollAnonymous": { "type": "boolean" },
+        "pollMultiChoice": { "type": "boolean" },
+        "important": { "type": "boolean" },
+        "ephemeral": { "type": "boolean" },
+        "locationLat": { "type": "number" },
+        "locationLng": { "type": "number" },
+        "locationLabel": { "type": "string" },
+        "expiresAtMillis": { "type": "integer" },
+        "status": { "type": "string", "enum": ["QUEUED", "SENDING", "FAILED", "SENT"] },
+        "retryCount": { "type": "integer" },
+        "maxRetries": { "type": "integer" },
+        "lastError": { "type": "string" },
+        "nextRetryAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "chatTitle", "type", "text", "status", "retryCount", "maxRetries", "nextRetryAtMillis", "createdAt", "updatedAt"]
+    },
+    "GroupActivity": {
+      "title": "GroupActivity",
+      "description": "Shared group event with RSVPs, announcement, or collaborative task.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "participantIds": { "type": "array" },
+        "type": { "type": "string", "enum": ["EVENT", "ANNOUNCEMENT", "TASK"] },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "scheduledAtMillis": { "type": "integer" },
+        "rsvps": { "type": "object" },
+        "completedBy": { "type": "array" },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "creatorId", "creatorName", "participantIds", "type", "title", "completed", "createdAt"]
     }
   },
   "firestore": {
@@ -317,6 +432,14 @@
       "schema": { "$ref": "#/entities/UserNotification" },
       "description": "Per-user owner-scoped notification records."
     },
+    "/users/{userId}/scheduledMessages/{scheduledId}": {
+      "schema": { "$ref": "#/entities/ScheduledMessage" },
+      "description": "Per-user owner-scoped scheduled messages queue."
+    },
+    "/users/{userId}/outboxMessages/{outboxId}": {
+      "schema": { "$ref": "#/entities/OutboxMessage" },
+      "description": "Per-user persistent outgoing message queue for WorkManager retries and delivery."
+    },
     "/directory/{userId}": {
       "schema": { "$ref": "#/entities/DirectoryUser" },
       "description": "Public searchable non-PII contact directory."
@@ -328,6 +451,10 @@
     "/chats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/Message" },
       "description": "Messages inside a chat or channel."
+    },
+    "/chats/{chatId}/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/GroupActivity" },
+      "description": "Shared events, announcements, and tasks inside a group chat."
     },
     "/invites/{inviteCode}": {
       "schema": { "$ref": "#/entities/ChatInvite" },

@@ -17,6 +17,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -52,10 +54,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -64,12 +70,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.defaultMinSize
@@ -94,8 +103,8 @@ fun AuroraGlassBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
+            .drawWithCache {
+                val bgBrush = Brush.verticalGradient(
                     colors = listOf(
                         glass.canvasBase,
                         glass.wallpaperPreset.primaryTint.copy(alpha = 0.36f),
@@ -103,56 +112,48 @@ fun AuroraGlassBackground(
                         glass.canvasBase,
                     )
                 )
-            )
-    ) {
-        // Lightweight ambient aurora orbs rendered via smooth multi-stop radial gradients
-        // (avoids expensive full-screen RenderEffect blur passes that can stall SurfaceSyncGroup)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val r1 = size.width * 0.72f
-            drawCircle(
-                brush = Brush.radialGradient(
+                val c1 = Offset(size.width * 0.88f, size.height * 0.08f)
+                val r1 = (size.width * 0.62f).coerceAtLeast(1f)
+                val orb1Brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.0f to glass.orbViolet.copy(alpha = 0.40f),
-                        0.45f to glass.orbViolet.copy(alpha = 0.16f),
+                        0.0f to glass.orbViolet.copy(alpha = 0.36f),
+                        0.45f to glass.orbViolet.copy(alpha = 0.14f),
                         1.0f to Color.Transparent,
                     ),
-                    center = Offset(size.width * 0.88f, size.height * 0.08f),
+                    center = c1,
                     radius = r1,
-                ),
-                radius = r1,
-                center = Offset(size.width * 0.88f, size.height * 0.08f),
-            )
-            val r2 = size.width * 0.68f
-            drawCircle(
-                brush = Brush.radialGradient(
+                )
+                val c2 = Offset(size.width * 0.10f, size.height * 0.36f)
+                val r2 = (size.width * 0.58f).coerceAtLeast(1f)
+                val orb2Brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.0f to glass.orbBlue.copy(alpha = 0.38f),
-                        0.45f to glass.orbBlue.copy(alpha = 0.14f),
+                        0.0f to glass.orbBlue.copy(alpha = 0.34f),
+                        0.45f to glass.orbBlue.copy(alpha = 0.12f),
                         1.0f to Color.Transparent,
                     ),
-                    center = Offset(size.width * 0.10f, size.height * 0.34f),
+                    center = c2,
                     radius = r2,
-                ),
-                radius = r2,
-                center = Offset(size.width * 0.10f, size.height * 0.34f),
-            )
-            val r3 = size.width * 0.70f
-            drawCircle(
-                brush = Brush.radialGradient(
+                )
+                val c3 = Offset(size.width * 0.76f, size.height * 0.84f)
+                val r3 = (size.width * 0.58f).coerceAtLeast(1f)
+                val orb3Brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.0f to glass.orbIndigo.copy(alpha = 0.34f),
-                        0.45f to glass.orbIndigo.copy(alpha = 0.12f),
+                        0.0f to glass.orbIndigo.copy(alpha = 0.30f),
+                        0.45f to glass.orbIndigo.copy(alpha = 0.10f),
                         1.0f to Color.Transparent,
                     ),
-                    center = Offset(size.width * 0.76f, size.height * 0.84f),
+                    center = c3,
                     radius = r3,
-                ),
-                radius = r3,
-                center = Offset(size.width * 0.76f, size.height * 0.84f),
-            )
-        }
-        content()
-    }
+                )
+                onDrawBehind {
+                    drawRect(brush = bgBrush)
+                    drawCircle(brush = orb1Brush, radius = r1, center = c1)
+                    drawCircle(brush = orb2Brush, radius = r2, center = c2)
+                    drawCircle(brush = orb3Brush, radius = r3, center = c3)
+                }
+            },
+        content = content,
+    )
 }
 
 @Composable
@@ -166,18 +167,26 @@ fun FrostedGlassSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val glass = LocalWesalColors.current
-    val borderBrush = Brush.verticalGradient(
-        colors = listOf(
-            glass.glassBorderHighlight,
-            glass.glassBorderSubtle,
+    val borderBrush = remember(glass.glassBorderHighlight, glass.glassBorderSubtle) {
+        Brush.verticalGradient(
+            colors = listOf(
+                glass.glassBorderHighlight,
+                glass.glassBorderSubtle,
+            )
         )
-    )
+    }
+    val cappedElevation = if (elevation >= 6.dp) elevation.coerceAtMost(4.dp) else 0.dp
     val baseMod = modifier
-        .shadow(
-            elevation = elevation,
-            shape = shape,
-            ambientColor = glass.glassShadow,
-            spotColor = glass.glassShadow,
+        .then(
+            if (cappedElevation > 0.dp) {
+                Modifier.shadow(
+                    elevation = cappedElevation,
+                    shape = shape,
+                    clip = false,
+                )
+            } else {
+                Modifier
+            }
         )
         .clip(shape)
         .background(containerColor)
@@ -250,14 +259,6 @@ fun GlassGradientButton(
         ),
         modifier = modifier
             .height(52.dp)
-            .then(
-                if (enabled) Modifier.shadow(
-                    elevation = 10.dp,
-                    shape = RoundedCornerShape(18.dp),
-                    ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                    spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                ) else Modifier
-            )
             .clip(RoundedCornerShape(18.dp))
             .background(gradient),
     ) {
@@ -589,8 +590,8 @@ fun ChatAuroraWallpaper(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.linearGradient(
+            .drawWithCache {
+                val bgBrush = Brush.linearGradient(
                     colors = listOf(
                         glass.canvasBase,
                         preset.primaryTint.copy(alpha = 0.52f),
@@ -598,54 +599,65 @@ fun ChatAuroraWallpaper(
                         glass.canvasBase,
                     ),
                     start = Offset.Zero,
-                    end = Offset(1200f, 1800f),
+                    end = Offset(size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f)),
                 )
-            )
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val step = 68.dp.toPx()
-            val stroke = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round)
-            var row = 0
-            var y = step / 2f
-            while (y < size.height + step) {
-                var x = if (row % 2 == 0) 0f else step / 2f
-                while (x < size.width + step) {
-                    when ((row + (x / step).toInt()) % 4) {
-                        0 -> drawCircle(
-                            color = patternColor,
-                            radius = 6.dp.toPx(),
-                            center = Offset(x, y),
-                            style = stroke,
-                        )
-                        1 -> drawRoundRect(
-                            color = patternColor,
-                            topLeft = Offset(x - 7.dp.toPx(), y - 5.dp.toPx()),
-                            size = Size(14.dp.toPx(), 10.dp.toPx()),
-                            cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
-                            style = stroke,
-                        )
-                        2 -> {
-                            val r = 5.5.dp.toPx()
-                            drawLine(patternColor, Offset(x - r, y), Offset(x + r, y), strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
-                            drawLine(patternColor, Offset(x, y - r), Offset(x, y + r), strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
+                val step = 68.dp.toPx()
+                val stroke = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round)
+                val path = Path().apply {
+                    val circleR = 6.dp.toPx()
+                    val halfRectW = 7.dp.toPx()
+                    val halfRectH = 5.dp.toPx()
+                    val rectRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                    val crossR = 5.5.dp.toPx()
+                    val arcW = 16.dp.toPx()
+                    val arcH = 10.dp.toPx()
+                    val arcHalfW = 8.dp.toPx()
+                    val arcHalfH = 5.dp.toPx()
+                    var row = 0
+                    var y = step / 2f
+                    while (y < size.height + step) {
+                        var x = if (row % 2 == 0) 0f else step / 2f
+                        while (x < size.width + step) {
+                            when ((row + (x / step).toInt()) % 4) {
+                                0 -> addOval(Rect(x - circleR, y - circleR, x + circleR, y + circleR))
+                                1 -> addRoundRect(
+                                    RoundRect(
+                                        left = x - halfRectW,
+                                        top = y - halfRectH,
+                                        right = x + halfRectW,
+                                        bottom = y + halfRectH,
+                                        cornerRadius = rectRadius,
+                                    )
+                                )
+                                2 -> {
+                                    moveTo(x - crossR, y)
+                                    lineTo(x + crossR, y)
+                                    moveTo(x, y - crossR)
+                                    lineTo(x, y + crossR)
+                                }
+                                else -> addArc(
+                                    oval = Rect(
+                                        left = x - arcHalfW,
+                                        top = y - arcHalfH,
+                                        right = x - arcHalfW + arcW,
+                                        bottom = y - arcHalfH + arcH,
+                                    ),
+                                    startAngleDegrees = 20f,
+                                    sweepAngleDegrees = 140f,
+                                )
+                            }
+                            x += step
                         }
-                        else -> drawArc(
-                            color = patternColor,
-                            startAngle = 20f,
-                            sweepAngle = 140f,
-                            useCenter = false,
-                            topLeft = Offset(x - 8.dp.toPx(), y - 5.dp.toPx()),
-                            size = Size(16.dp.toPx(), 10.dp.toPx()),
-                            style = stroke,
-                        )
+                        y += step
+                        row++
                     }
-                    x += step
                 }
-                y += step
-                row++
+                onDrawBehind {
+                    drawRect(brush = bgBrush)
+                    drawPath(path = path, color = patternColor, style = stroke)
+                }
             }
-        }
-    }
+    )
 }
 
 @Composable
@@ -689,10 +701,34 @@ fun WaveformBars(
     activeColor: Color,
     inactiveColor: Color,
     modifier: Modifier = Modifier,
+    onSeek: ((Float) -> Unit)? = null,
 ) {
     val bars = if (amplitudes.isEmpty()) List(26) { idx -> 25L + ((idx * 19) % 55) } else amplitudes
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val seekModifier = if (onSeek != null) {
+        Modifier
+            .pointerInput(onSeek, isRtl) {
+                detectTapGestures { offset ->
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val raw = (offset.x / w).coerceIn(0f, 1f)
+                    onSeek(if (isRtl) 1f - raw else raw)
+                }
+            }
+            .pointerInput(onSeek, isRtl) {
+                detectHorizontalDragGestures { change, _ ->
+                    change.consume()
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val raw = (change.position.x / w).coerceIn(0f, 1f)
+                    onSeek(if (isRtl) 1f - raw else raw)
+                }
+            }
+    } else {
+        Modifier
+    }
     Row(
-        modifier = modifier.height(28.dp),
+        modifier = modifier
+            .height(30.dp)
+            .then(seekModifier),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -822,7 +858,7 @@ fun GlassSkeletonList(
             FrostedGlassSurface(
                 shape = RoundedCornerShape(22.dp),
                 containerColor = glass.glassMedium,
-                elevation = 2.dp,
+                elevation = 0.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(

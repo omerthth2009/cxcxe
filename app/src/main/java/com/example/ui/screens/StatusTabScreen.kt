@@ -1,7 +1,14 @@
 package com.example.ui.screens
 
 import android.widget.VideoView
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1134,58 +1141,69 @@ fun StatusStoryViewerDialog(
                     )
                 },
         ) {
-            when (currentStatus.resolvedType()) {
-                StatusType.IMAGE -> {
-                    val bmp = remember(currentStatus.mediaBase64) {
-                        MediaCompressor.decodeBase64ToBitmap(currentStatus.mediaBase64)
-                    }
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "صورة القصة",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-                StatusType.VIDEO -> {
-                    var tempVideoFile by remember(currentStatus.id) { mutableStateOf<File?>(null) }
-                    LaunchedEffect(currentStatus.id) {
-                        val b64 = currentStatus.mediaBase64
-                        if (!b64.isNullOrBlank()) {
-                            tempVideoFile = MediaCompressor.writeBase64VideoToTempFile(context, b64, "story_${currentStatus.id}")
+            AnimatedContent(
+                targetState = currentStatus.id,
+                transitionSpec = {
+                    ContentTransform(
+                        targetContentEnter = fadeIn(tween(260)) + scaleIn(initialScale = 0.96f, animationSpec = tween(260)),
+                        initialContentExit = fadeOut(tween(180)) + scaleOut(targetScale = 1.02f, animationSpec = tween(180)),
+                    )
+                },
+                label = "StoryMediaStage",
+            ) { _ ->
+                when (currentStatus.resolvedType()) {
+                    StatusType.IMAGE -> {
+                        val bmp = remember(currentStatus.mediaBase64) {
+                            MediaCompressor.decodeBase64ToBitmap(currentStatus.mediaBase64)
                         }
-                    }
-
-                    val thumb = remember(currentStatus.thumbnailBase64) {
-                        MediaCompressor.decodeBase64ToBitmap(currentStatus.thumbnailBase64)
-                    }
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        val vFile = tempVideoFile
-                        if (vFile != null && vFile.exists()) {
-                            AndroidView(
-                                factory = { ctx ->
-                                    VideoView(ctx).apply {
-                                        setVideoPath(vFile.absolutePath)
-                                        setOnPreparedListener { mp ->
-                                            mp.isLooping = true
-                                            start()
-                                        }
-                                    }
-                                },
-                                update = { vv ->
-                                    if (paused && vv.isPlaying) vv.pause()
-                                    else if (!paused && !vv.isPlaying) vv.start()
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else if (thumb != null) {
+                        if (bmp != null) {
                             Image(
-                                bitmap = thumb.asImageBitmap(),
-                                contentDescription = "فيديو القصة",
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "صورة القصة",
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize(),
                             )
+                        }
+                    }
+                    StatusType.VIDEO -> {
+                        var tempVideoFile by remember(currentStatus.id) { mutableStateOf<File?>(null) }
+                        LaunchedEffect(currentStatus.id) {
+                            val b64 = currentStatus.mediaBase64
+                            if (!b64.isNullOrBlank()) {
+                                tempVideoFile = MediaCompressor.writeBase64VideoToTempFile(context, b64, "story_${currentStatus.id}")
+                            }
+                        }
+
+                        val thumb = remember(currentStatus.thumbnailBase64) {
+                            MediaCompressor.decodeBase64ToBitmap(currentStatus.thumbnailBase64)
+                        }
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            val vFile = tempVideoFile
+                            if (vFile != null && vFile.exists()) {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        VideoView(ctx).apply {
+                                            setVideoPath(vFile.absolutePath)
+                                            setOnPreparedListener { mp ->
+                                                mp.isLooping = true
+                                                start()
+                                            }
+                                        }
+                                    },
+                                    update = { vv ->
+                                        if (paused && vv.isPlaying) vv.pause()
+                                        else if (!paused && !vv.isPlaying) vv.start()
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else if (thumb != null) {
+                                Image(
+                                    bitmap = thumb.asImageBitmap(),
+                                    contentDescription = "فيديو القصة",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                     }
                 }
@@ -1488,23 +1506,101 @@ fun StatusStoryViewerDialog(
 
     if (showViewersSheet) {
         val viewerList = currentStatus.viewerIds.filter { it != currentUserId }
+        val totalViews = viewerList.size
+        val totalReactions = currentStatus.reactions.size
+        val engagementPercent = if (totalViews > 0) ((totalReactions * 100) / totalViews).coerceAtMost(100) else 0
+        val reactionCounts = remember(currentStatus.reactions) {
+            currentStatus.reactions.values.groupingBy { it }.eachCount()
+                .entries.sortedByDescending { it.value }
+        }
+        val glass = LocalWesalColors.current
+
         ModalBottomSheet(
             onDismissRequest = { showViewersSheet = false },
-            containerColor = LocalWesalColors.current.glassHigh,
+            containerColor = glass.glassHigh,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("المشاهدون (${viewerList.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "تحليلات القصة",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text("$totalViews", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            Text("المشاهدات", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text("$totalReactions", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                            Text("التفاعلات", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text("$engagementPercent%", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
+                            Text("نسبة التفاعل", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+
+                if (reactionCounts.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(reactionCounts) { (emoji, count) ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = glass.glassLow,
+                            ) {
+                                Text(
+                                    text = "$emoji $count",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text("المشاهدون (${viewerList.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 if (viewerList.isEmpty()) {
                     Text(
                         text = "لم يشاهد أحد هذه القصة بعد.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 12.dp),
+                        modifier = Modifier.padding(vertical = 10.dp),
                     )
                 } else {
                     viewerList.forEach { uid ->

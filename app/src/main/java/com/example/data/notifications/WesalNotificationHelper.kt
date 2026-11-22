@@ -17,6 +17,11 @@ import com.example.R
 object WesalNotificationHelper {
     const val CHANNEL_MESSAGES = "wesal_messages"
     const val CHANNEL_CALLS = "wesal_calls"
+    const val CHANNEL_VOICE_PLAYBACK = "wesal_voice_playback"
+    const val VOICE_PLAYBACK_NOTIFICATION_ID = 4091
+    const val ACTION_VOICE_TOGGLE = "com.example.action.VOICE_TOGGLE"
+    const val ACTION_VOICE_STOP = "com.example.action.VOICE_STOP"
+
     const val EXTRA_CHAT_ID = "extra_chat_id"
     const val EXTRA_MESSAGE_ID = "extra_message_id"
     const val EXTRA_CALL_ID = "extra_call_id"
@@ -43,7 +48,17 @@ object WesalNotificationHelper {
             enableVibration(true)
         }
 
-        manager.createNotificationChannels(listOf(messagesChannel, callsChannel))
+        val voiceChannel = NotificationChannel(
+            CHANNEL_VOICE_PLAYBACK,
+            "تشغيل الرسائل الصوتية",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "عناصر التحكم في تشغيل الرسائل الصوتية بالخلفية"
+            setSound(null, null)
+            enableVibration(false)
+        }
+
+        manager.createNotificationChannels(listOf(messagesChannel, callsChannel, voiceChannel))
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -119,6 +134,83 @@ object WesalNotificationHelper {
 
         runCatching {
             NotificationManagerCompat.from(context).notify(callId.hashCode(), notification)
+        }
+    }
+
+    fun showVoicePlaybackNotification(
+        context: Context,
+        title: String,
+        isPlaying: Boolean,
+        speedLabel: String,
+        chatId: String?,
+        messageId: String?,
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (!chatId.isNullOrBlank()) putExtra(EXTRA_CHAT_ID, chatId)
+            if (!messageId.isNullOrBlank()) putExtra(EXTRA_MESSAGE_ID, messageId)
+        }
+        val openPending = PendingIntent.getActivity(
+            context,
+            VOICE_PLAYBACK_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val toggleIntent = Intent(ACTION_VOICE_TOGGLE).setPackage(context.packageName)
+        val togglePending = PendingIntent.getBroadcast(
+            context,
+            VOICE_PLAYBACK_NOTIFICATION_ID + 1,
+            toggleIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val stopIntent = Intent(ACTION_VOICE_STOP).setPackage(context.packageName)
+        val stopPending = PendingIntent.getBroadcast(
+            context,
+            VOICE_PLAYBACK_NOTIFICATION_ID + 2,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val statusText = buildString {
+            append(if (isPlaying) "قيد التشغيل" else "متوقف مؤقتاً")
+            append(" • السرعة ")
+            append(speedLabel)
+        }
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_VOICE_PLAYBACK)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title.ifBlank { "رسالة صوتية" })
+            .setContentText(statusText)
+            .setOngoing(isPlaying)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(openPending)
+            .addAction(
+                if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                if (isPlaying) "إيقاف مؤقت" else "متابعة",
+                togglePending,
+            )
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "إغلاق",
+                stopPending,
+            )
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(VOICE_PLAYBACK_NOTIFICATION_ID, notification)
+        }
+    }
+
+    fun dismissVoicePlaybackNotification(context: Context) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(VOICE_PLAYBACK_NOTIFICATION_ID)
         }
     }
 }

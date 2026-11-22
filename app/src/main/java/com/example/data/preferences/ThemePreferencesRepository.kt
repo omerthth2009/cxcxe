@@ -5,26 +5,38 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.ChatNotifMode
+import com.example.data.model.MessageReminder
+import com.example.ui.theme.AppAccentPalette
+import com.example.ui.theme.BubbleStylePreset
 import com.example.ui.theme.WallpaperPreset
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "wesal_prefs")
 
 class ThemePreferencesRepository(private val context: Context) {
     private val wallpaperPresetKey = stringPreferencesKey("wallpaper_preset")
+    private val accentPaletteKey = stringPreferencesKey("accent_palette")
+    private val bubbleStyleKey = stringPreferencesKey("bubble_style")
+    private val fontScaleKey = floatPreferencesKey("font_scale")
     private val notificationsEnabledKey = booleanPreferencesKey("notifications_enabled")
     private val inAppSoundsEnabledKey = booleanPreferencesKey("in_app_sounds_enabled")
     private val autoBackupEnabledKey = booleanPreferencesKey("auto_backup_enabled")
     private val lastBackupMillisKey = longPreferencesKey("last_backup_millis")
     private val deviceSessionIdKey = stringPreferencesKey("device_session_id")
     private val readNotificationIdsKey = stringSetPreferencesKey("read_notification_ids")
+    private val aiFeaturesOptInKey = booleanPreferencesKey("ai_features_opt_in")
+    private val remindersJsonKey = stringPreferencesKey("reminders_json")
 
     val allDraftsFlow: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
         buildMap {
@@ -44,6 +56,18 @@ class ThemePreferencesRepository(private val context: Context) {
         WallpaperPreset.fromRaw(prefs[wallpaperPresetKey])
     }
 
+    val accentPaletteFlow: Flow<AppAccentPalette> = context.dataStore.data.map { prefs ->
+        AppAccentPalette.fromRaw(prefs[accentPaletteKey])
+    }
+
+    val bubbleStyleFlow: Flow<BubbleStylePreset> = context.dataStore.data.map { prefs ->
+        BubbleStylePreset.fromRaw(prefs[bubbleStyleKey])
+    }
+
+    val fontScaleFlow: Flow<Float> = context.dataStore.data.map { prefs ->
+        (prefs[fontScaleKey] ?: 1f).coerceIn(0.85f, 1.3f)
+    }
+
     val notificationsEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[notificationsEnabledKey] ?: true
     }
@@ -60,6 +84,34 @@ class ThemePreferencesRepository(private val context: Context) {
         prefs[lastBackupMillisKey] ?: 0L
     }
 
+    val aiFeaturesOptInFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[aiFeaturesOptInKey] ?: false
+    }
+
+    val remindersFlow: Flow<List<MessageReminder>> = context.dataStore.data.map { prefs ->
+        decodeReminders(prefs[remindersJsonKey].orEmpty())
+    }
+
+    fun chatWallpaperFlow(chatId: String): Flow<WallpaperPreset?> =
+        context.dataStore.data.map { prefs ->
+            prefs[stringPreferencesKey("chat_wallpaper_$chatId")]?.let { WallpaperPreset.fromRaw(it) }
+        }
+
+    fun chatAccentFlow(chatId: String): Flow<AppAccentPalette?> =
+        context.dataStore.data.map { prefs ->
+            prefs[stringPreferencesKey("chat_accent_$chatId")]?.let { AppAccentPalette.fromRaw(it) }
+        }
+
+    fun chatNotifModeFlow(chatId: String): Flow<ChatNotifMode> =
+        context.dataStore.data.map { prefs ->
+            ChatNotifMode.fromRaw(prefs[stringPreferencesKey("chat_notif_$chatId")])
+        }
+
+    fun chatMuteUntilFlow(chatId: String): Flow<Long> =
+        context.dataStore.data.map { prefs ->
+            prefs[longPreferencesKey("chat_mute_until_$chatId")] ?: 0L
+        }
+
     suspend fun getOrCreateDeviceSessionId(): String {
         val existing = context.dataStore.data.first()[deviceSessionIdKey]
         if (!existing.isNullOrBlank()) return existing
@@ -73,6 +125,56 @@ class ThemePreferencesRepository(private val context: Context) {
     suspend fun setWallpaperPreset(preset: WallpaperPreset) {
         context.dataStore.edit { prefs ->
             prefs[wallpaperPresetKey] = preset.name
+        }
+    }
+
+    suspend fun setAccentPalette(palette: AppAccentPalette) {
+        context.dataStore.edit { prefs ->
+            prefs[accentPaletteKey] = palette.name
+        }
+    }
+
+    suspend fun setBubbleStyle(style: BubbleStylePreset) {
+        context.dataStore.edit { prefs ->
+            prefs[bubbleStyleKey] = style.name
+        }
+    }
+
+    suspend fun setFontScale(scale: Float) {
+        context.dataStore.edit { prefs ->
+            prefs[fontScaleKey] = scale.coerceIn(0.85f, 1.3f)
+        }
+    }
+
+    suspend fun setChatWallpaper(chatId: String, preset: WallpaperPreset?) {
+        if (chatId.isBlank()) return
+        val key = stringPreferencesKey("chat_wallpaper_$chatId")
+        context.dataStore.edit { prefs ->
+            if (preset == null) prefs.remove(key) else prefs[key] = preset.name
+        }
+    }
+
+    suspend fun setChatAccent(chatId: String, palette: AppAccentPalette?) {
+        if (chatId.isBlank()) return
+        val key = stringPreferencesKey("chat_accent_$chatId")
+        context.dataStore.edit { prefs ->
+            if (palette == null) prefs.remove(key) else prefs[key] = palette.name
+        }
+    }
+
+    suspend fun setChatNotifMode(chatId: String, mode: ChatNotifMode, muteUntilMillis: Long = 0L) {
+        if (chatId.isBlank()) return
+        val modeKey = stringPreferencesKey("chat_notif_$chatId")
+        val muteKey = longPreferencesKey("chat_mute_until_$chatId")
+        context.dataStore.edit { prefs ->
+            prefs[modeKey] = mode.name
+            if (muteUntilMillis <= 0L) prefs.remove(muteKey) else prefs[muteKey] = muteUntilMillis
+        }
+    }
+
+    suspend fun setAiFeaturesOptIn(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[aiFeaturesOptInKey] = enabled
         }
     }
 
@@ -135,5 +237,70 @@ class ThemePreferencesRepository(private val context: Context) {
             val current = prefs[readNotificationIdsKey] ?: emptySet()
             prefs[readNotificationIdsKey] = (current + notificationIds).toList().takeLast(300).toSet()
         }
+    }
+
+    suspend fun addReminder(reminder: MessageReminder) {
+        context.dataStore.edit { prefs ->
+            val current = decodeReminders(prefs[remindersJsonKey].orEmpty())
+                .filterNot { it.messageId == reminder.messageId && it.chatId == reminder.chatId }
+            val updated = (current + reminder).sortedBy { it.remindAtMillis }.take(80)
+            prefs[remindersJsonKey] = encodeReminders(updated)
+        }
+    }
+
+    suspend fun removeReminder(reminderId: String) {
+        context.dataStore.edit { prefs ->
+            val updated = decodeReminders(prefs[remindersJsonKey].orEmpty())
+                .filterNot { it.id == reminderId }
+            prefs[remindersJsonKey] = encodeReminders(updated)
+        }
+    }
+
+    suspend fun pruneExpiredReminders(olderThanMillis: Long = System.currentTimeMillis() - 7 * 86_400_000L) {
+        context.dataStore.edit { prefs ->
+            val updated = decodeReminders(prefs[remindersJsonKey].orEmpty())
+                .filter { it.remindAtMillis >= olderThanMillis }
+            prefs[remindersJsonKey] = encodeReminders(updated)
+        }
+    }
+
+    private fun decodeReminders(raw: String): List<MessageReminder> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    add(
+                        MessageReminder(
+                            id = id,
+                            chatId = obj.optString("chatId"),
+                            chatTitle = obj.optString("chatTitle"),
+                            messageId = obj.optString("messageId"),
+                            previewText = obj.optString("previewText"),
+                            remindAtMillis = obj.optLong("remindAtMillis", 0L),
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeReminders(items: List<MessageReminder>): String {
+        val arr = JSONArray()
+        items.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("chatId", item.chatId)
+                    put("chatTitle", item.chatTitle)
+                    put("messageId", item.messageId)
+                    put("previewText", item.previewText.take(160))
+                    put("remindAtMillis", item.remindAtMillis)
+                }
+            )
+        }
+        return arr.toString()
     }
 }

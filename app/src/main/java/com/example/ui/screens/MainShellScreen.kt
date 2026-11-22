@@ -58,6 +58,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,7 +71,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -78,7 +78,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -90,19 +93,24 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.R
+import com.example.data.media.VoiceNoteManager
 import com.example.data.model.CallRecord
 import com.example.data.model.CallType
 import com.example.data.model.ChatType
+import com.example.data.model.UsernameLookupState
 import com.example.data.notifications.WesalNotificationHelper
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.CallRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.StatusRepository
+import com.example.data.work.MessageOutboxScheduler
+import com.example.data.work.ScheduledMessageScheduler
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.DockTabItem
 import com.example.ui.components.FloatingGlassBottomDock
 import com.example.ui.components.FrostedGlassSurface
+import com.example.ui.components.MiniVoicePlayerBanner
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.viewmodel.ActiveCallViewModel
 import com.example.ui.viewmodel.BookmarksAndNotificationsViewModel
@@ -114,7 +122,10 @@ import com.example.ui.viewmodel.HomeViewModel
 import com.example.ui.viewmodel.SettingsViewModel
 import com.example.ui.viewmodel.StatusViewModel
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 object Routes {
     const val HOME = "home"
@@ -131,6 +142,8 @@ object Routes {
     const val ABOUT_LANGUAGE = "about_language"
     const val BOOKMARKS = "bookmarks"
     const val NOTIFICATIONS = "notifications"
+    const val QR_IDENTITY = "qr_identity"
+    const val QR_SCANNER = "qr_scanner"
 
     fun chatRoute(chatId: String, focusMessageId: String = ""): String =
         if (focusMessageId.isBlank()) "chat/$chatId" else "chat/$chatId?focusMessageId=$focusMessageId"
@@ -158,7 +171,11 @@ fun MainAppNavHost(
     launchChatId: String = "",
     launchMessageId: String = "",
     launchCallId: String = "",
+    launchQrUsername: String = "",
     launchRequestNonce: Int = 0,
+    isInPipMode: Boolean = false,
+    onSetVideoCallPipEligible: (Boolean) -> Unit = {},
+    onRequestEnterPip: () -> Unit = {},
     onConsumeLaunchTarget: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -169,6 +186,10 @@ fun MainAppNavHost(
     val chatRepository = remember(db) { ChatRepository(db) }
     val statusRepository = remember(db) { StatusRepository(db) }
     val callRepository = remember(db) { CallRepository(db) }
+    val sharedVoiceManager = remember(app) { VoiceNoteManager(app) }
+    DisposableEffect(sharedVoiceManager) {
+        onDispose { sharedVoiceManager.release() }
+    }
 
     val navController = rememberNavController()
     val currentBackStackEntry by navController.currentBackStackEntryAsState()
@@ -244,8 +265,30 @@ fun MainAppNavHost(
         contract = ActivityResultContracts.RequestPermission(),
     ) {}
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val presenceScope = rememberCoroutineScope()
+    DisposableEffect(lifecycleOwner, currentUserId, authRepository) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    presenceScope.launch { authRepository.updateOnlinePresence(true) }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    presenceScope.launch { authRepository.updateOnlinePresence(false) }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     LaunchedEffect(Unit) {
-        WesalNotificationHelper.ensureChannels(app)
+        withContext(Dispatchers.IO) {
+            WesalNotificationHelper.ensureChannels(app)
+        }
     }
 
     LaunchedEffect(notificationsEnabled) {
@@ -255,12 +298,65 @@ fun MainAppNavHost(
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !WesalNotificationHelper.hasNotificationPermission(context)
         ) {
+            delay(900L)
             requestedNotificationPermission = true
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
-    LaunchedEffect(launchRequestNonce, launchChatId, launchMessageId, launchCallId) {
+    val resolveAndOpenQrUsername: (String) -> Unit = { rawUsername ->
+        presenceScope.launch {
+            when (val res = chatRepository.findUserByUsername(rawUsername)) {
+                is UsernameLookupState.Found -> {
+                    val peer = res.user
+                    if (peer.uid == currentUserId) {
+                        homeVm.openSavedMessages { chatId ->
+                            navController.navigate(Routes.chatRoute(chatId)) {
+                                popUpTo(Routes.HOME)
+                            }
+                        }
+                    } else {
+                        navController.navigate(Routes.contactInfoRoute(peer.uid)) {
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                is UsernameLookupState.NotFound -> {
+                    Toast.makeText(context, "لم يتم العثور على @$rawUsername", Toast.LENGTH_SHORT).show()
+                }
+                is UsernameLookupState.Error -> {
+                    Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    LaunchedEffect(currentUserId, chatRepository, app) {
+        chatRepository.observeScheduledMessages(currentUserId)
+            .collect { scheduledList ->
+                ScheduledMessageScheduler.syncPending(app, scheduledList)
+            }
+    }
+
+    LaunchedEffect(currentUserId, chatRepository, app) {
+        chatRepository.observePendingOutboxMessages(currentUserId)
+            .collect { pendingOutbox ->
+                MessageOutboxScheduler.syncPending(app, pendingOutbox)
+            }
+    }
+
+    LaunchedEffect(currentUserId, allChats, currentUserProfile?.displayName) {
+        val senderName = currentUserProfile?.displayName?.ifBlank { "مستخدم وصال" } ?: "مستخدم وصال"
+        while (true) {
+            runCatching {
+                chatRepository.dispatchDueScheduledMessages(allChats, senderName)
+            }
+            delay(20_000L)
+        }
+    }
+
+    LaunchedEffect(launchRequestNonce, launchChatId, launchMessageId, launchCallId, launchQrUsername) {
         when {
             launchCallId.isNotBlank() -> {
                 navController.navigate(Routes.callRoute(launchCallId, autoAccept = false)) {
@@ -272,6 +368,10 @@ fun MainAppNavHost(
                 navController.navigate(Routes.chatRoute(launchChatId, launchMessageId)) {
                     launchSingleTop = true
                 }
+                onConsumeLaunchTarget()
+            }
+            launchQrUsername.isNotBlank() -> {
+                resolveAndOpenQrUsername(launchQrUsername)
                 onConsumeLaunchTarget()
             }
         }
@@ -405,6 +505,13 @@ fun MainAppNavHost(
                 onOpenAboutLanguage = {
                     navController.navigate(Routes.ABOUT_LANGUAGE)
                 },
+                onOpenQrIdentity = {
+                    navController.navigate(Routes.QR_IDENTITY)
+                },
+                onOpenQrScanner = {
+                    navController.navigate(Routes.QR_SCANNER)
+                },
+                sharedVoiceManager = sharedVoiceManager,
                 externalSelectedTab = requestedHomeTab,
                 onExternalTabConsumed = { requestedHomeTab = it },
                 externalCreateGroupTrigger = homeCreateGroupTrigger,
@@ -436,6 +543,12 @@ fun MainAppNavHost(
                     homeOpenChannelsTrigger++
                     navController.popBackStack()
                 },
+                onOpenQrIdentity = {
+                    navController.navigate(Routes.QR_IDENTITY)
+                },
+                onOpenQrScanner = {
+                    navController.navigate(Routes.QR_SCANNER)
+                },
             )
         }
 
@@ -462,6 +575,7 @@ fun MainAppNavHost(
                             chatId = chatId,
                             currentUserId = currentUserId,
                             themePreferencesRepository = themePreferencesRepository,
+                            appContext = app,
                         )
                     }
                 },
@@ -473,6 +587,7 @@ fun MainAppNavHost(
                 onStartCall = { callId -> navController.navigate(Routes.callRoute(callId)) },
                 onOpenContactInfo = { peerId -> navController.navigate(Routes.contactInfoRoute(peerId, chatId)) },
                 onOpenGroupInfo = { id -> navController.navigate(Routes.groupInfoRoute(id)) },
+                sharedVoiceManager = sharedVoiceManager,
             )
         }
 
@@ -509,6 +624,7 @@ fun MainAppNavHost(
                 onBack = { navController.popBackStack() },
                 onStartCall = { callId -> navController.navigate(Routes.callRoute(callId)) },
                 onOpenChat = { nextChatId -> navController.navigate(Routes.chatRoute(nextChatId)) },
+                sharedVoiceManager = sharedVoiceManager,
             )
         }
 
@@ -537,6 +653,7 @@ fun MainAppNavHost(
                 onBack = { navController.popBackStack() },
                 onOpenChat = { nextChatId -> navController.navigate(Routes.chatRoute(nextChatId)) },
                 onOpenContactInfo = { peerId -> navController.navigate(Routes.contactInfoRoute(peerId, chatId)) },
+                sharedVoiceManager = sharedVoiceManager,
             )
         }
 
@@ -557,14 +674,29 @@ fun MainAppNavHost(
                 factory = viewModelFactory {
                     initializer {
                         val appCtx = checkNotNull(this[APPLICATION_KEY])
-                        ActiveCallViewModel(appCtx, callRepository, callId, currentUserId)
+                        ActiveCallViewModel(
+                            appContext = appCtx,
+                            callRepository = callRepository,
+                            callId = callId,
+                            currentUserId = currentUserId,
+                            chatRepository = chatRepository,
+                        )
                     }
                 },
             )
+            DisposableEffect(Unit) {
+                onDispose { onSetVideoCallPipEligible(false) }
+            }
             ActiveCallScreen(
                 viewModel = callVm,
                 autoAccept = autoAccept,
-                onCallFinished = { navController.popBackStack() },
+                isInPipMode = isInPipMode,
+                onSetVideoCallPipEligible = onSetVideoCallPipEligible,
+                onRequestEnterPip = onRequestEnterPip,
+                onCallFinished = {
+                    onSetVideoCallPipEligible(false)
+                    navController.popBackStack()
+                },
             )
         }
 
@@ -580,6 +712,7 @@ fun MainAppNavHost(
             GlobalSearchScreen(
                 viewModel = searchVm,
                 directoryMap = directoryMap,
+                savedContactIds = currentUserProfile?.savedContactIds?.toSet() ?: emptySet(),
                 onBack = { navController.popBackStack() },
                 onOpenChat = { chatId, focusMsgId -> navController.navigate(Routes.chatRoute(chatId, focusMsgId)) },
                 onOpenContactInfo = { peerId -> navController.navigate(Routes.contactInfoRoute(peerId)) },
@@ -588,6 +721,7 @@ fun MainAppNavHost(
                         navController.navigate(Routes.chatRoute(chatId))
                     }
                 },
+                onToggleSaveContact = { peer -> homeVm.toggleSavedContact(peer.uid) },
                 onSubscribeChannel = { channel ->
                     homeVm.subscribeToChannel(channel) { chatId ->
                         navController.navigate(Routes.chatRoute(chatId))
@@ -666,6 +800,28 @@ fun MainAppNavHost(
                 onBack = { navController.popBackStack() },
             )
         }
+
+        composable(Routes.QR_IDENTITY) {
+            QrIdentityScreen(
+                currentUser = currentUserProfile,
+                onBack = { navController.popBackStack() },
+                onOpenScanner = { navController.navigate(Routes.QR_SCANNER) },
+                onDecodedUsername = { username ->
+                    navController.popBackStack()
+                    resolveAndOpenQrUsername(username)
+                },
+            )
+        }
+
+        composable(Routes.QR_SCANNER) {
+            QrScannerScreen(
+                onBack = { navController.popBackStack() },
+                onScannedUsername = { username ->
+                    navController.popBackStack()
+                    resolveAndOpenQrUsername(username)
+                },
+            )
+        }
     }
 }
 
@@ -689,6 +845,9 @@ private fun HomeTabsShell(
     onOpenPrivacySecurity: () -> Unit,
     onOpenStorageData: () -> Unit,
     onOpenAboutLanguage: () -> Unit,
+    onOpenQrIdentity: () -> Unit = {},
+    onOpenQrScanner: () -> Unit = {},
+    sharedVoiceManager: VoiceNoteManager? = null,
     externalSelectedTab: Int = 0,
     onExternalTabConsumed: (Int) -> Unit = {},
     externalCreateGroupTrigger: Int = 0,
@@ -841,9 +1000,7 @@ private fun HomeTabsShell(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = Color.White,
                                     shape = CircleShape,
-                                    modifier = Modifier
-                                        .shadow(10.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
-                                        .testTag("new_chat_fab"),
+                                    modifier = Modifier.testTag("new_chat_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AddComment,
@@ -857,9 +1014,7 @@ private fun HomeTabsShell(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = Color.White,
                                     shape = CircleShape,
-                                    modifier = Modifier
-                                        .shadow(10.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
-                                        .testTag("add_photo_status_fab"),
+                                    modifier = Modifier.testTag("add_photo_status_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.CameraAlt,
@@ -873,9 +1028,7 @@ private fun HomeTabsShell(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = Color.White,
                                     shape = CircleShape,
-                                    modifier = Modifier
-                                        .shadow(10.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
-                                        .testTag("new_community_fab"),
+                                    modifier = Modifier.testTag("new_community_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.GroupAdd,
@@ -889,9 +1042,7 @@ private fun HomeTabsShell(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = Color.White,
                                     shape = CircleShape,
-                                    modifier = Modifier
-                                        .shadow(10.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
-                                        .testTag("new_call_fab"),
+                                    modifier = Modifier.testTag("new_call_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AddIcCall,
@@ -966,8 +1117,35 @@ private fun HomeTabsShell(
                                 onOpenAboutLanguage = onOpenAboutLanguage,
                                 onOpenBookmarks = onOpenBookmarks,
                                 onOpenNotifications = onOpenNotifications,
+                                onOpenQrIdentity = onOpenQrIdentity,
+                                onOpenQrScanner = onOpenQrScanner,
                                 onBack = { selectedTabIndex = 0 },
                             )
+                        }
+
+                        val sharedPlayback = sharedVoiceManager?.playbackState?.collectAsStateWithLifecycle()?.value
+                        if (sharedPlayback != null && sharedPlayback.playingMessageId != null) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .statusBarsPadding()
+                                    .padding(top = if (incomingCall != null) 78.dp else 4.dp),
+                            ) {
+                                MiniVoicePlayerBanner(
+                                    playbackState = sharedPlayback,
+                                    onTogglePlay = {
+                                        val msgId = sharedPlayback.playingMessageId
+                                        if (msgId != null) {
+                                            sharedVoiceManager.togglePlayback(msgId, "", scope, sharedPlayback.title, sharedPlayback.chatId)
+                                        }
+                                    },
+                                    onCycleSpeed = { sharedVoiceManager.cyclePlaybackSpeed() },
+                                    onStop = { sharedVoiceManager.stopPlayback() },
+                                    onOpenChat = sharedPlayback.chatId?.let { cid ->
+                                        { onOpenChat(cid) }
+                                    },
+                                )
+                            }
                         }
 
                         androidx.compose.animation.AnimatedVisibility(
@@ -1019,13 +1197,18 @@ private fun IncomingCallGlassBanner(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = call.callerName,
+                    text = if (call.groupCall) call.chatTitle.ifBlank { call.calleeName } else call.callerName,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = if (call.resolvedCallType() == CallType.VIDEO) "مكالمة مرئية واردة…" else "مكالمة صوتية واردة…",
+                    text = when {
+                        call.groupCall && call.resolvedCallType() == CallType.VIDEO -> "مكالمة فيديو جماعية من ${call.callerName}…"
+                        call.groupCall -> "مكالمة صوتية جماعية من ${call.callerName}…"
+                        call.resolvedCallType() == CallType.VIDEO -> "مكالمة مرئية واردة…"
+                        else -> "مكالمة صوتية واردة…"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )

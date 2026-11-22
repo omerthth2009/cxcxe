@@ -104,6 +104,40 @@ object MediaCompressor {
         }
     }
 
+    suspend fun compressCoverToBase64(context: Context, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val source = decodeScaledBitmap(context, uri)
+                ?: return@withContext Result.failure(IllegalArgumentException("تعذر قراءة صورة الغلاف المختارة"))
+            val maxDim = 800
+            val scale = min(1f, maxDim.toFloat() / max(source.width, source.height).coerceAtLeast(1))
+            val scaled = if (scale < 0.99f) {
+                Bitmap.createScaledBitmap(
+                    source,
+                    max(1, (source.width * scale).roundToInt()),
+                    max(1, (source.height * scale).roundToInt()),
+                    true
+                )
+            } else source
+            val stream = ByteArrayOutputStream()
+            var quality = 82
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, stream)
+            while (stream.size() > 145 * 1024 && quality > 35) {
+                stream.reset()
+                quality -= 10
+                scaled.compress(Bitmap.CompressFormat.JPEG, quality, stream)
+            }
+            if (scaled != source) scaled.recycle()
+            source.recycle()
+            val encoded = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
+            if (encoded.length > 220_000) {
+                return@withContext Result.failure(IllegalArgumentException("حجم صورة الغلاف كبير جداً"))
+            }
+            Result.success(encoded)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun decodeUriToBitmap(context: Context, uri: Uri): Result<Bitmap> = withContext(Dispatchers.IO) {
         try {
             val bmp = decodeScaledBitmap(context, uri)
