@@ -285,15 +285,16 @@ fun ChatsTabScreen(
                 val selected = selectedCustomFolderId == null && selectedFilter == filter
                 FrostedGlassSurface(
                     shape = RoundedCornerShape(20.dp),
-                    containerColor = if (selected) MaterialTheme.colorScheme.primary else glass.glassMedium,
-                    borderHighlight = !selected,
-                    elevation = 0.dp,
+                    containerColor = if (selected) MaterialTheme.colorScheme.primary else glass.glassLow,
+                    borderHighlight = selected,
+                    elevation = if (selected) 6.dp else 0.dp,
                     onClick = { viewModel.selectFilter(filter) },
                 ) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelLarge,
                         color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
                     )
                 }
@@ -890,10 +891,12 @@ private fun GlassChatRowCard(
     } else null
     val peerPresence = peerDir?.visiblePresenceStatus()
 
+    val hasPriorityHighlight = isPinned || unread > 0
     FrostedGlassSurface(
         shape = RoundedCornerShape(24.dp),
-        containerColor = if (isPinned) glass.glassHigh else glass.glassMedium,
-        elevation = if (isPinned) 6.dp else 3.dp,
+        containerColor = if (hasPriorityHighlight) glass.glassHigh else glass.glassMedium,
+        borderHighlight = hasPriorityHighlight,
+        elevation = if (hasPriorityHighlight) 7.dp else 3.dp,
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(
@@ -908,6 +911,23 @@ private fun GlassChatRowCard(
                 .padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (isPinned || unread > 0) {
+                Box(
+                    modifier = Modifier
+                        .width(3.5.dp)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.secondary,
+                                )
+                            )
+                        )
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+            }
             if (isChannel) {
                 GlassIconContainer(
                     icon = Icons.Rounded.Campaign,
@@ -1079,13 +1099,13 @@ private fun GlassChatRowCard(
                         Spacer(modifier = Modifier.width(8.dp))
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 24.dp)
-                                .height(24.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .widthIn(min = 25.dp)
+                                .height(25.dp)
+                                .clip(RoundedCornerShape(13.dp))
                                 .background(
                                     Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
                                 )
-                                .padding(horizontal = 7.dp),
+                                .padding(horizontal = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(

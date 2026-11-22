@@ -161,6 +161,13 @@ fun UnreadReminderBanner(
     onDismiss: () -> Unit,
 ) {
     val glass = LocalWesalColors.current
+    val isDue = reminder.remindAtMillis <= System.currentTimeMillis()
+    val statusLabel = if (isDue) {
+        "حان وقت التذكير ⏰"
+    } else {
+        val fmt = java.text.SimpleDateFormat("d MMM • hh:mm a", java.util.Locale("ar"))
+        "تذكير مجدول • ${fmt.format(java.util.Date(reminder.remindAtMillis))}"
+    }
     FrostedGlassSurface(
         shape = RoundedCornerShape(16.dp),
         containerColor = glass.glassHigh,
@@ -178,17 +185,22 @@ fun UnreadReminderBanner(
         ) {
             GlassIconContainer(
                 icon = Icons.Rounded.Alarm,
-                tint = MaterialTheme.colorScheme.secondary,
+                tint = if (isDue) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
                 containerSize = 32.dp,
                 iconSize = 17.dp,
                 shape = CircleShape,
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("تذكير برسالة", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.Bold)
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isDue) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.Bold,
+                )
                 Text(reminder.previewText, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Rounded.Close, contentDescription = "إغلاق التذكير", modifier = Modifier.size(18.dp))
             }
         }

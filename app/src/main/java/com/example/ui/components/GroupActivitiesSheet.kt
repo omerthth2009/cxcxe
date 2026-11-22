@@ -62,11 +62,16 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.GroupActivity
 import com.example.data.model.GroupActivityType
 import com.example.data.model.RsvpResponse
+import com.example.data.model.ScheduleTimeValidator
+import com.example.data.model.ScheduleValidationResult
 import com.example.data.model.UiState
+import com.example.ui.screens.ScheduleDateTimePickersHost
 import com.example.ui.theme.LocalWesalColors
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -466,6 +471,12 @@ private fun CreateGroupActivityDialog(
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var scheduleOptionIndex by remember { mutableStateOf(0) }
+    var useCustomEventTime by remember { mutableStateOf(false) }
+    var customEventMillis by remember { mutableStateOf(System.currentTimeMillis() + 3_600_000L) }
+    var eventTimeError by remember { mutableStateOf<String?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+    val previewFmt = remember { SimpleDateFormat("EEE d MMM • hh:mm a", Locale("ar")) }
 
     val scheduleOptions = remember {
         listOf(
@@ -538,7 +549,7 @@ private fun CreateGroupActivityDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         scheduleOptions.forEachIndexed { idx, (label, _) ->
-                            val sel = scheduleOptionIndex == idx
+                            val sel = !useCustomEventTime && scheduleOptionIndex == idx
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else glass.glassLow,
@@ -547,17 +558,53 @@ private fun CreateGroupActivityDialog(
                                     if (sel) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle,
                                 ),
                                 modifier = Modifier
+                                    .defaultMinSize(minHeight = 40.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable { scheduleOptionIndex = idx },
+                                    .clickable {
+                                        useCustomEventTime = false
+                                        scheduleOptionIndex = idx
+                                        eventTimeError = null
+                                    },
                             ) {
                                 Text(
                                     text = label,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
                                 )
                             }
                         }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (useCustomEventTime) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else glass.glassLow,
+                            border = BorderStroke(
+                                1.dp,
+                                if (useCustomEventTime) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle,
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    eventTimeError = null
+                                    showDatePicker = true
+                                }
+                                .testTag("group_event_custom_datetime_button"),
+                        ) {
+                            Text(
+                                text = if (useCustomEventTime) previewFmt.format(Date(customEventMillis)) else "📅 تاريخ ووقت مخصص",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (useCustomEventTime) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (useCustomEventTime) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            )
+                        }
+                    }
+                    if (!eventTimeError.isNullOrBlank()) {
+                        Text(
+                            text = eventTimeError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
             }
@@ -567,8 +614,18 @@ private fun CreateGroupActivityDialog(
                 enabled = title.isNotBlank(),
                 onClick = {
                     val deltaMs = scheduleOptions.getOrNull(scheduleOptionIndex)?.second ?: 0L
-                    val scheduledAt = if (selectedType == GroupActivityType.EVENT && deltaMs > 0L) {
-                        System.currentTimeMillis() + deltaMs
+                    val scheduledAt = if (selectedType == GroupActivityType.EVENT) {
+                        if (useCustomEventTime) {
+                            when (val check = ScheduleTimeValidator.validateFutureTime(customEventMillis)) {
+                                is ScheduleValidationResult.Valid -> customEventMillis
+                                is ScheduleValidationResult.Invalid -> {
+                                    eventTimeError = check.message
+                                    return@TextButton
+                                }
+                            }
+                        } else if (deltaMs > 0L) {
+                            System.currentTimeMillis() + deltaMs
+                        } else null
                     } else null
                     onCreate(selectedType, title.trim(), description.trim(), scheduledAt)
                 },
@@ -581,4 +638,42 @@ private fun CreateGroupActivityDialog(
             TextButton(onClick = onDismiss) { Text("إلغاء") }
         },
     )
+
+    if (showDatePicker || showTimePicker) {
+        ScheduleDateTimePickersHost(
+            initialMillis = customEventMillis,
+            showDatePicker = showDatePicker,
+            showTimePicker = showTimePicker,
+            onDatePicked = { dateUtcMillis ->
+                val baseCal = Calendar.getInstance().apply { timeInMillis = customEventMillis }
+                val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = dateUtcMillis }
+                baseCal.set(
+                    utcCal.get(Calendar.YEAR),
+                    utcCal.get(Calendar.MONTH),
+                    utcCal.get(Calendar.DAY_OF_MONTH),
+                )
+                customEventMillis = baseCal.timeInMillis
+                showDatePicker = false
+                showTimePicker = true
+            },
+            onTimePicked = { hour, minute ->
+                val cal = Calendar.getInstance().apply {
+                    timeInMillis = customEventMillis
+                    set(Calendar.HOUR_OF_DAY, hour)
+                    set(Calendar.MINUTE, minute)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                customEventMillis = cal.timeInMillis
+                useCustomEventTime = true
+                showTimePicker = false
+                when (val check = ScheduleTimeValidator.validateFutureTime(customEventMillis)) {
+                    is ScheduleValidationResult.Valid -> eventTimeError = null
+                    is ScheduleValidationResult.Invalid -> eventTimeError = check.message
+                }
+            },
+            onDismissDate = { showDatePicker = false },
+            onDismissTime = { showTimePicker = false },
+        )
+    }
 }

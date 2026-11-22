@@ -8,93 +8,104 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-val IbmPlexArabicFontFamily = FontFamily(
-    Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal),
-    Font(R.font.ibm_plex_sans_arabic, FontWeight.Medium),
-    Font(R.font.ibm_plex_sans_arabic, FontWeight.SemiBold),
-    Font(R.font.ibm_plex_sans_arabic, FontWeight.Bold),
-)
-
-val PlusJakartaFontFamily = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold),
-)
+// Native multi-weight Arabic + Latin font resolution (Noto Sans Arabic + Roboto)
+// Avoids broken single-weight Latin-only subset TTFs and guarantees crisp Arabic glyph bounds
+val ReadexProDisplayFontFamily = FontFamily.SansSerif
+val CairoFontFamily = FontFamily.SansSerif
+val IbmPlexArabicFontFamily = FontFamily.SansSerif
+val PlusJakartaFontFamily = FontFamily.SansSerif
 
 val WesalTypography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = IbmPlexArabicFontFamily,
+    displayLarge = TextStyle(
+        fontFamily = ReadexProDisplayFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 32.sp,
-        lineHeight = 42.sp,
-        letterSpacing = (-0.2).sp,
+        fontSize = 38.sp,
+        lineHeight = 54.sp,
+        letterSpacing = 0.sp,
+    ),
+    displaySmall = TextStyle(
+        fontFamily = ReadexProDisplayFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 30.sp,
+        lineHeight = 44.sp,
+        letterSpacing = 0.sp,
     ),
     headlineMedium = TextStyle(
-        fontFamily = IbmPlexArabicFontFamily,
+        fontFamily = ReadexProDisplayFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
-        lineHeight = 33.sp,
+        lineHeight = 36.sp,
+        letterSpacing = 0.sp,
     ),
     headlineSmall = TextStyle(
-        fontFamily = IbmPlexArabicFontFamily,
+        fontFamily = ReadexProDisplayFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 21.sp,
-        lineHeight = 29.sp,
+        lineHeight = 32.sp,
+        letterSpacing = 0.sp,
     ),
     titleLarge = TextStyle(
-        fontFamily = IbmPlexArabicFontFamily,
+        fontFamily = ReadexProDisplayFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 19.sp,
-        lineHeight = 27.sp,
+        lineHeight = 29.sp,
+        letterSpacing = 0.sp,
     ),
     titleMedium = TextStyle(
         fontFamily = IbmPlexArabicFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 16.5.sp,
-        lineHeight = 24.sp,
+        fontSize = 16.sp,
+        lineHeight = 25.sp,
+        letterSpacing = 0.sp,
     ),
     titleSmall = TextStyle(
         fontFamily = IbmPlexArabicFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.5.sp,
-        lineHeight = 21.sp,
+        lineHeight = 22.sp,
+        letterSpacing = 0.sp,
     ),
     bodyLarge = TextStyle(
         fontFamily = IbmPlexArabicFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 16.sp,
-        lineHeight = 25.sp,
+        lineHeight = 26.sp,
+        letterSpacing = 0.sp,
     ),
     bodyMedium = TextStyle(
         fontFamily = IbmPlexArabicFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.5.sp,
-        lineHeight = 22.sp,
+        lineHeight = 24.sp,
+        letterSpacing = 0.sp,
     ),
     bodySmall = TextStyle(
         fontFamily = IbmPlexArabicFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
-        lineHeight = 19.sp,
+        lineHeight = 21.sp,
+        letterSpacing = 0.sp,
     ),
     labelLarge = TextStyle(
         fontFamily = IbmPlexArabicFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
-        lineHeight = 20.sp,
+        lineHeight = 22.sp,
+        letterSpacing = 0.sp,
     ),
     labelMedium = TextStyle(
         fontFamily = IbmPlexArabicFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 12.5.sp,
-        lineHeight = 18.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.sp,
     ),
     labelSmall = TextStyle(
         fontFamily = IbmPlexArabicFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.5.sp,
-        lineHeight = 16.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.sp,
     ),
 )
 
@@ -106,6 +117,7 @@ fun wesalTypography(fontScale: Float = 1f): Typography {
         lineHeight = (lineHeight.value * factor).sp,
     )
     return Typography(
+        displayLarge = WesalTypography.displayLarge.scale(),
         displaySmall = WesalTypography.displaySmall.scale(),
         headlineMedium = WesalTypography.headlineMedium.scale(),
         headlineSmall = WesalTypography.headlineSmall.scale(),

@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.model.NotificationTonePreset
 
 object WesalNotificationHelper {
     const val CHANNEL_MESSAGES = "wesal_messages"
@@ -75,6 +76,7 @@ object WesalNotificationHelper {
         body: String,
         chatId: String,
         messageId: String = "",
+        tonePreset: NotificationTonePreset = NotificationTonePreset.SYSTEM_DEFAULT,
     ) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
@@ -89,14 +91,19 @@ object WesalNotificationHelper {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+        val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
-            .build()
+
+        if (tonePreset == NotificationTonePreset.SILENT) {
+            builder.setSilent(true)
+        }
+
+        val notification = builder.build()
 
         runCatching {
             NotificationManagerCompat.from(context).notify(chatId.hashCode(), notification)

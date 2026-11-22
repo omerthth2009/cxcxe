@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,7 +51,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -176,47 +184,92 @@ fun CommunitiesTabScreen(
             // Hero Quick Actions
             item {
                 FrostedGlassSurface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(26.dp),
                     containerColor = glass.glassHigh,
-                    elevation = 5.dp,
+                    elevation = 7.dp,
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            CommunityQuickButton(
-                                icon = Icons.Rounded.GroupAdd,
-                                label = "مجموعة جديدة",
-                                onClick = { showCreateGroupSheet = true },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("community_new_group_button"),
-                            )
-                            CommunityQuickButton(
-                                icon = Icons.Rounded.Explore,
-                                label = "استكشاف القنوات",
-                                onClick = { showChannelsExplorer = true },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("community_explore_channels_button"),
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { showJoinInviteDialog = true },
-                            shape = RoundedCornerShape(16.dp),
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_profile_cover_luxury),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alpha = if (glass.isDark) 0.34f else 0.12f,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Transparent,
+                                            glass.glassHigh.copy(alpha = if (glass.isDark) 0.90f else 0.85f),
+                                        )
+                                    )
+                                ),
+                        )
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp),
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(19.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("الانضمام برمز دعوة", fontWeight = FontWeight.SemiBold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "فضاء المجتمعات والقنوات",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                ) {
+                                    Text(
+                                        text = "${myGroups.size + myChannels.size} مساحة",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                CommunityQuickButton(
+                                    icon = Icons.Rounded.GroupAdd,
+                                    label = "مجموعة جديدة",
+                                    onClick = { showCreateGroupSheet = true },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("community_new_group_button"),
+                                )
+                                CommunityQuickButton(
+                                    icon = Icons.Rounded.Explore,
+                                    label = "استكشاف القنوات",
+                                    onClick = { showChannelsExplorer = true },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("community_explore_channels_button"),
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { showJoinInviteDialog = true },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                            ) {
+                                Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(19.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("الانضمام برمز دعوة", fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
@@ -504,22 +557,29 @@ private fun CommunityQuickButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val glass = LocalWesalColors.current
     FrostedGlassSurface(
         shape = RoundedCornerShape(18.dp),
-        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
-        elevation = 0.dp,
+        containerColor = glass.surfaceTierInner,
+        elevation = 2.dp,
         onClick = onClick,
         modifier = modifier,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 10.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-            Spacer(modifier = Modifier.width(6.dp))
+            GlassIconContainer(
+                icon = icon,
+                tint = MaterialTheme.colorScheme.primary,
+                containerSize = 30.dp,
+                iconSize = 17.dp,
+                shape = RoundedCornerShape(10.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

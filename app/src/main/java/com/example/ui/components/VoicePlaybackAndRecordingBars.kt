@@ -3,9 +3,11 @@ package com.example.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -88,6 +90,7 @@ fun GlassRecordingBar(
                 progress = 1f,
                 activeColor = MaterialTheme.colorScheme.primary,
                 inactiveColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                isPlaying = true,
                 modifier = Modifier.weight(1f),
             )
             if (onPreview != null) {
@@ -167,7 +170,7 @@ fun GlassVoicePreviewBar(
             IconButton(
                 onClick = onTogglePlay,
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
                     .testTag("play_voice_preview_button"),
@@ -185,6 +188,7 @@ fun GlassVoicePreviewBar(
                     progress = progress,
                     activeColor = MaterialTheme.colorScheme.primary,
                     inactiveColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                    isPlaying = isPlaying,
                 )
                 Text(
                     text = "معاينة • ${formatDurationMillis(recording.durationMs)}",
@@ -237,7 +241,7 @@ fun MiniVoicePlayerBanner(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IconButton(onClick = onTogglePlay, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = onTogglePlay, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (playbackState.isPlaying) "إيقاف مؤقت" else "تشغيل",
@@ -264,26 +268,31 @@ fun MiniVoicePlayerBanner(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+            Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable(onClick = onCycleSpeed),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = playbackState.speedLabel(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                ) {
+                    Text(
+                        text = playbackState.speedLabel(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
             }
-            IconButton(onClick = onStop, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = onStop, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "إغلاق المشغل",
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }

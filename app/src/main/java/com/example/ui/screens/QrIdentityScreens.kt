@@ -77,12 +77,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -326,6 +329,7 @@ fun QrIdentityScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
                 WesalSubScreenTopBar(
                     title = "هوية QR السريعة",
@@ -350,47 +354,88 @@ fun QrIdentityScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(22.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        WesalAvatar(
-                            name = displayName,
-                            size = 68.dp,
-                            photoBase64 = currentUser?.photoBase64,
-                        )
-                        Text(
-                            text = displayName,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        if (username.isNotBlank()) {
-                            Text(
-                                text = "@$username",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(72.dp),
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_profile_cover_luxury),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                alpha = if (glass.isDark) 0.72f else 0.30f,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.Transparent,
+                                                glass.glassHigh.copy(alpha = 0.88f),
+                                            )
+                                        )
+                                    ),
                             )
                         }
-
-                        if (qrBitmap != null) {
-                            Surface(
-                                shape = RoundedCornerShape(24.dp),
-                                color = Color.White,
-                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                                shadowElevation = 4.dp,
-                                modifier = Modifier.padding(vertical = 4.dp),
-                            ) {
-                                Image(
-                                    bitmap = qrBitmap.asImageBitmap(),
-                                    contentDescription = "رمز QR الخاص بحسابك",
-                                    modifier = Modifier
-                                        .size(230.dp)
-                                        .padding(14.dp),
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 22.dp, end = 22.dp, bottom = 22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            WesalAvatar(
+                                name = displayName,
+                                size = 72.dp,
+                                photoBase64 = currentUser?.photoBase64,
+                            )
+                            Text(
+                                text = displayName,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            if (username.isNotBlank()) {
+                                Text(
+                                    text = "@$username",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
                                 )
                             }
+
+                            if (qrBitmap != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = Color.White,
+                                    border = BorderStroke(
+                                        2.dp,
+                                        Brush.linearGradient(
+                                            listOf(glass.sentBubbleStart, glass.sentBubbleEnd)
+                                        ),
+                                    ),
+                                    shadowElevation = 8.dp,
+                                    modifier = Modifier
+                                        .padding(vertical = 4.dp)
+                                        .shadow(
+                                            elevation = 12.dp,
+                                            shape = RoundedCornerShape(24.dp),
+                                            ambientColor = glass.emeraldGlow.copy(alpha = 0.36f),
+                                            spotColor = glass.emeraldGlow.copy(alpha = 0.36f),
+                                        ),
+                                ) {
+                                    Image(
+                                        bitmap = qrBitmap.asImageBitmap(),
+                                        contentDescription = "رمز QR الخاص بحسابك",
+                                        modifier = Modifier
+                                            .size(230.dp)
+                                            .padding(14.dp),
+                                    )
+                                }
                             Text(
                                 text = "دع أصدقاءك يمسحون الرمز لإضافتك وبدء المحادثة فوراً",
                                 style = MaterialTheme.typography.bodySmall,
@@ -438,6 +483,7 @@ fun QrIdentityScreen(
                                 color = MaterialTheme.colorScheme.error,
                                 textAlign = TextAlign.Center,
                             )
+                        }
                         }
                     }
                 }

@@ -124,6 +124,7 @@ fun AccountAndBackupScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
                 WesalSubScreenTopBar(title = "الحساب والنسخ الاحتياطي السحابي", onBack = onBack)
             },
@@ -350,6 +351,7 @@ fun PrivacySecurityScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
                 WesalSubScreenTopBar(title = "الخصوصية والأمان والجلسات", onBack = onBack)
             },
@@ -624,6 +626,7 @@ fun StorageAndDataScreen(
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = { WesalSubScreenTopBar(title = "التخزين والبيانات", onBack = onBack) },
         ) { innerPadding ->
             Column(
@@ -702,6 +705,7 @@ fun AboutAndLanguageScreen(onBack: () -> Unit) {
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = { WesalSubScreenTopBar(title = "اللغة وحول وصال", onBack = onBack) },
         ) { innerPadding ->
             Column(

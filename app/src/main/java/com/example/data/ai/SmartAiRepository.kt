@@ -1,11 +1,13 @@
 package com.example.data.ai
 
+import android.util.Base64
 import android.util.Log
 import com.example.data.model.Message
 import com.example.data.model.MessageType
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -16,7 +18,9 @@ private const val TAG = "SmartAiRepository"
 
 data class SmartThreadToolsResult(
     val summary: String,
-    val smartReplies: List<String>,
+    val keyPoints: List<String> = emptyList(),
+    val topics: List<String> = emptyList(),
+    val smartReplies: List<String> = emptyList(),
 )
 
 class SmartAiRepository {
@@ -27,12 +31,21 @@ class SmartAiRepository {
     private val smartRepliesModel by lazy {
         val schema = Schema.obj(
             properties = mapOf(
-                "summary" to Schema.string(description = "ملخص واضح ومختصر للمحادثة باللغة العربية من ٣ إلى ٥ نقاط"),
+                "summary" to Schema.string(description = "ملخص واضح ومختصر باللغة العربية"),
+                "keyPoints" to Schema.array(
+                    items = Schema.string(description = "معلومة مهمة أو موعد أو قرار أو مهمة مستخلصة"),
+                    description = "أهم المعلومات والتفاصيل المستخرجة من النص أو المحادثة (حتى 5 نقاط)",
+                ),
+                "topics" to Schema.array(
+                    items = Schema.string(description = "محور رئيسي أو تصنيف لتنظيم المحادثة الطويلة"),
+                    description = "تنظيم المحادثة في محاور أو أقسام واضحة (حتى 4 محاور)",
+                ),
                 "replies" to Schema.array(
                     items = Schema.string(description = "رد مقترح قصير وطبيعي باللغة العربية"),
-                    description = "قائمة من ٣ ردود قصيرة ومفيدة مناسبة لآخر رسالة في المحادثة",
+                    description = "قائمة من ٣ ردود قصيرة ومفيدة مناسبة",
                 ),
             ),
+            optionalProperties = listOf("topics"),
         )
         Firebase.ai.generativeModel(
             modelName = "gemini-3.8-flash",
@@ -73,10 +86,56 @@ class SmartAiRepository {
         }
     }
 
+    suspend fun summarizeSingleMessage(text: String): SmartThreadToolsResult {
+        val clean = text.trim()
+        require(clean.isNotEmpty()) { "النص فارغ ولا يمكن تلخيصه." }
+        val prompt = """
+            لخّص الرسالة الطويلة التالية باللغة العربية مع استخراج أهم المعلومات والمواعيد أو الطلبات، واقتراح ٣ ردود مناسبة:
+
+            الرسالة:
+            ${clean.take(4000)}
+        """.trimIndent()
+        return executeStructuredAnalysis(prompt, "تعذر تلخيص الرسالة.")
+    }
+
+    suspend fun transcribeAudioNote(base64Audio: String): String {
+        val clean = base64Audio.trim()
+        require(clean.isNotEmpty()) { "الملف الصوتي فارغ." }
+        val bytes = runCatching { Base64.decode(clean, Base64.DEFAULT) }.getOrElse {
+            throw IllegalArgumentException("تعذر قراءة بيانات الصوت.")
+        }
+        if (bytes.isEmpty() || bytes.size > 18 * 1024 * 1024) {
+            throw IllegalArgumentException("حجم الصوت غير مدعوم للتفريغ المباشر.")
+        }
+        return try {
+            val response = withTimeout(60_000L) {
+                textModel.generateContent(
+                    content {
+                        inlineData(bytes, "audio/mp4")
+                        text("فرّغ الكلام المنطوق في هذا المقطع الصوتي بدقة وبنفس لغته دون إضافات أو مقدمات. إذا لم يوجد كلام واضح اكتب: (لا يوجد كلام واضح في التسجيل).")
+                    }
+                )
+            }
+            val transcript = response.text?.trim().orEmpty()
+            if (transcript.isBlank()) {
+                throw IllegalStateException("لم يُرجِع النموذج نصاً مفرّغاً.")
+            }
+            transcript
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Audio transcription timed out", e)
+            throw IllegalStateException("انتهت مهلة تفريغ الصوت. حاول مجدداً.", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Audio transcription failed", e)
+            throw IllegalStateException(e.localizedMessage ?: "تعذر تفريغ الرسالة الصوتية.", e)
+        }
+    }
+
     suspend fun analyzeThread(messages: List<Message>, currentUserId: String): SmartThreadToolsResult {
         val transcriptLines = messages
             .filter { !it.deleted && it.resolvedType() != MessageType.SYSTEM }
-            .takeLast(30)
+            .takeLast(40)
             .mapNotNull { msg ->
                 val body = when {
                     msg.ephemeral -> "[وسائط للعرض لمرة واحدة]"
@@ -101,38 +160,33 @@ class SmartAiRepository {
         }
 
         val prompt = """
-            حلّل مقتطف المحادثة التالي وقدم:
-            1) ملخصاً عربياً واضحاً ومختصراً لأهم الأفكار والقرارات والمهام (٣ إلى ٥ نقاط).
-            2) ثلاثة ردود سريعة قصيرة ومناسبة باللغة العربية يرسلها المستخدم ("أنا") استكمالاً للحوار.
+            حلّل مقتطف المحادثة التالي وقدم بصيغة منظمة:
+            1) summary: ملخص عربي واضح ومختصر.
+            2) keyPoints: أهم المعلومات والتفاصيل والقرارات والمهام والمواعيد المذكورة.
+            3) topics: تنظيم المحادثة الطويلة إلى محاور أو موضوعات واضحة.
+            4) replies: ثلاثة ردود سريعة قصيرة ومناسبة باللغة العربية يرسلها المستخدم ("أنا") استكمالاً للحوار.
 
             المحادثة:
             ${transcriptLines.joinToString("\n")}
         """.trimIndent()
 
+        return executeStructuredAnalysis(prompt, "تعذر تشغيل المساعد الذكي.")
+    }
+
+    private suspend fun executeStructuredAnalysis(prompt: String, fallbackError: String): SmartThreadToolsResult {
         return try {
-            val response = withTimeout(50_000L) {
+            val response = withTimeout(55_000L) {
                 smartRepliesModel.generateContent(prompt)
             }
             val rawJson = response.text?.trim().orEmpty()
             if (rawJson.isBlank()) {
                 throw IllegalStateException("أعاد المساعد الذكي استجابة فارغة.")
             }
-            val json = JSONObject(rawJson)
-            val summary = json.optString("summary").trim()
-            val arr = json.optJSONArray("replies")
-            val replies = buildList {
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val r = arr.optString(i).trim()
-                        if (r.isNotBlank()) add(r)
-                    }
-                }
-            }.take(4)
-
-            if (summary.isBlank() && replies.isEmpty()) {
+            val parsed = parseThreadToolsJson(rawJson)
+            if (parsed.summary.isBlank() && parsed.keyPoints.isEmpty() && parsed.smartReplies.isEmpty()) {
                 throw IllegalStateException("تعذر استخلاص الملخص أو الردود المقترحة.")
             }
-            SmartThreadToolsResult(summary = summary, smartReplies = replies)
+            parsed
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Thread analysis timed out", e)
             throw IllegalStateException("انتهت مهلة التحليل الذكي. حاول مجدداً.", e)
@@ -140,7 +194,42 @@ class SmartAiRepository {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Thread analysis failed", e)
-            throw IllegalStateException(e.localizedMessage ?: "تعذر تشغيل المساعد الذكي.", e)
+            throw IllegalStateException(e.localizedMessage ?: fallbackError, e)
+        }
+    }
+
+    companion object {
+        fun parseThreadToolsJson(rawJson: String): SmartThreadToolsResult {
+            val cleaned = rawJson.trim()
+                .removePrefix("```json")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+            val json = try {
+                JSONObject(cleaned)
+            } catch (_: Exception) {
+                return SmartThreadToolsResult(summary = cleaned)
+            }
+            val summary = json.optString("summary").trim()
+            val keyPoints = extractStringList(json, "keyPoints", max = 6)
+            val topics = extractStringList(json, "topics", max = 5)
+            val replies = extractStringList(json, "replies", max = 4)
+            return SmartThreadToolsResult(
+                summary = summary,
+                keyPoints = keyPoints,
+                topics = topics,
+                smartReplies = replies,
+            )
+        }
+
+        private fun extractStringList(json: JSONObject, key: String, max: Int): List<String> {
+            val arr = json.optJSONArray(key) ?: return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i).trim()
+                    if (value.isNotBlank()) add(value)
+                }
+            }.take(max)
         }
     }
 }

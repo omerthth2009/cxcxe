@@ -1,6 +1,7 @@
 package com.example.ui.auth
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +50,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -206,8 +210,9 @@ fun UsernameSetupScreen(
                         )
 
                         Surface(
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.07f),
+                            color = glass.surfaceTierInner,
                             shape = RoundedCornerShape(16.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, glass.glassBorderSubtle),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
@@ -292,9 +297,28 @@ fun UsernameSetupScreen(
                             },
                             enabled = canSubmit,
                             shape = RoundedCornerShape(18.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.Transparent,
+                                contentColor = Color.White,
+                                disabledContainerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f),
+                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(54.dp)
+                                .then(
+                                    if (canSubmit) {
+                                        Modifier
+                                            .shadow(
+                                                elevation = 10.dp,
+                                                shape = RoundedCornerShape(18.dp),
+                                                ambientColor = glass.emeraldGlow.copy(alpha = 0.42f),
+                                                spotColor = glass.emeraldGlow.copy(alpha = 0.42f),
+                                            )
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd)))
+                                    } else Modifier
+                                )
                                 .testTag("username_setup_submit_button"),
                         ) {
                             if (isSaving) {

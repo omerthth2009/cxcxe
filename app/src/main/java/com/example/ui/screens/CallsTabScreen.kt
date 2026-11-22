@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -211,18 +215,36 @@ fun CallsTabScreen(
         ) {
             items(filters) { (filter, label) ->
                 val selected = selectedFilter == filter
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(20.dp),
-                    containerColor = if (selected) MaterialTheme.colorScheme.primary else glass.glassMedium,
-                    borderHighlight = !selected,
-                    elevation = if (selected) 5.dp else 1.dp,
-                    onClick = { viewModel.selectFilter(filter) },
-                    modifier = Modifier.testTag("call_filter_${filter.name.lowercase()}"),
+                Box(
+                    modifier = Modifier
+                        .then(
+                            if (selected) {
+                                Modifier.shadow(
+                                    elevation = 8.dp,
+                                    shape = RoundedCornerShape(20.dp),
+                                    ambientColor = glass.emeraldGlow.copy(alpha = 0.4f),
+                                    spotColor = glass.emeraldGlow.copy(alpha = 0.4f),
+                                )
+                            } else Modifier
+                        )
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(
+                            if (selected) Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
+                            else Brush.linearGradient(listOf(glass.surfaceTierInner, glass.glassMedium))
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) Color.White.copy(alpha = 0.28f) else glass.glassBorderSubtle,
+                            shape = RoundedCornerShape(20.dp),
+                        )
+                        .clickable { viewModel.selectFilter(filter) }
+                        .testTag("call_filter_${filter.name.lowercase()}"),
                 ) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelLarge,
                         color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
                     )
                 }
@@ -461,8 +483,8 @@ private fun GlassCallLogCard(
 
     FrostedGlassSurface(
         shape = RoundedCornerShape(24.dp),
-        containerColor = glass.glassMedium,
-        elevation = 4.dp,
+        containerColor = glass.glassHigh,
+        elevation = 5.dp,
         onClick = {
             if (!isGroup && peerId.isNotBlank()) onOpenContactInfo(peerId)
         },

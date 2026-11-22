@@ -21,10 +21,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +37,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -66,7 +71,6 @@ import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -167,7 +171,7 @@ import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatRoomScreen(
     viewModel: ChatRoomViewModel,
@@ -210,7 +214,8 @@ fun ChatRoomScreen(
     val chatReminders by viewModel.chatReminders.collectAsStateWithLifecycle()
     val inChatFilter by viewModel.inChatFilter.collectAsStateWithLifecycle()
     val aiFeaturesOptIn by viewModel.aiFeaturesOptIn.collectAsStateWithLifecycle()
-    val translationState by viewModel.translationState.collectAsStateWithLifecycle()
+    val messageTranslations by viewModel.messageTranslations.collectAsStateWithLifecycle()
+    val voiceTranscripts by viewModel.voiceTranscripts.collectAsStateWithLifecycle()
     val smartToolsState by viewModel.smartToolsState.collectAsStateWithLifecycle()
 
     val ownsVoiceManager = sharedVoiceManager == null
@@ -262,8 +267,6 @@ fun ChatRoomScreen(
     var isFetchingLocation by remember { mutableStateOf(false) }
     var ephemeralNextMedia by remember { mutableStateOf(false) }
     var reminderTargetMessage by remember { mutableStateOf<Message?>(null) }
-    var translationSourceText by remember { mutableStateOf<String?>(null) }
-    var translationTargetLang by remember { mutableStateOf("العربية") }
     var showSmartToolsSheet by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
@@ -310,6 +313,22 @@ fun ChatRoomScreen(
     }
 
     val rawMessages = (messagesState as? UiState.Success)?.data ?: emptyList()
+    var seenIncomingInitialized by remember(viewModel.chatId) { mutableStateOf(false) }
+    var lastKnownIncomingTailId by remember(viewModel.chatId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(rawMessages.lastOrNull()?.id, messagesState is UiState.Success) {
+        val tail = rawMessages.lastOrNull()
+        if (!seenIncomingInitialized) {
+            if (messagesState is UiState.Success) {
+                seenIncomingInitialized = true
+                lastKnownIncomingTailId = tail?.id
+            }
+        } else if (tail != null && tail.id != lastKnownIncomingTailId) {
+            lastKnownIncomingTailId = tail.id
+            if (tail.senderId != viewModel.currentUserId && !tail.deleted) {
+                viewModel.playIncomingSoundCue()
+            }
+        }
+    }
     val threadCountsByMessageId = remember(rawMessages) {
         rawMessages
             .filter { !it.deleted && !it.replyToId.isNullOrBlank() }
@@ -589,6 +608,7 @@ fun ChatRoomScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             val overflowMenuActions = buildList {
                 add(
@@ -688,11 +708,12 @@ fun ChatRoomScreen(
                 onCollapseSearch = { showInChatSearch = false },
                 selectionContent = {
                     IconButton(onClick = { viewModel.clearSelection() }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "إلغاء التحديد", modifier = Modifier.size(23.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = "إغلاق التحديد", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(23.dp))
                     }
                     Text(
                         text = "${selectedMessageIds.size} محدد",
                         style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f),
                     )
@@ -709,13 +730,13 @@ fun ChatRoomScreen(
                         },
                         modifier = Modifier.size(48.dp),
                     ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = "نسخ", modifier = Modifier.size(22.dp))
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "نسخ", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
                     }
                     IconButton(
                         onClick = { messagesToForward = selectedMsgs },
                         modifier = Modifier.size(48.dp),
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.Forward, contentDescription = "إعادة توجيه", modifier = Modifier.size(22.dp))
+                        Icon(Icons.AutoMirrored.Rounded.Forward, contentDescription = "إعادة توجيه", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
                     }
                     if (selectedMsgs.any { it.senderId == viewModel.currentUserId && !it.deleted }) {
                         IconButton(
@@ -741,6 +762,7 @@ fun ChatRoomScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "رجوع",
+                            tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(23.dp),
                         )
                     }
@@ -780,6 +802,7 @@ fun ChatRoomScreen(
                             Text(
                                 text = title,
                                 style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1107,6 +1130,22 @@ fun ChatRoomScreen(
                                                         snackbarHostState.showSnackbar("لا يوجد تطبيق خرائط لفتح الموقع")
                                                     }
                                                 }
+                                            },
+                                            translationState = messageTranslations[message.id],
+                                            onChangeTranslationLang = { lang ->
+                                                viewModel.translateMessageForBubble(message.id, message.text, lang)
+                                            },
+                                            onCopyTranslation = { translated ->
+                                                clipboard.setText(AnnotatedString(translated))
+                                                scope.launch { snackbarHostState.showSnackbar("تم نسخ الترجمة") }
+                                            },
+                                            onDismissTranslation = {
+                                                viewModel.dismissMessageTranslation(message.id)
+                                            },
+                                            voiceTranscriptState = voiceTranscripts[message.id],
+                                            aiOptInEnabled = aiFeaturesOptIn,
+                                            onTranscribeAudio = {
+                                                viewModel.transcribeVoiceMessage(message.id, message.mediaBase64.orEmpty())
                                             },
                                         )
                                     }
@@ -1770,9 +1809,13 @@ fun ChatRoomScreen(
             },
             aiOptInEnabled = aiFeaturesOptIn,
             onTranslateMessage = {
-                translationSourceText = ctxMsg.text
                 overlayMessage = null
-                viewModel.translateMessage(ctxMsg.text, translationTargetLang)
+                viewModel.translateMessageForBubble(ctxMsg.id, ctxMsg.text, "العربية")
+            },
+            onSummarizeMessage = {
+                overlayMessage = null
+                showSmartToolsSheet = true
+                viewModel.summarizeSingleMessage(ctxMsg.text)
             },
         )
     }
@@ -1978,114 +2021,6 @@ fun ChatRoomScreen(
         )
     }
 
-    val srcTranslate = translationSourceText
-    if (srcTranslate != null) {
-        AlertDialog(
-            onDismissRequest = {
-                translationSourceText = null
-                viewModel.clearTranslationState()
-            },
-            containerColor = glass.glassHigh,
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.Translate,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
-                )
-            },
-            title = { Text("الترجمة الذكية") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("العربية", "الإنجليزية", "الفرنسية").forEach { lang ->
-                            val selected = translationTargetLang == lang
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (selected) MaterialTheme.colorScheme.primary else glass.glassLow,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable {
-                                        translationTargetLang = lang
-                                        viewModel.translateMessage(srcTranslate, lang)
-                                    },
-                            ) {
-                                Text(
-                                    text = lang,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    when (val tState = translationState) {
-                        is UiState.Loading -> {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.padding(vertical = 8.dp),
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                Text("جارٍ الترجمة إلى $translationTargetLang…")
-                            }
-                        }
-                        is UiState.Error -> {
-                            Text(
-                                text = tState.message,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                        is UiState.Success -> {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = glass.glassLow,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = tState.data,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(12.dp),
-                                )
-                            }
-                        }
-                        null -> Unit
-                    }
-                }
-            },
-            confirmButton = {
-                val successText = (translationState as? UiState.Success)?.data
-                if (!successText.isNullOrBlank()) {
-                    TextButton(
-                        onClick = {
-                            clipboard.setText(AnnotatedString(successText))
-                            scope.launch { snackbarHostState.showSnackbar("تم نسخ الترجمة") }
-                        },
-                    ) {
-                        Text("نسخ")
-                    }
-                } else if (translationState is UiState.Error) {
-                    TextButton(
-                        onClick = { viewModel.translateMessage(srcTranslate, translationTargetLang) },
-                    ) {
-                        Text("إعادة المحاولة")
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        translationSourceText = null
-                        viewModel.clearTranslationState()
-                    },
-                ) {
-                    Text("إغلاق")
-                }
-            },
-        )
-    }
-
     if (showSmartToolsSheet) {
         ModalBottomSheet(
             onDismissRequest = {
@@ -2098,6 +2033,7 @@ fun ChatRoomScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -2112,7 +2048,7 @@ fun ChatRoomScreen(
                         iconSize = 22.dp,
                     )
                     Text(
-                        text = "ملخص المحادثة والردود الذكية",
+                        text = "الأدوات الذكية وتلخيص المحادثة",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
@@ -2126,7 +2062,7 @@ fun ChatRoomScreen(
                             modifier = Modifier.padding(vertical = 18.dp),
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                            Text("جارٍ تحليل الرسائل الأخيرة واقتراح الردود…")
+                            Text("جارٍ تحليل المحتوى واستخلاص النقاط المهمة…")
                         }
                     }
                     is UiState.Error -> {
@@ -2137,7 +2073,9 @@ fun ChatRoomScreen(
                         )
                         Button(
                             onClick = { viewModel.runSmartThreadTools(rawMessages) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp),
                         ) {
                             Text("إعادة المحاولة")
                         }
@@ -2155,7 +2093,7 @@ fun ChatRoomScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Text(
-                                        text = "ملخص النقاط الرئيسية",
+                                        text = "الملخص التنفيذي",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.Bold,
@@ -2164,6 +2102,60 @@ fun ChatRoomScreen(
                                         text = res.summary,
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
+                                }
+                            }
+                        }
+                        if (res.keyPoints.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = glass.glassLow,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = "أهم النقاط والتفاصيل المستخلصة",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    res.keyPoints.forEach { pt ->
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.Top,
+                                        ) {
+                                            Text("•", color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.Bold)
+                                            Text(pt, style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (res.topics.isNotEmpty()) {
+                            Text(
+                                text = "المحاور الرئيسية لتنظيم المحادثة:",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                res.topics.forEach { topic ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                                    ) {
+                                        Text(
+                                            text = "# $topic",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2179,6 +2171,7 @@ fun ChatRoomScreen(
                                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
                                         .clip(RoundedCornerShape(16.dp))
                                         .clickable {
                                             inputText = reply
@@ -2188,13 +2181,17 @@ fun ChatRoomScreen(
                                         }
                                         .testTag("smart_reply_chip_$idx"),
                                 ) {
-                                    Text(
-                                        text = reply,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                                    )
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        contentAlignment = Alignment.CenterStart,
+                                    ) {
+                                        Text(
+                                            text = reply,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2207,7 +2204,9 @@ fun ChatRoomScreen(
                         showSmartToolsSheet = false
                         viewModel.clearSmartToolsState()
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text("إغلاق")
                 }

@@ -87,6 +87,7 @@ fun StarredMessagesScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
                 WesalSubScreenTopBar(
                     title = "الرسائل المميزة بنجمة",
@@ -227,6 +228,7 @@ fun NotificationsCenterScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
                 WesalSubScreenTopBar(
                     title = "مركز الإشعارات",

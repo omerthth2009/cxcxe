@@ -6,10 +6,13 @@ import com.example.data.model.GroupActivity
 import com.example.data.model.GroupActivityType
 import com.example.data.model.InChatSearchFilter
 import com.example.data.model.MessageType
+import com.example.data.model.NotificationTonePreset
 import com.example.data.model.OutboxMessage
 import com.example.data.model.OutboxStatus
 import com.example.data.model.ProfileThemePreset
 import com.example.data.model.RsvpResponse
+import com.example.data.model.ScheduleTimeValidator
+import com.example.data.model.ScheduleValidationResult
 import com.example.data.model.StatusItem
 import com.example.data.model.StoryPrivacy
 import com.example.data.model.UsernamePolicy
@@ -18,7 +21,6 @@ import com.example.data.webrtc.CallNetworkStats
 import com.example.data.webrtc.NetworkQuality
 import com.example.data.webrtc.WebRtcConnectionState
 import com.example.data.work.OutboxRetryClassifier
-import com.google.firebase.firestore.FirebaseFirestoreException
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -185,19 +187,22 @@ class WesalDomainModelsTest {
         assertFalse(exhausted.hasRemainingRetries())
         assertFalse(exhausted.isReadyForAttempt(now))
 
-        // Transient vs permanent failure classification
+        // Transient vs permanent failure classification (Firestore SDK cases verified under Robolectric)
         assertTrue(OutboxRetryClassifier.isRetryableFailure(IOException("timeout")))
-        assertTrue(
-            OutboxRetryClassifier.isRetryableFailure(
-                FirebaseFirestoreException("offline", FirebaseFirestoreException.Code.UNAVAILABLE)
-            )
-        )
-        assertFalse(
-            OutboxRetryClassifier.isRetryableFailure(
-                FirebaseFirestoreException("denied", FirebaseFirestoreException.Code.PERMISSION_DENIED)
-            )
-        )
         assertFalse(OutboxRetryClassifier.isRetryableFailure(IllegalArgumentException("bad payload")))
         assertFalse(OutboxRetryClassifier.isRetryableFailure(IllegalStateException("admin only")))
+    }
+
+    @Test
+    fun `notificationTonePreset and scheduleTimeValidator behave deterministically`() {
+        assertEquals(NotificationTonePreset.CRYSTAL_CHIME, NotificationTonePreset.fromRaw("CRYSTAL_CHIME"))
+        assertEquals(NotificationTonePreset.SILENT, NotificationTonePreset.fromRaw("SILENT"))
+        assertEquals(NotificationTonePreset.SYSTEM_DEFAULT, NotificationTonePreset.fromRaw("UNKNOWN_TONE"))
+        assertEquals(NotificationTonePreset.SYSTEM_DEFAULT, NotificationTonePreset.fromRaw(null))
+
+        val now = 1_700_000_000_000L
+        assertTrue(ScheduleTimeValidator.validateFutureTime(now + 120_000L, nowMillis = now) is ScheduleValidationResult.Valid)
+        assertTrue(ScheduleTimeValidator.validateFutureTime(now - 5_000L, nowMillis = now) is ScheduleValidationResult.Invalid)
+        assertTrue(ScheduleTimeValidator.validateFutureTime(now + 10_000L, nowMillis = now) is ScheduleValidationResult.Invalid)
     }
 }

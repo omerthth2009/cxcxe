@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Forum
@@ -36,6 +38,9 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,10 +49,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -66,6 +75,8 @@ import androidx.compose.ui.window.Dialog
 import com.example.data.model.Chat
 import com.example.data.model.ChatNotifMode
 import com.example.data.model.Message
+import com.example.data.model.ScheduleTimeValidator
+import com.example.data.model.ScheduleValidationResult
 import com.example.data.model.ScheduledMessage
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
@@ -73,11 +84,15 @@ import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.formatTimeShort
 import com.example.ui.theme.AppAccentPalette
+import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.ObsidianInkPrimary
 import com.example.ui.theme.WallpaperPreset
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -270,6 +285,7 @@ fun EditHistoryDialog(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduleMessageDialog(
     initialText: String,
@@ -287,6 +303,12 @@ fun ScheduleMessageDialog(
         )
     }
     var selectedDelayMs by remember { mutableLongStateOf(options.first().second) }
+    var useCustomDateTime by remember { mutableStateOf(false) }
+    var customTriggerAtMillis by remember { mutableLongStateOf(System.currentTimeMillis() + 3_600_000L) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+    val previewFmt = remember { SimpleDateFormat("EEE d MMM • hh:mm a", Locale("ar")) }
 
     Dialog(onDismissRequest = onDismiss) {
         FrostedGlassSurface(
@@ -297,6 +319,7 @@ fun ScheduleMessageDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -317,18 +340,23 @@ fun ScheduleMessageDialog(
                 )
                 Text("موعد الإرسال", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 options.forEach { (label, delayMs) ->
-                    val selected = selectedDelayMs == delayMs
+                    val selected = !useCustomDateTime && selectedDelayMs == delayMs
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else glass.glassMedium,
                         border = if (selected) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary) else null,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable { selectedDelayMs = delayMs },
+                            .clickable {
+                                useCustomDateTime = false
+                                selectedDelayMs = delayMs
+                                validationError = null
+                            },
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -337,26 +365,127 @@ fun ScheduleMessageDialog(
                         }
                     }
                 }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (useCustomDateTime) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else glass.glassMedium,
+                    border = if (useCustomDateTime) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary) else null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            validationError = null
+                            showDatePicker = true
+                        }
+                        .testTag("schedule_custom_datetime_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CalendarMonth,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Column {
+                                Text("اختيار تاريخ ووقت مخصص", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                                if (useCustomDateTime) {
+                                    Text(
+                                        text = previewFmt.format(Date(customTriggerAtMillis)),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                        if (useCustomDateTime) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                if (!validationError.isNullOrBlank()) {
+                    Text(
+                        text = validationError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onDismiss) { Text("إلغاء") }
+                    TextButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("إلغاء") }
                     Spacer(modifier = Modifier.width(8.dp))
                     GlassGradientButton(
                         text = "جدولة الآن",
                         icon = Icons.Rounded.Schedule,
                         enabled = msgText.isNotBlank(),
                         onClick = {
-                            onSchedule(msgText.trim(), System.currentTimeMillis() + selectedDelayMs)
-                            onDismiss()
+                            val triggerMs = if (useCustomDateTime) customTriggerAtMillis else System.currentTimeMillis() + selectedDelayMs
+                            when (val check = ScheduleTimeValidator.validateFutureTime(triggerMs)) {
+                                is ScheduleValidationResult.Valid -> {
+                                    onSchedule(msgText.trim(), triggerMs)
+                                    onDismiss()
+                                }
+                                is ScheduleValidationResult.Invalid -> {
+                                    validationError = check.message
+                                }
+                            }
                         },
                         modifier = Modifier.testTag("confirm_schedule_message_button"),
                     )
                 }
             }
         }
+    }
+
+    if (showDatePicker || showTimePicker) {
+        ScheduleDateTimePickersHost(
+            initialMillis = customTriggerAtMillis,
+            showDatePicker = showDatePicker,
+            showTimePicker = showTimePicker,
+            onDatePicked = { dateUtcMillis ->
+                val baseCal = Calendar.getInstance().apply { timeInMillis = customTriggerAtMillis }
+                val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = dateUtcMillis }
+                baseCal.set(
+                    utcCal.get(Calendar.YEAR),
+                    utcCal.get(Calendar.MONTH),
+                    utcCal.get(Calendar.DAY_OF_MONTH),
+                )
+                customTriggerAtMillis = baseCal.timeInMillis
+                showDatePicker = false
+                showTimePicker = true
+            },
+            onTimePicked = { hour, minute ->
+                val cal = Calendar.getInstance().apply {
+                    timeInMillis = customTriggerAtMillis
+                    set(Calendar.HOUR_OF_DAY, hour)
+                    set(Calendar.MINUTE, minute)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                customTriggerAtMillis = cal.timeInMillis
+                useCustomDateTime = true
+                showTimePicker = false
+                when (val check = ScheduleTimeValidator.validateFutureTime(customTriggerAtMillis)) {
+                    is ScheduleValidationResult.Valid -> validationError = null
+                    is ScheduleValidationResult.Invalid -> validationError = check.message
+                }
+            },
+            onDismissDate = { showDatePicker = false },
+            onDismissTime = { showTimePicker = false },
+        )
     }
 }
 
@@ -560,6 +689,7 @@ fun ChatCustomizationAndDisappearSheet(
                             Text(
                                 text = preset.displayName,
                                 style = MaterialTheme.typography.labelMedium,
+                                color = if (preset.isDarkWallpaper) ObsidianInkPrimary else InkPrimary,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                             )
@@ -591,6 +721,7 @@ fun ChatCustomizationAndDisappearSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UnreadReminderSheet(
     onPickDelayMillis: (Long) -> Unit,
@@ -602,6 +733,11 @@ fun UnreadReminderSheet(
         "تذكير بعد ساعة" to 60 * 60_000L,
         "تذكير غداً" to 24 * 60 * 60_000L,
     )
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+    var customMillis by remember { mutableLongStateOf(System.currentTimeMillis() + 3_600_000L) }
+    var customError by remember { mutableStateOf<String?>(null) }
+
     Dialog(onDismissRequest = onDismiss) {
         FrostedGlassSurface(
             shape = RoundedCornerShape(24.dp),
@@ -609,7 +745,9 @@ fun UnreadReminderSheet(
             elevation = 14.dp,
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -625,13 +763,169 @@ fun UnreadReminderSheet(
                             onPickDelayMillis(System.currentTimeMillis() + delayMs)
                             onDismiss()
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
                     ) {
                         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(14.dp))
                     }
                 }
-                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("إلغاء") }
+                FrostedGlassSurface(
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    elevation = 1.dp,
+                    onClick = {
+                        customError = null
+                        showDatePicker = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("reminder_custom_datetime_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CalendarMonth,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = "اختيار تاريخ ووقت مخصص",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                if (!customError.isNullOrBlank()) {
+                    Text(
+                        text = customError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .defaultMinSize(minHeight = 48.dp),
+                ) { Text("إلغاء") }
             }
         }
+    }
+
+    if (showDatePicker || showTimePicker) {
+        ScheduleDateTimePickersHost(
+            initialMillis = customMillis,
+            showDatePicker = showDatePicker,
+            showTimePicker = showTimePicker,
+            onDatePicked = { dateUtcMillis ->
+                val baseCal = Calendar.getInstance().apply { timeInMillis = customMillis }
+                val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = dateUtcMillis }
+                baseCal.set(
+                    utcCal.get(Calendar.YEAR),
+                    utcCal.get(Calendar.MONTH),
+                    utcCal.get(Calendar.DAY_OF_MONTH),
+                )
+                customMillis = baseCal.timeInMillis
+                showDatePicker = false
+                showTimePicker = true
+            },
+            onTimePicked = { hour, minute ->
+                val cal = Calendar.getInstance().apply {
+                    timeInMillis = customMillis
+                    set(Calendar.HOUR_OF_DAY, hour)
+                    set(Calendar.MINUTE, minute)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                customMillis = cal.timeInMillis
+                showTimePicker = false
+                when (val check = ScheduleTimeValidator.validateFutureTime(customMillis)) {
+                    is ScheduleValidationResult.Valid -> {
+                        onPickDelayMillis(customMillis)
+                        onDismiss()
+                    }
+                    is ScheduleValidationResult.Invalid -> {
+                        customError = check.message
+                    }
+                }
+            },
+            onDismissDate = { showDatePicker = false },
+            onDismissTime = { showTimePicker = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ScheduleDateTimePickersHost(
+    initialMillis: Long,
+    showDatePicker: Boolean,
+    showTimePicker: Boolean,
+    onDatePicked: (Long) -> Unit,
+    onTimePicked: (Int, Int) -> Unit,
+    onDismissDate: () -> Unit,
+    onDismissTime: () -> Unit,
+) {
+    if (showDatePicker) {
+        val todayStartUtc = remember {
+            val nowLocal = Calendar.getInstance()
+            Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(nowLocal.get(Calendar.YEAR), nowLocal.get(Calendar.MONTH), nowLocal.get(Calendar.DAY_OF_MONTH))
+            }.timeInMillis
+        }
+        val dateState = rememberDatePickerState(
+            initialSelectedDateMillis = maxOf(initialMillis, todayStartUtc),
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis >= todayStartUtc
+            },
+        )
+        DatePickerDialog(
+            onDismissRequest = onDismissDate,
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val picked = dateState.selectedDateMillis ?: todayStartUtc
+                        onDatePicked(picked)
+                    },
+                ) { Text("التالي") }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissDate) { Text("إلغاء") }
+            },
+        ) {
+            DatePicker(state = dateState)
+        }
+    }
+
+    if (showTimePicker) {
+        val cal = remember(initialMillis) { Calendar.getInstance().apply { timeInMillis = initialMillis } }
+        val timeState = rememberTimePickerState(
+            initialHour = cal.get(Calendar.HOUR_OF_DAY),
+            initialMinute = cal.get(Calendar.MINUTE),
+            is24Hour = false,
+        )
+        AlertDialog(
+            onDismissRequest = onDismissTime,
+            title = { Text("تحديد الساعة") },
+            text = { TimePicker(state = timeState) },
+            confirmButton = {
+                TextButton(onClick = { onTimePicked(timeState.hour, timeState.minute) }) {
+                    Text("تأكيد")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissTime) {
+                    Text("إلغاء")
+                }
+            },
+        )
     }
 }

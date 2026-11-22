@@ -117,6 +117,7 @@ fun GlobalSearchScreen(
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
                 WesalHeaderContainer {
                     Column(modifier = Modifier.padding(bottom = 10.dp)) {
@@ -129,7 +130,7 @@ fun GlobalSearchScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع", modifier = Modifier.size(23.dp))
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(23.dp))
                             }
                             WesalSearchField(
                                 query = query,
@@ -146,16 +147,23 @@ fun GlobalSearchScreen(
                         ) {
                             items(SearchCategoryFilter.entries) { cat ->
                                 val selected = category == cat
-                                FrostedGlassSurface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    containerColor = if (selected) MaterialTheme.colorScheme.primary else glass.glassMedium,
-                                    elevation = if (selected) 4.dp else 0.dp,
-                                    onClick = { viewModel.selectCategory(cat) },
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(
+                                            if (selected) androidx.compose.ui.graphics.Brush.linearGradient(
+                                                listOf(glass.sentBubbleStart, glass.sentBubbleEnd)
+                                            ) else androidx.compose.ui.graphics.Brush.linearGradient(
+                                                listOf(glass.surfaceTierInner, glass.glassMedium)
+                                            )
+                                        )
+                                        .clickable { viewModel.selectCategory(cat) },
                                 ) {
                                     Text(
                                         text = cat.labelAr,
                                         style = MaterialTheme.typography.labelLarge,
                                         color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                                     )
                                 }
@@ -672,8 +680,8 @@ fun ChannelsExplorerSheet(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .background(
-                                                    if (isSubscribed) MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
-                                                    else MaterialTheme.colorScheme.primary
+                                                    if (isSubscribed) MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
+                                                    else glass.sentBubbleStart
                                                 )
                                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                                         ) {
@@ -778,7 +786,7 @@ fun CustomFoldersManagerSheet(
                         val selected = newFolderIconKey == key
                         FrostedGlassSurface(
                             shape = RoundedCornerShape(16.dp),
-                            containerColor = if (selected) MaterialTheme.colorScheme.primary else glass.glassMedium,
+                            containerColor = if (selected) glass.sentBubbleStart else glass.surfaceTierInner,
                             elevation = 0.dp,
                             onClick = { newFolderIconKey = key },
                         ) {

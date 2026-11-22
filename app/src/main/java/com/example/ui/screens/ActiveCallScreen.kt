@@ -69,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -516,33 +517,45 @@ fun ActiveCallScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
-                        modifier = Modifier.size(164.dp),
+                        modifier = Modifier.size(180.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (status == CallStatus.RINGING) {
+                        if (status == CallStatus.RINGING || status == CallStatus.ACTIVE) {
                             Box(
                                 modifier = Modifier
-                                    .size(124.dp)
+                                    .size(134.dp)
                                     .graphicsLayer {
                                         scaleX = ringScale
                                         scaleY = ringScale
-                                        alpha = ringAlpha
+                                        alpha = if (status == CallStatus.RINGING) ringAlpha else ringAlpha * 0.45f
                                     }
                                     .clip(CircleShape)
-                                    .border(3.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                                    .border(2.5.dp, glass.emeraldGlow, CircleShape)
+                                    .background(glass.emeraldGlow.copy(alpha = 0.16f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(152.dp)
+                                    .graphicsLayer {
+                                        val outerScale = 0.96f + (ringScale - 1f) * 0.65f
+                                        scaleX = outerScale
+                                        scaleY = outerScale
+                                        alpha = if (status == CallStatus.RINGING) ringAlpha * 0.55f else 0.14f
+                                    }
+                                    .clip(CircleShape)
+                                    .border(1.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f), CircleShape)
                             )
                         }
                         FrostedGlassSurface(
                             shape = CircleShape,
                             containerColor = glass.glassHigh,
                             elevation = 14.dp,
-                            modifier = Modifier.size(124.dp),
+                            modifier = Modifier.size(128.dp),
                         ) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 WesalAvatar(
                                     name = peerName,
-                                    size = 108.dp,
+                                    size = 110.dp,
                                     isGroup = isGroupCall,
                                 )
                             }
@@ -997,6 +1010,7 @@ private fun CallActionCircle(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val glass = LocalWesalColors.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier,
@@ -1005,10 +1019,25 @@ private fun CallActionCircle(
             onClick = onClick,
             modifier = Modifier
                 .size(54.dp)
+                .then(
+                    if (active) {
+                        Modifier.shadow(
+                            elevation = 8.dp,
+                            shape = CircleShape,
+                            ambientColor = glass.emeraldGlow.copy(alpha = 0.45f),
+                            spotColor = glass.emeraldGlow.copy(alpha = 0.45f),
+                        )
+                    } else Modifier
+                )
                 .clip(CircleShape)
                 .background(
-                    if (active) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                    if (active) Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
+                    else Brush.linearGradient(listOf(glass.surfaceTierInner, glass.glassMedium))
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (active) Color.White.copy(alpha = 0.28f) else glass.glassBorderSubtle,
+                    shape = CircleShape,
                 ),
         ) {
             Icon(

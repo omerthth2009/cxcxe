@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.ChatNotifMode
 import com.example.data.model.MessageReminder
+import com.example.data.model.NotificationTonePreset
 import com.example.ui.theme.AppAccentPalette
 import com.example.ui.theme.BubbleStylePreset
 import com.example.ui.theme.WallpaperPreset
@@ -37,6 +38,7 @@ class ThemePreferencesRepository(private val context: Context) {
     private val readNotificationIdsKey = stringSetPreferencesKey("read_notification_ids")
     private val aiFeaturesOptInKey = booleanPreferencesKey("ai_features_opt_in")
     private val remindersJsonKey = stringPreferencesKey("reminders_json")
+    private val notificationToneKey = stringPreferencesKey("notification_tone")
 
     val allDraftsFlow: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
         buildMap {
@@ -74,6 +76,10 @@ class ThemePreferencesRepository(private val context: Context) {
 
     val inAppSoundsEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[inAppSoundsEnabledKey] ?: true
+    }
+
+    val notificationToneFlow: Flow<NotificationTonePreset> = context.dataStore.data.map { prefs ->
+        NotificationTonePreset.fromRaw(prefs[notificationToneKey])
     }
 
     val autoBackupEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -187,6 +193,12 @@ class ThemePreferencesRepository(private val context: Context) {
     suspend fun setInAppSoundsEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[inAppSoundsEnabledKey] = enabled
+        }
+    }
+
+    suspend fun setNotificationTone(preset: NotificationTonePreset) {
+        context.dataStore.edit { prefs ->
+            prefs[notificationToneKey] = preset.name
         }
     }
 

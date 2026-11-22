@@ -4,6 +4,12 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -44,6 +50,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Mood
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
@@ -85,6 +92,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -96,6 +104,7 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.media.MediaCompressor
+import com.example.data.model.NotificationTonePreset
 import com.example.data.model.PresenceStatus
 import com.example.data.model.ProfileThemePreset
 import com.example.data.model.UiState
@@ -148,6 +157,7 @@ fun SettingsTabScreen(
     val aiFeaturesOptIn by viewModel.aiFeaturesOptIn.collectAsStateWithLifecycle()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsStateWithLifecycle()
     val inAppSoundsEnabled by viewModel.inAppSoundsEnabled.collectAsStateWithLifecycle()
+    val notificationTone by viewModel.notificationTone.collectAsStateWithLifecycle()
 
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showAdvancedProfileDialog by remember { mutableStateOf(false) }
@@ -180,7 +190,7 @@ fun SettingsTabScreen(
                 ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-        // Profile Hero Card
+        // Profile Hero Card with animated cover / theme banner & live presence badge
         FrostedGlassSurface(
             shape = RoundedCornerShape(26.dp),
             containerColor = glass.glassHigh,
@@ -191,103 +201,192 @@ fun SettingsTabScreen(
             },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val displayName = user?.displayName ?: "مستخدم وصال"
-                WesalAvatar(
-                    name = displayName,
-                    size = 72.dp,
-                    online = true,
-                    photoBase64 = user?.photoBase64,
-                )
-                Spacer(modifier = Modifier.width(16.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = displayName,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    if (!user?.username.isNullOrBlank()) {
-                        Text(
-                            text = "@${user?.username}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontWeight = FontWeight.Bold,
+            val heroTheme = remember(user?.profileTheme) { ProfileThemePreset.fromRaw(user?.profileTheme) }
+            val heroCoverBmp = remember(user?.profileCoverBase64) {
+                MediaCompressor.decodeBase64ToBitmap(user?.profileCoverBase64)
+            }
+            val heroAnim = rememberInfiniteTransition(label = "settingsProfileHeroAnim")
+            val heroShimmer by heroAnim.animateFloat(
+                initialValue = 0.08f,
+                targetValue = 0.24f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 4200, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "settingsProfileHeroShimmer",
+            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(104.dp)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    Color(heroTheme.startColorLong),
+                                    Color(heroTheme.endColorLong),
+                                )
+                            )
+                        ),
+                ) {
+                    if (heroCoverBmp != null) {
+                        Image(
+                            bitmap = heroCoverBmp.asImageBitmap(),
+                            contentDescription = "غلاف الملف الشخصي",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_profile_cover_luxury),
+                            contentDescription = "غلاف الملف الشخصي",
+                            contentScale = ContentScale.Crop,
+                            alpha = if (glass.isDark) 0.72f else 0.35f,
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = user?.about?.ifBlank { "متاح على وصال" } ?: "متاح على وصال",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color(heroTheme.startColorLong).copy(alpha = if (heroCoverBmp != null) 0.14f else 0.24f),
+                                        glass.glassHigh.copy(alpha = 0.78f),
+                                    )
+                                )
+                            ),
                     )
-                    if (!user?.email.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = user?.email.orEmpty(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(glass.emeraldGlow.copy(alpha = heroShimmer * 0.16f)),
+                    )
+                    if (user != null) {
+                        val pres = user.resolvedPresenceStatus()
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = glass.canvasBase.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, glass.glassBorderHighlight),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        ) {
+                            Text(
+                                text = buildString {
+                                    append("${pres.badgeEmoji} ${pres.labelAr}")
+                                    if (user.customStatusText.isNotBlank()) {
+                                        append(" • ${user.customStatusText}")
+                                    }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
                     }
                 }
-                val myUsername = user?.username?.takeIf { it.isNotBlank() }
-                if (myUsername != null) {
-                    IconButton(
-                        onClick = onOpenQrIdentity,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("settings_qr_button"),
-                    ) {
-                        GlassIconContainer(
-                            icon = Icons.Rounded.QrCode2,
-                            contentDescription = "بطاقة QR الخاصة بي",
-                            tint = MaterialTheme.colorScheme.primary,
-                            containerSize = 42.dp,
-                            iconSize = 21.dp,
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val displayName = user?.displayName ?: "مستخدم وصال"
+                    WesalAvatar(
+                        name = displayName,
+                        size = 72.dp,
+                        online = true,
+                        photoBase64 = user?.photoBase64,
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
                         )
+                        if (!user?.username.isNullOrBlank()) {
+                            Text(
+                                text = "@${user?.username}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = user?.about?.ifBlank { "متاح على وصال" } ?: "متاح على وصال",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (!user?.email.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = user?.email.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    val myUsername = user?.username?.takeIf { it.isNotBlank() }
+                    if (myUsername != null) {
+                        IconButton(
+                            onClick = onOpenQrIdentity,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("settings_qr_button"),
+                        ) {
+                            GlassIconContainer(
+                                icon = Icons.Rounded.QrCode2,
+                                contentDescription = "بطاقة QR الخاصة بي",
+                                tint = MaterialTheme.colorScheme.primary,
+                                containerSize = 42.dp,
+                                iconSize = 21.dp,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val shareText = "ابحث عني في $appName: @$myUsername"
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "مشاركة معرّفك على $appName"))
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("settings_share_username_button"),
+                        ) {
+                            GlassIconContainer(
+                                icon = Icons.Rounded.Share,
+                                contentDescription = "مشاركة اسم المستخدم",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                containerSize = 42.dp,
+                                iconSize = 20.dp,
+                            )
+                        }
                     }
                     IconButton(
                         onClick = {
-                            val shareText = "ابحث عني في $appName: @$myUsername"
-                            val intent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, shareText)
-                            }
-                            context.startActivity(Intent.createChooser(intent, "مشاركة معرّفك على $appName"))
+                            viewModel.resetUsernameAvailability()
+                            showEditProfileDialog = true
                         },
                         modifier = Modifier
                             .size(48.dp)
-                            .testTag("settings_share_username_button"),
+                            .testTag("edit_profile_button"),
                     ) {
                         GlassIconContainer(
-                            icon = Icons.Rounded.Share,
-                            contentDescription = "مشاركة اسم المستخدم",
-                            tint = MaterialTheme.colorScheme.secondary,
+                            icon = Icons.Rounded.Edit,
+                            contentDescription = "تعديل الملف الشخصي",
                             containerSize = 42.dp,
                             iconSize = 20.dp,
                         )
                     }
-                }
-                IconButton(
-                    onClick = {
-                        viewModel.resetUsernameAvailability()
-                        showEditProfileDialog = true
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("edit_profile_button"),
-                ) {
-                    GlassIconContainer(
-                        icon = Icons.Rounded.Edit,
-                        contentDescription = "تعديل الملف الشخصي",
-                        containerSize = 42.dp,
-                        iconSize = 20.dp,
-                    )
                 }
             }
         }
@@ -336,27 +435,30 @@ fun SettingsTabScreen(
                     ) {
                         PresenceStatus.entries.forEach { st ->
                             val sel = selectedPresence == st
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (sel) MaterialTheme.colorScheme.primary else glass.glassLow,
-                                border = BorderStroke(1.dp, if (sel) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle),
+                            Box(
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 40.dp)
                                     .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (sel) Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
+                                        else Brush.linearGradient(listOf(glass.surfaceTierInner, glass.glassLow))
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (sel) Color.White.copy(alpha = 0.28f) else glass.glassBorderSubtle,
+                                        RoundedCornerShape(14.dp),
+                                    )
                                     .clickable { selectedPresence = st }
                                     .testTag("presence_chip_${st.name}"),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Box(
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "${st.badgeEmoji} ${st.labelAr}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                    )
-                                }
+                                Text(
+                                    text = "${st.badgeEmoji} ${st.labelAr}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                )
                             }
                         }
                     }
@@ -563,6 +665,59 @@ fun SettingsTabScreen(
                         checked = inAppSoundsEnabled,
                         onCheckedChange = viewModel::setInAppSoundsEnabled,
                     )
+                }
+
+                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "نغمة التنبيهات (معاينة فورية)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    NotificationTonePreset.entries.forEach { preset ->
+                        val selected = notificationTone == preset
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (selected) Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
+                                    else Brush.linearGradient(listOf(glass.surfaceTierInner, glass.glassLow))
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) Color.White.copy(alpha = 0.28f) else glass.glassBorderSubtle,
+                                    RoundedCornerShape(14.dp),
+                                )
+                                .clickable { viewModel.setNotificationTone(preset, context) }
+                                .testTag("tone_chip_${preset.name}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = preset.labelAr,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
                 }
             }
         }

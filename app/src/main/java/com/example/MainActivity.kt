@@ -91,8 +91,8 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         extractLaunchTarget(intent, nonce = 1)?.let { launchTargetState = it }
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         setContent {
             val target = launchTargetState
@@ -189,10 +189,10 @@ fun WesalRootApp(
         ThemePreferencesRepository(context.applicationContext)
     }
     val wallpaperPreset by themePreferencesRepository.wallpaperPresetFlow.collectAsStateWithLifecycle(
-        initialValue = WallpaperPreset.AURORA_LAVENDER
+        initialValue = WallpaperPreset.OBSIDIAN_EMERALD
     )
     val accentPalette by themePreferencesRepository.accentPaletteFlow.collectAsStateWithLifecycle(
-        initialValue = AppAccentPalette.EMERALD_PEARL
+        initialValue = AppAccentPalette.SOFT_DARK_GLASS
     )
     val bubbleStyle by themePreferencesRepository.bubbleStyleFlow.collectAsStateWithLifecycle(
         initialValue = BubbleStylePreset.GLASS_PILL
@@ -200,6 +200,21 @@ fun WesalRootApp(
     val fontScale by themePreferencesRepository.fontScaleFlow.collectAsStateWithLifecycle(
         initialValue = 1f
     )
+
+    val activity = context as? ComponentActivity
+    LaunchedEffect(accentPalette.isDark, activity) {
+        activity?.let { act ->
+            val barStyle = if (accentPalette.isDark) {
+                SystemBarStyle.dark(Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            }
+            act.enableEdgeToEdge(
+                statusBarStyle = barStyle,
+                navigationBarStyle = barStyle,
+            )
+        }
+    }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         WesalTheme(

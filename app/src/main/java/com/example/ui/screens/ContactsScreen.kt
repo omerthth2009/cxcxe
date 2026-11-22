@@ -204,6 +204,7 @@ fun ContactsScreen(
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
         ) { innerPadding ->
             Column(
                 modifier = Modifier

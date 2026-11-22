@@ -44,9 +44,11 @@ import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,6 +85,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import com.example.data.media.MediaCompressor
 import com.example.ui.theme.AvatarPalette
 import com.example.ui.theme.LocalWesalColors
@@ -104,52 +108,72 @@ fun AuroraGlassBackground(
         modifier = modifier
             .fillMaxSize()
             .drawWithCache {
-                val bgBrush = Brush.verticalGradient(
-                    colors = listOf(
-                        glass.canvasBase,
-                        glass.wallpaperPreset.primaryTint.copy(alpha = 0.36f),
-                        glass.wallpaperPreset.secondaryTint.copy(alpha = 0.24f),
-                        glass.canvasBase,
+                val bgBrush = if (glass.isDark) {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            glass.canvasBase,
+                            glass.canvasSecondary,
+                            glass.wallpaperPreset.primaryTint.copy(alpha = 0.28f),
+                            glass.canvasBase,
+                        )
                     )
-                )
-                val c1 = Offset(size.width * 0.88f, size.height * 0.08f)
-                val r1 = (size.width * 0.62f).coerceAtLeast(1f)
+                } else {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            glass.canvasBase,
+                            glass.wallpaperPreset.primaryTint.copy(alpha = 0.36f),
+                            glass.wallpaperPreset.secondaryTint.copy(alpha = 0.24f),
+                            glass.canvasBase,
+                        )
+                    )
+                }
+                val c1 = Offset(size.width * 0.86f, size.height * 0.08f)
+                val r1 = (size.width * 0.72f).coerceAtLeast(1f)
                 val orb1Brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.0f to glass.orbViolet.copy(alpha = 0.36f),
-                        0.45f to glass.orbViolet.copy(alpha = 0.14f),
+                        0.0f to glass.orbViolet.copy(alpha = if (glass.isDark) 0.26f else 0.36f),
+                        0.48f to glass.orbViolet.copy(alpha = if (glass.isDark) 0.09f else 0.14f),
                         1.0f to Color.Transparent,
                     ),
                     center = c1,
                     radius = r1,
                 )
-                val c2 = Offset(size.width * 0.10f, size.height * 0.36f)
-                val r2 = (size.width * 0.58f).coerceAtLeast(1f)
+                val c2 = Offset(size.width * 0.12f, size.height * 0.38f)
+                val r2 = (size.width * 0.66f).coerceAtLeast(1f)
                 val orb2Brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.0f to glass.orbBlue.copy(alpha = 0.34f),
-                        0.45f to glass.orbBlue.copy(alpha = 0.12f),
+                        0.0f to glass.orbBlue.copy(alpha = if (glass.isDark) 0.22f else 0.34f),
+                        0.48f to glass.orbBlue.copy(alpha = if (glass.isDark) 0.08f else 0.12f),
                         1.0f to Color.Transparent,
                     ),
                     center = c2,
                     radius = r2,
                 )
-                val c3 = Offset(size.width * 0.76f, size.height * 0.84f)
-                val r3 = (size.width * 0.58f).coerceAtLeast(1f)
+                val c3 = Offset(size.width * 0.78f, size.height * 0.86f)
+                val r3 = (size.width * 0.68f).coerceAtLeast(1f)
                 val orb3Brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.0f to glass.orbIndigo.copy(alpha = 0.30f),
-                        0.45f to glass.orbIndigo.copy(alpha = 0.10f),
+                        0.0f to glass.orbIndigo.copy(alpha = if (glass.isDark) 0.20f else 0.30f),
+                        0.48f to glass.orbIndigo.copy(alpha = if (glass.isDark) 0.07f else 0.10f),
                         1.0f to Color.Transparent,
                     ),
                     center = c3,
                     radius = r3,
+                )
+                val topSheenBrush = Brush.linearGradient(
+                    colors = listOf(
+                        glass.emeraldGlow.copy(alpha = if (glass.isDark) 0.06f else 0.04f),
+                        Color.Transparent,
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(size.width * 0.75f, size.height * 0.35f),
                 )
                 onDrawBehind {
                     drawRect(brush = bgBrush)
                     drawCircle(brush = orb1Brush, radius = r1, center = c1)
                     drawCircle(brush = orb2Brush, radius = r2, center = c2)
                     drawCircle(brush = orb3Brush, radius = r3, center = c3)
+                    drawRect(brush = topSheenBrush)
                 }
             },
         content = content,
@@ -159,7 +183,7 @@ fun AuroraGlassBackground(
 @Composable
 fun FrostedGlassSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(22.dp),
+    shape: Shape = RoundedCornerShape(24.dp),
     containerColor: Color = LocalWesalColors.current.glassHigh,
     borderHighlight: Boolean = true,
     elevation: Dp = 8.dp,
@@ -167,15 +191,16 @@ fun FrostedGlassSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val glass = LocalWesalColors.current
-    val borderBrush = remember(glass.glassBorderHighlight, glass.glassBorderSubtle) {
+    val borderBrush = remember(glass.glassBorderHighlight, glass.glassBorderBottom, glass.glassBorderSubtle) {
         Brush.verticalGradient(
             colors = listOf(
                 glass.glassBorderHighlight,
                 glass.glassBorderSubtle,
+                glass.glassBorderBottom,
             )
         )
     }
-    val cappedElevation = if (elevation >= 6.dp) elevation.coerceAtMost(4.dp) else 0.dp
+    val cappedElevation = if (elevation >= 4.dp) elevation.coerceAtMost(8.dp) else 0.dp
     val baseMod = modifier
         .then(
             if (cappedElevation > 0.dp) {
@@ -183,6 +208,8 @@ fun FrostedGlassSurface(
                     elevation = cappedElevation,
                     shape = shape,
                     clip = false,
+                    ambientColor = if (glass.isDark) glass.emeraldGlow.copy(alpha = 0.20f) else glass.glassShadow,
+                    spotColor = if (glass.isDark) glass.emeraldGlow.copy(alpha = 0.24f) else glass.glassShadow,
                 )
             } else {
                 Modifier
@@ -191,19 +218,21 @@ fun FrostedGlassSurface(
         .clip(shape)
         .background(containerColor)
         .then(
-            if (borderHighlight) Modifier.border(BorderStroke(1.dp, borderBrush), shape)
-            else Modifier.border(BorderStroke(0.8.dp, glass.glassBorderSubtle), shape)
+            if (borderHighlight) Modifier.border(BorderStroke(1.1.dp, borderBrush), shape)
+            else Modifier.border(BorderStroke(0.85.dp, glass.glassBorderSubtle), shape)
         )
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
 
-    Box(modifier = baseMod, content = content)
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        Box(modifier = baseMod, content = content)
+    }
 }
 
 @Composable
 fun GlassIconContainer(
     icon: ImageVector,
     tint: Color = MaterialTheme.colorScheme.primary,
-    backgroundColor: Color = tint.copy(alpha = 0.13f),
+    backgroundColor: Color = tint.copy(alpha = 0.16f),
     containerSize: Dp = 44.dp,
     iconSize: Dp = 22.dp,
     shape: Shape = RoundedCornerShape(14.dp),
@@ -214,7 +243,15 @@ fun GlassIconContainer(
         modifier = modifier
             .size(containerSize)
             .clip(shape)
-            .background(backgroundColor),
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        backgroundColor,
+                        tint.copy(alpha = 0.08f),
+                    )
+                )
+            )
+            .border(0.9.dp, tint.copy(alpha = 0.32f), shape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -240,8 +277,8 @@ fun GlassGradientButton(
     } else {
         Brush.linearGradient(
             listOf(
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.20f),
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f),
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f),
             )
         )
     }
@@ -255,12 +292,27 @@ fun GlassGradientButton(
             containerColor = Color.Transparent,
             contentColor = Color.White,
             disabledContainerColor = Color.Transparent,
-            disabledContentColor = Color.White.copy(alpha = 0.7f),
+            disabledContentColor = Color.White.copy(alpha = 0.65f),
         ),
         modifier = modifier
             .height(52.dp)
+            .then(
+                if (enabled) {
+                    Modifier.shadow(
+                        elevation = 10.dp,
+                        shape = RoundedCornerShape(18.dp),
+                        ambientColor = glass.emeraldGlow.copy(alpha = 0.45f),
+                        spotColor = glass.emeraldGlow.copy(alpha = 0.45f),
+                    )
+                } else Modifier
+            )
             .clip(RoundedCornerShape(18.dp))
-            .background(gradient),
+            .background(gradient)
+            .border(
+                width = 1.dp,
+                color = if (enabled) Color.White.copy(alpha = 0.28f) else glass.glassBorderSubtle,
+                shape = RoundedCornerShape(18.dp),
+            ),
     ) {
         if (icon != null) {
             Icon(
@@ -273,7 +325,7 @@ fun GlassGradientButton(
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
         )
     }
 }
@@ -298,13 +350,13 @@ fun FloatingGlassBottomDock(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         FrostedGlassSurface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(30.dp),
             containerColor = glass.glassHigh,
-            elevation = 14.dp,
+            elevation = 12.dp,
             modifier = Modifier
                 .widthIn(max = 580.dp)
                 .fillMaxWidth(),
@@ -342,8 +394,13 @@ fun GlassNavDockItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val glass = LocalWesalColors.current
     val bgColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = if (glass.isDark) 0.18f else 0.14f)
+        } else {
+            Color.Transparent
+        },
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "dockBg",
     )
@@ -353,7 +410,7 @@ fun GlassNavDockItem(
         label = "dockTint",
     )
     val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.07f else 1f,
+        targetValue = if (selected) 1.09f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "dockScale",
     )
@@ -361,13 +418,27 @@ fun GlassNavDockItem(
     Column(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(bgColor)
+            .then(
+                if (selected) Modifier.border(
+                    width = 0.9.dp,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
+                    shape = RoundedCornerShape(22.dp),
+                ) else Modifier
+            )
             .clickable(onClick = onClick)
-            .padding(vertical = 7.dp, horizontal = 2.dp),
+            .padding(vertical = 6.dp, horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        Box(
+            modifier = Modifier
+                .width(if (selected) 18.dp else 0.dp)
+                .height(2.5.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent),
+        )
         Box(
             modifier = Modifier.height(26.dp),
             contentAlignment = Alignment.Center,
@@ -392,7 +463,7 @@ fun GlassNavDockItem(
                         .height(17.dp)
                         .clip(RoundedCornerShape(9.dp))
                         .background(MaterialTheme.colorScheme.primary)
-                        .border(1.5.dp, Color.White, RoundedCornerShape(9.dp))
+                        .border(1.5.dp, glass.canvasBase, RoundedCornerShape(9.dp))
                         .padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -586,78 +657,107 @@ fun ChatAuroraWallpaper(
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalWesalColors.current
-    val patternColor = MaterialTheme.colorScheme.primary.copy(alpha = preset.patternAlpha * 0.25f)
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .drawWithCache {
-                val bgBrush = Brush.linearGradient(
-                    colors = listOf(
-                        glass.canvasBase,
-                        preset.primaryTint.copy(alpha = 0.52f),
-                        preset.secondaryTint.copy(alpha = 0.58f),
-                        glass.canvasBase,
-                    ),
-                    start = Offset.Zero,
-                    end = Offset(size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f)),
-                )
-                val step = 68.dp.toPx()
-                val stroke = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round)
-                val path = Path().apply {
-                    val circleR = 6.dp.toPx()
-                    val halfRectW = 7.dp.toPx()
-                    val halfRectH = 5.dp.toPx()
-                    val rectRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
-                    val crossR = 5.5.dp.toPx()
-                    val arcW = 16.dp.toPx()
-                    val arcH = 10.dp.toPx()
-                    val arcHalfW = 8.dp.toPx()
-                    val arcHalfH = 5.dp.toPx()
-                    var row = 0
-                    var y = step / 2f
-                    while (y < size.height + step) {
-                        var x = if (row % 2 == 0) 0f else step / 2f
-                        while (x < size.width + step) {
-                            when ((row + (x / step).toInt()) % 4) {
-                                0 -> addOval(Rect(x - circleR, y - circleR, x + circleR, y + circleR))
-                                1 -> addRoundRect(
-                                    RoundRect(
-                                        left = x - halfRectW,
-                                        top = y - halfRectH,
-                                        right = x + halfRectW,
-                                        bottom = y + halfRectH,
-                                        cornerRadius = rectRadius,
+    val useDarkTexture = glass.isDark || preset.isDarkWallpaper
+    val patternColor = if (useDarkTexture) {
+        MaterialTheme.colorScheme.primary.copy(alpha = preset.patternAlpha * 0.16f)
+    } else {
+        MaterialTheme.colorScheme.primary.copy(alpha = preset.patternAlpha * 0.25f)
+    }
+    Box(modifier = modifier.fillMaxSize()) {
+        if (useDarkTexture) {
+            Image(
+                painter = painterResource(id = R.drawable.img_nocturnal_wallpaper),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.14f,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val bgBrush = if (useDarkTexture) {
+                        Brush.linearGradient(
+                            colors = listOf(
+                                glass.canvasBase.copy(alpha = 0.94f),
+                                preset.primaryTint.copy(alpha = 0.80f),
+                                preset.secondaryTint.copy(alpha = 0.76f),
+                                glass.canvasBase.copy(alpha = 0.94f),
+                            ),
+                            start = Offset.Zero,
+                            end = Offset(size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f)),
+                        )
+                    } else {
+                        Brush.linearGradient(
+                            colors = listOf(
+                                glass.canvasBase,
+                                preset.primaryTint.copy(alpha = 0.52f),
+                                preset.secondaryTint.copy(alpha = 0.58f),
+                                glass.canvasBase,
+                            ),
+                            start = Offset.Zero,
+                            end = Offset(size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f)),
+                        )
+                    }
+                    val step = 68.dp.toPx()
+                    val stroke = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round)
+                    val path = Path().apply {
+                        val circleR = 6.dp.toPx()
+                        val halfRectW = 7.dp.toPx()
+                        val halfRectH = 5.dp.toPx()
+                        val rectRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                        val crossR = 5.5.dp.toPx()
+                        val arcW = 16.dp.toPx()
+                        val arcH = 10.dp.toPx()
+                        val arcHalfW = 8.dp.toPx()
+                        val arcHalfH = 5.dp.toPx()
+                        var row = 0
+                        var y = step / 2f
+                        while (y < size.height + step) {
+                            var x = if (row % 2 == 0) 0f else step / 2f
+                            while (x < size.width + step) {
+                                when ((row + (x / step).toInt()) % 4) {
+                                    0 -> addOval(Rect(x - circleR, y - circleR, x + circleR, y + circleR))
+                                    1 -> addRoundRect(
+                                        RoundRect(
+                                            left = x - halfRectW,
+                                            top = y - halfRectH,
+                                            right = x + halfRectW,
+                                            bottom = y + halfRectH,
+                                            cornerRadius = rectRadius,
+                                        )
                                     )
-                                )
-                                2 -> {
-                                    moveTo(x - crossR, y)
-                                    lineTo(x + crossR, y)
-                                    moveTo(x, y - crossR)
-                                    lineTo(x, y + crossR)
+                                    2 -> {
+                                        moveTo(x - crossR, y)
+                                        lineTo(x + crossR, y)
+                                        moveTo(x, y - crossR)
+                                        lineTo(x, y + crossR)
+                                    }
+                                    else -> addArc(
+                                        oval = Rect(
+                                            left = x - arcHalfW,
+                                            top = y - arcHalfH,
+                                            right = x - arcHalfW + arcW,
+                                            bottom = y - arcHalfH + arcH,
+                                        ),
+                                        startAngleDegrees = 20f,
+                                        sweepAngleDegrees = 140f,
+                                    )
                                 }
-                                else -> addArc(
-                                    oval = Rect(
-                                        left = x - arcHalfW,
-                                        top = y - arcHalfH,
-                                        right = x - arcHalfW + arcW,
-                                        bottom = y - arcHalfH + arcH,
-                                    ),
-                                    startAngleDegrees = 20f,
-                                    sweepAngleDegrees = 140f,
-                                )
+                                x += step
                             }
-                            x += step
+                            y += step
+                            row++
                         }
-                        y += step
-                        row++
+                    }
+                    onDrawBehind {
+                        drawRect(brush = bgBrush)
+                        drawPath(path = path, color = patternColor, style = stroke)
                     }
                 }
-                onDrawBehind {
-                    drawRect(brush = bgBrush)
-                    drawPath(path = path, color = patternColor, style = stroke)
-                }
-            }
-    )
+        )
+    }
 }
 
 @Composable
@@ -701,10 +801,21 @@ fun WaveformBars(
     activeColor: Color,
     inactiveColor: Color,
     modifier: Modifier = Modifier,
+    isPlaying: Boolean = false,
     onSeek: ((Float) -> Unit)? = null,
 ) {
     val bars = if (amplitudes.isEmpty()) List(26) { idx -> 25L + ((idx * 19) % 55) } else amplitudes
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val pulseTransition = rememberInfiniteTransition(label = "waveformPulse")
+    val wavePhase by pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.2831855f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "wavePhase",
+    )
     val seekModifier = if (onSeek != null) {
         Modifier
             .pointerInput(onSeek, isRtl) {
@@ -734,8 +845,15 @@ fun WaveformBars(
     ) {
         bars.forEachIndexed { index, amp ->
             val fraction = (index + 1).toFloat() / bars.size.toFloat()
-            val color = if (fraction <= progress) activeColor else inactiveColor
-            val barHeight = (5f + (amp.coerceIn(10L, 100L) / 100f) * 21f).dp
+            val isActive = fraction <= progress
+            val color = if (isActive) activeColor else inactiveColor
+            val baseHeight = 5f + (amp.coerceIn(10L, 100L) / 100f) * 21f
+            val animatedDelta = if (isPlaying) {
+                (kotlin.math.sin((wavePhase + index * 0.55f).toDouble()).toFloat() * 3.5f)
+            } else {
+                0f
+            }
+            val barHeight = (baseHeight + animatedDelta).coerceIn(4f, 28f).dp
             Box(
                 modifier = Modifier
                     .weight(1f)

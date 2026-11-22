@@ -71,6 +71,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -97,6 +100,7 @@ import com.example.data.media.VoiceNoteManager
 import com.example.data.model.CallRecord
 import com.example.data.model.CallType
 import com.example.data.model.ChatType
+import com.example.data.model.NotificationTonePreset
 import com.example.data.model.UsernameLookupState
 import com.example.data.notifications.WesalNotificationHelper
 import com.example.data.preferences.ThemePreferencesRepository
@@ -255,6 +259,7 @@ fun MainAppNavHost(
     )
 
     val notificationsEnabled by themePreferencesRepository.notificationsEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
+    val notificationTone by themePreferencesRepository.notificationToneFlow.collectAsStateWithLifecycle(initialValue = NotificationTonePreset.SYSTEM_DEFAULT)
     val directoryMap by homeVm.directoryMap.collectAsStateWithLifecycle()
     val allChats by homeVm.allChats.collectAsStateWithLifecycle()
     val incomingCall by homeVm.incomingRingingCall.collectAsStateWithLifecycle()
@@ -432,6 +437,7 @@ fun MainAppNavHost(
                     title = chat.displayTitle(currentUserId, directoryMap),
                     body = chat.lastMessageText.ifBlank { "رسالة جديدة" },
                     chatId = chat.id,
+                    tonePreset = notificationTone,
                 )
             } else if (ts > prevTs) {
                 lastNotifiedChatMillis[chat.id] = ts
@@ -975,6 +981,7 @@ private fun HomeTabsShell(
                         .fillMaxSize(),
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     containerColor = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     bottomBar = {
                         if (!useRail) {
@@ -994,13 +1001,25 @@ private fun HomeTabsShell(
                             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
                             label = "shellFab",
                         ) { tab ->
+                            val fabShape = RoundedCornerShape(20.dp)
+                            val fabModifier = Modifier
+                                .shadow(
+                                    elevation = 12.dp,
+                                    shape = fabShape,
+                                    ambientColor = glass.emeraldGlow.copy(alpha = 0.55f),
+                                    spotColor = glass.emeraldGlow.copy(alpha = 0.55f),
+                                )
+                                .clip(fabShape)
+                                .background(Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd)))
+                                .border(1.1.dp, Color.White.copy(alpha = 0.34f), fabShape)
+
                             when (tab) {
                                 0 -> FloatingActionButton(
                                     onClick = onOpenContacts,
-                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    containerColor = Color.Transparent,
                                     contentColor = Color.White,
-                                    shape = CircleShape,
-                                    modifier = Modifier.testTag("new_chat_fab"),
+                                    shape = fabShape,
+                                    modifier = fabModifier.testTag("new_chat_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AddComment,
@@ -1011,10 +1030,10 @@ private fun HomeTabsShell(
 
                                 1 -> FloatingActionButton(
                                     onClick = { photoStatusTrigger++ },
-                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    containerColor = Color.Transparent,
                                     contentColor = Color.White,
-                                    shape = CircleShape,
-                                    modifier = Modifier.testTag("add_photo_status_fab"),
+                                    shape = fabShape,
+                                    modifier = fabModifier.testTag("add_photo_status_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.CameraAlt,
@@ -1025,10 +1044,10 @@ private fun HomeTabsShell(
 
                                 2 -> FloatingActionButton(
                                     onClick = { createCommunityTrigger++ },
-                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    containerColor = Color.Transparent,
                                     contentColor = Color.White,
-                                    shape = CircleShape,
-                                    modifier = Modifier.testTag("new_community_fab"),
+                                    shape = fabShape,
+                                    modifier = fabModifier.testTag("new_community_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.GroupAdd,
@@ -1039,10 +1058,10 @@ private fun HomeTabsShell(
 
                                 3 -> FloatingActionButton(
                                     onClick = { newCallTrigger++ },
-                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    containerColor = Color.Transparent,
                                     contentColor = Color.White,
-                                    shape = CircleShape,
-                                    modifier = Modifier.testTag("new_call_fab"),
+                                    shape = fabShape,
+                                    modifier = fabModifier.testTag("new_call_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AddIcCall,
@@ -1182,9 +1201,9 @@ private fun IncomingCallGlassBanner(
 ) {
     val glass = LocalWesalColors.current
     FrostedGlassSurface(
-        shape = RoundedCornerShape(20.dp),
-        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-        elevation = 4.dp,
+        shape = RoundedCornerShape(22.dp),
+        containerColor = glass.glassHigh,
+        elevation = 12.dp,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp),

@@ -8,6 +8,7 @@ import com.example.data.ai.SmartAiRepository
 import com.example.data.ai.SmartThreadToolsResult
 import com.example.data.firestore.extractRootFirestoreMessage
 import com.example.data.media.MediaCompressor
+import com.example.data.media.WesalSoundPlayer
 import com.example.data.model.AuthorStatusGroup
 import com.example.data.model.BackupRecord
 import com.example.data.model.CallPeerSignal
@@ -25,7 +26,9 @@ import com.example.data.model.GroupActivityType
 import com.example.data.model.InChatSearchFilter
 import com.example.data.model.Message
 import com.example.data.model.MessageReminder
+import com.example.data.model.MessageTranslationUiState
 import com.example.data.model.MessageType
+import com.example.data.model.NotificationTonePreset
 import com.example.data.model.OutboxMessage
 import com.example.data.model.PresenceStatus
 import com.example.data.model.PrivateUser
@@ -41,6 +44,7 @@ import com.example.data.model.UsernameLookupState
 import com.example.data.model.UsernamePolicy
 import com.example.data.model.UsernameValidationResult
 import com.example.data.model.VisibilityLevel
+import com.example.data.model.VoiceTranscriptUiState
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.CallRepository
@@ -710,12 +714,12 @@ class ChatRoomViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
     val globalWallpaperPreset: StateFlow<WallpaperPreset> = (themePreferencesRepository?.wallpaperPresetFlow
-        ?: flowOf(WallpaperPreset.AURORA_LAVENDER))
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), WallpaperPreset.AURORA_LAVENDER)
+        ?: flowOf(WallpaperPreset.OBSIDIAN_EMERALD))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), WallpaperPreset.OBSIDIAN_EMERALD)
 
     val globalAccentPalette: StateFlow<AppAccentPalette> = (themePreferencesRepository?.accentPaletteFlow
-        ?: flowOf(AppAccentPalette.EMERALD_PEARL))
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppAccentPalette.EMERALD_PEARL)
+        ?: flowOf(AppAccentPalette.SOFT_DARK_GLASS))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppAccentPalette.SOFT_DARK_GLASS)
 
     val bubbleStyle: StateFlow<BubbleStylePreset> = (themePreferencesRepository?.bubbleStyleFlow
         ?: flowOf(BubbleStylePreset.GLASS_PILL))
@@ -759,13 +763,28 @@ class ChatRoomViewModel(
         ?: flowOf(false))
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
-    private val _translationState = MutableStateFlow<UiState<String>?>(null)
-    val translationState: StateFlow<UiState<String>?> = _translationState.asStateFlow()
+    val inAppSoundsEnabled: StateFlow<Boolean> = (themePreferencesRepository?.inAppSoundsEnabledFlow
+        ?: flowOf(true))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+    val notificationTone: StateFlow<NotificationTonePreset> = (themePreferencesRepository?.notificationToneFlow
+        ?: flowOf(NotificationTonePreset.SYSTEM_DEFAULT))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), NotificationTonePreset.SYSTEM_DEFAULT)
+
+    private val _messageTranslations = MutableStateFlow<Map<String, MessageTranslationUiState>>(emptyMap())
+    val messageTranslations: StateFlow<Map<String, MessageTranslationUiState>> = _messageTranslations.asStateFlow()
+
+    private val _voiceTranscripts = MutableStateFlow<Map<String, VoiceTranscriptUiState>>(emptyMap())
+    val voiceTranscripts: StateFlow<Map<String, VoiceTranscriptUiState>> = _voiceTranscripts.asStateFlow()
 
     private val _smartToolsState = MutableStateFlow<UiState<SmartThreadToolsResult>?>(null)
     val smartToolsState: StateFlow<UiState<SmartThreadToolsResult>?> = _smartToolsState.asStateFlow()
 
-    fun translateMessage(text: String, targetLanguageAr: String) {
+    fun translateMessageForBubble(
+        messageId: String,
+        originalText: String,
+        targetLanguageAr: String,
+    ) {
         if (!aiFeaturesOptIn.value) {
             viewModelScope.launch {
                 _events.emit("يرجى تفعيل الأدوات الذكية من الإعدادات أولاً")
@@ -773,19 +792,69 @@ class ChatRoomViewModel(
             return
         }
         viewModelScope.launch {
-            _translationState.value = UiState.Loading
+            _messageTranslations.update { current ->
+                current + (messageId to MessageTranslationUiState(
+                    targetLang = targetLanguageAr,
+                    translatedText = current[messageId]?.translatedText.orEmpty(),
+                    isLoading = true,
+                    error = null,
+                ))
+            }
             runCatching {
-                smartAiRepository.translateMessage(text, targetLanguageAr)
+                smartAiRepository.translateMessage(originalText, targetLanguageAr)
             }.onSuccess { translated ->
-                _translationState.value = UiState.Success(translated)
+                _messageTranslations.update { current ->
+                    current + (messageId to MessageTranslationUiState(
+                        targetLang = targetLanguageAr,
+                        translatedText = translated,
+                        isLoading = false,
+                        error = null,
+                    ))
+                }
             }.onFailure { err ->
-                _translationState.value = UiState.Error(err.localizedMessage ?: "تعذر إتمام الترجمة الذكية.")
+                val errMsg = err.localizedMessage ?: "تعذر إتمام الترجمة الذكية."
+                _messageTranslations.update { current ->
+                    current + (messageId to MessageTranslationUiState(
+                        targetLang = targetLanguageAr,
+                        translatedText = current[messageId]?.translatedText.orEmpty(),
+                        isLoading = false,
+                        error = errMsg,
+                    ))
+                }
             }
         }
     }
 
-    fun clearTranslationState() {
-        _translationState.value = null
+    fun dismissMessageTranslation(messageId: String) {
+        _messageTranslations.update { it - messageId }
+    }
+
+    fun transcribeVoiceMessage(messageId: String, base64Audio: String) {
+        if (!aiFeaturesOptIn.value) {
+            viewModelScope.launch {
+                _events.emit("يرجى تفعيل الأدوات الذكية من الإعدادات أولاً لتفريغ الصوت")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _voiceTranscripts.update { current ->
+                current + (messageId to VoiceTranscriptUiState(isLoading = true))
+            }
+            runCatching {
+                smartAiRepository.transcribeAudioNote(base64Audio)
+            }.onSuccess { text ->
+                _voiceTranscripts.update { current ->
+                    current + (messageId to VoiceTranscriptUiState(transcript = text, isLoading = false))
+                }
+            }.onFailure { err ->
+                _voiceTranscripts.update { current ->
+                    current + (messageId to VoiceTranscriptUiState(
+                        isLoading = false,
+                        error = err.localizedMessage ?: "تعذر تفريغ الرسالة الصوتية.",
+                    ))
+                }
+            }
+        }
     }
 
     fun runSmartThreadTools(messages: List<Message>) {
@@ -807,8 +876,35 @@ class ChatRoomViewModel(
         }
     }
 
+    fun summarizeSingleMessage(text: String) {
+        if (!aiFeaturesOptIn.value) {
+            viewModelScope.launch {
+                _events.emit("يرجى تفعيل الأدوات الذكية من الإعدادات أولاً")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _smartToolsState.value = UiState.Loading
+            runCatching {
+                smartAiRepository.summarizeSingleMessage(text)
+            }.onSuccess { result ->
+                _smartToolsState.value = UiState.Success(result)
+            }.onFailure { err ->
+                _smartToolsState.value = UiState.Error(err.localizedMessage ?: "تعذر تلخيص الرسالة.")
+            }
+        }
+    }
+
     fun clearSmartToolsState() {
         _smartToolsState.value = null
+    }
+
+    fun playIncomingSoundCue() {
+        WesalSoundPlayer.playReceiveCue(
+            enabled = inAppSoundsEnabled.value,
+            tone = notificationTone.value,
+            context = appContext,
+        )
     }
 
     fun loadOlderMessages() {
@@ -1071,6 +1167,10 @@ class ChatRoomViewModel(
 
     fun toggleReaction(message: Message, emoji: String) {
         if (message.deleted) return
+        WesalSoundPlayer.playReactionCue(
+            enabled = inAppSoundsEnabled.value,
+            tone = notificationTone.value,
+        )
         viewModelScope.launch {
             chatRepository.toggleReaction(chatId, message.id, message.reactions, emoji)
                 .onFailure { err -> _events.emit(err.localizedMessage ?: "تعذر إضافة التفاعل") }
@@ -1388,6 +1488,10 @@ class ChatRoomViewModel(
 
         // Schedule durable WorkManager delivery before attempting fast dispatch so process death never drops the message.
         appContext?.let { ctx -> MessageOutboxScheduler.enqueueFlush(ctx, outbox.id) }
+        WesalSoundPlayer.playSendCue(
+            enabled = inAppSoundsEnabled.value,
+            tone = notificationTone.value,
+        )
 
         if (clearReplyAndDraftOnQueue) {
             _replyingTo.value = null
@@ -2556,10 +2660,10 @@ class SettingsViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val wallpaperPreset: StateFlow<WallpaperPreset> = themePreferencesRepository.wallpaperPresetFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), WallpaperPreset.AURORA_LAVENDER)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), WallpaperPreset.OBSIDIAN_EMERALD)
 
     val accentPalette: StateFlow<AppAccentPalette> = themePreferencesRepository.accentPaletteFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppAccentPalette.EMERALD_PEARL)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppAccentPalette.SOFT_DARK_GLASS)
 
     val bubbleStyle: StateFlow<BubbleStylePreset> = themePreferencesRepository.bubbleStyleFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), BubbleStylePreset.GLASS_PILL)
@@ -2575,6 +2679,9 @@ class SettingsViewModel(
 
     val inAppSoundsEnabled: StateFlow<Boolean> = themePreferencesRepository.inAppSoundsEnabledFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+    val notificationTone: StateFlow<NotificationTonePreset> = themePreferencesRepository.notificationToneFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), NotificationTonePreset.SYSTEM_DEFAULT)
 
     val autoBackupEnabled: StateFlow<Boolean> = themePreferencesRepository.autoBackupEnabledFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
@@ -2760,6 +2867,14 @@ class SettingsViewModel(
     fun setInAppSoundsEnabled(enabled: Boolean) {
         viewModelScope.launch {
             themePreferencesRepository.setInAppSoundsEnabled(enabled)
+        }
+    }
+
+    fun setNotificationTone(preset: NotificationTonePreset, context: Context? = null) {
+        viewModelScope.launch {
+            themePreferencesRepository.setNotificationTone(preset)
+            WesalSoundPlayer.previewTone(context, preset)
+            _events.emit("نغمة التنبيه المختارة: ${preset.labelAr}")
         }
     }
 

@@ -13,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -313,8 +314,12 @@ fun StatusTabScreen(
                                                 .align(Alignment.BottomEnd)
                                                 .size(24.dp)
                                                 .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primary)
-                                                .border(2.dp, Color.White, CircleShape)
+                                                .background(
+                                                    Brush.linearGradient(
+                                                        listOf(glass.sentBubbleStart, glass.sentBubbleEnd)
+                                                    )
+                                                )
+                                                .border(2.dp, glass.canvasBase, CircleShape)
                                                 .clickable { showCreatePickerSheet = true },
                                             contentAlignment = Alignment.Center,
                                         ) {
@@ -1537,8 +1542,10 @@ fun StatusStoryViewerDialog(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                        modifier = Modifier.weight(1f),
+                        color = glass.surfaceTierInner,
+                        modifier = Modifier
+                            .weight(1f)
+                            .border(1.dp, glass.glassBorderSubtle, RoundedCornerShape(16.dp)),
                     ) {
                         Column(
                             modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
@@ -1550,8 +1557,10 @@ fun StatusStoryViewerDialog(
                     }
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f),
-                        modifier = Modifier.weight(1f),
+                        color = glass.surfaceTierInner,
+                        modifier = Modifier
+                            .weight(1f)
+                            .border(1.dp, glass.glassBorderSubtle, RoundedCornerShape(16.dp)),
                     ) {
                         Column(
                             modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
@@ -1563,8 +1572,10 @@ fun StatusStoryViewerDialog(
                     }
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f),
-                        modifier = Modifier.weight(1f),
+                        color = glass.surfaceTierInner,
+                        modifier = Modifier
+                            .weight(1f)
+                            .border(1.dp, glass.glassBorderSubtle, RoundedCornerShape(16.dp)),
                     ) {
                         Column(
                             modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
@@ -1581,7 +1592,7 @@ fun StatusStoryViewerDialog(
                         items(reactionCounts) { (emoji, count) ->
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = glass.glassLow,
+                                color = glass.surfaceTierInner,
                             ) {
                                 Text(
                                     text = "$emoji $count",

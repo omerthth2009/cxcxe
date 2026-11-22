@@ -20,9 +20,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -89,6 +92,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -107,6 +111,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -127,11 +132,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.media.MediaCompressor
 import com.example.data.media.VoiceNoteManager
+import com.example.data.media.WesalSoundPlayer
 import com.example.data.model.AuthorStatusGroup
 import com.example.data.model.Chat
 import com.example.data.model.ChatType
 import com.example.data.model.Message
 import com.example.data.model.MessageType
+import com.example.data.model.NotificationTonePreset
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
 import com.example.data.preferences.ThemePreferencesRepository
@@ -167,7 +174,7 @@ import java.util.UUID
 
 private const val GUEST_UID = "local_guest"
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun GuestAppShell(
     themePreferencesRepository: ThemePreferencesRepository,
@@ -180,13 +187,16 @@ fun GuestAppShell(
     val snackbarHostState = remember { SnackbarHostState() }
     val glass = LocalWesalColors.current
     val wallpaperPreset by themePreferencesRepository.wallpaperPresetFlow.collectAsStateWithLifecycle(
-        initialValue = WallpaperPreset.AURORA_LAVENDER
+        initialValue = WallpaperPreset.OBSIDIAN_EMERALD
     )
     val notificationsEnabled by themePreferencesRepository.notificationsEnabledFlow.collectAsStateWithLifecycle(
         initialValue = true
     )
     val inAppSoundsEnabled by themePreferencesRepository.inAppSoundsEnabledFlow.collectAsStateWithLifecycle(
         initialValue = true
+    )
+    val notificationTone by themePreferencesRepository.notificationToneFlow.collectAsStateWithLifecycle(
+        initialValue = NotificationTonePreset.SYSTEM_DEFAULT
     )
 
     val guestName = "ضيف وصال"
@@ -412,6 +422,7 @@ fun GuestAppShell(
                         .fillMaxSize(),
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     containerColor = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     bottomBar = {
                         if (!useRail) {
@@ -428,34 +439,41 @@ fun GuestAppShell(
                             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
                             label = "guestFab",
                         ) { tab ->
+                            val fabShape = RoundedCornerShape(20.dp)
+                            val fabGradient = Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
                             when (tab) {
-                                0 -> FloatingActionButton(
-                                    onClick = { showNewLocalChatDialog = true },
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = Color.White,
-                                    shape = CircleShape,
-                                ) {
-                                    Icon(Icons.Rounded.AddComment, contentDescription = "مفكرة جديدة", modifier = Modifier.size(25.dp))
+                                0, 1, 2 -> {
+                                    val fabIcon = when (tab) {
+                                        0 -> Icons.Rounded.AddComment
+                                        1 -> Icons.Rounded.CameraAlt
+                                        else -> Icons.Rounded.GroupAdd
+                                    }
+                                    val fabDesc = when (tab) {
+                                        0 -> "مفكرة جديدة"
+                                        1 -> "إضافة قصة صورة أو فيديو"
+                                        else -> "مجموعة محلية جديدة"
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(58.dp)
+                                            .shadow(
+                                                elevation = 14.dp,
+                                                shape = fabShape,
+                                                ambientColor = glass.emeraldGlow.copy(alpha = 0.55f),
+                                                spotColor = glass.emeraldGlow.copy(alpha = 0.55f),
+                                            )
+                                            .clip(fabShape)
+                                            .background(fabGradient)
+                                            .border(1.1.dp, Color.White.copy(alpha = 0.30f), fabShape)
+                                            .clickable {
+                                                if (tab == 1) showMediaStoryChooser = true
+                                                else showNewLocalChatDialog = true
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(fabIcon, contentDescription = fabDesc, tint = Color.White, modifier = Modifier.size(25.dp))
+                                    }
                                 }
-
-                                1 -> FloatingActionButton(
-                                    onClick = { showMediaStoryChooser = true },
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = Color.White,
-                                    shape = CircleShape,
-                                ) {
-                                    Icon(Icons.Rounded.CameraAlt, contentDescription = "إضافة قصة صورة أو فيديو", modifier = Modifier.size(25.dp))
-                                }
-
-                                2 -> FloatingActionButton(
-                                    onClick = { showNewLocalChatDialog = true },
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = Color.White,
-                                    shape = CircleShape,
-                                ) {
-                                    Icon(Icons.Rounded.GroupAdd, contentDescription = "مجموعة محلية جديدة", modifier = Modifier.size(25.dp))
-                                }
-
                                 else -> Spacer(modifier = Modifier.size(0.dp))
                             }
                         }
@@ -669,8 +687,12 @@ fun GuestAppShell(
                                                         .align(Alignment.BottomEnd)
                                                         .size(24.dp)
                                                         .clip(CircleShape)
-                                                        .background(MaterialTheme.colorScheme.primary)
-                                                        .border(2.dp, Color.White, CircleShape)
+                                                        .background(
+                                                            Brush.linearGradient(
+                                                                listOf(glass.sentBubbleStart, glass.sentBubbleEnd)
+                                                            )
+                                                        )
+                                                        .border(2.dp, glass.canvasBase, CircleShape)
                                                         .clickable { showMediaStoryChooser = true },
                                                     contentAlignment = Alignment.Center,
                                                 ) {
@@ -973,6 +995,46 @@ fun GuestAppShell(
                                             },
                                         )
                                     }
+                                    HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+                                    Text("نغمة التنبيهات", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        NotificationTonePreset.entries.forEach { preset ->
+                                            val sel = notificationTone == preset
+                                            Box(
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = 48.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(
+                                                        if (sel) Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
+                                                        else Brush.linearGradient(listOf(glass.surfaceTierInner, glass.glassLow))
+                                                    )
+                                                    .border(
+                                                        1.dp,
+                                                        if (sel) Color.White.copy(alpha = 0.28f) else glass.glassBorderSubtle,
+                                                        RoundedCornerShape(14.dp),
+                                                    )
+                                                    .clickable {
+                                                        scope.launch {
+                                                            themePreferencesRepository.setNotificationTone(preset)
+                                                        }
+                                                        WesalSoundPlayer.previewTone(context, preset)
+                                                    }
+                                                    .testTag("guest_tone_chip_${preset.name}"),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = preset.labelAr,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -1013,9 +1075,10 @@ fun GuestAppShell(
                                                     .align(Alignment.Start)
                                                     .clip(RoundedCornerShape(14.dp))
                                                     .background(glass.receivedBubble)
+                                                    .border(0.8.dp, glass.glassBorderHighlight, RoundedCornerShape(14.dp))
                                                     .padding(horizontal = 10.dp, vertical = 5.dp),
                                             ) {
-                                                Text("معاينة الخلفية الزجاجية ✨", style = MaterialTheme.typography.bodySmall)
+                                                Text("معاينة الخلفية الزجاجية ✨", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                                             }
                                             Box(
                                                 modifier = Modifier
@@ -1360,6 +1423,7 @@ private fun GuestChatRoom(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             WesalConversationHeader(
                 isSelectionMode = false,

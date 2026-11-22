@@ -485,9 +485,28 @@ fun StoryStudioDialog(
                                 .background(Color.Black),
                             contentAlignment = Alignment.Center,
                         ) {
+                            var videoViewRef by remember(vUri) { mutableStateOf<VideoView?>(null) }
+                            LaunchedEffect(vUri, trimStartMs, trimEndMs, isPreviewPlaying) {
+                                val vv = videoViewRef ?: return@LaunchedEffect
+                                runCatching {
+                                    val pos = vv.currentPosition.toLong()
+                                    if (pos < trimStartMs || pos >= trimEndMs) {
+                                        vv.seekTo(trimStartMs.toInt())
+                                    }
+                                }
+                                while (isPreviewPlaying) {
+                                    delay(140L)
+                                    val activeVv = videoViewRef ?: break
+                                    val pos = runCatching { activeVv.currentPosition.toLong() }.getOrDefault(0L)
+                                    if (pos >= trimEndMs || pos < trimStartMs - 250L) {
+                                        runCatching { activeVv.seekTo(trimStartMs.toInt()) }
+                                    }
+                                }
+                            }
                             AndroidView(
                                 factory = { ctx ->
                                     VideoView(ctx).apply {
+                                        videoViewRef = this
                                         setVideoURI(vUri)
                                         setOnPreparedListener { mp ->
                                             mp.isLooping = true
@@ -497,6 +516,7 @@ fun StoryStudioDialog(
                                     }
                                 },
                                 update = { vv ->
+                                    videoViewRef = vv
                                     if (isPreviewPlaying && !vv.isPlaying) {
                                         vv.start()
                                     } else if (!isPreviewPlaying && vv.isPlaying) {
@@ -644,8 +664,8 @@ fun StoryStudioDialog(
                         onPhotoCaptured = { bmp ->
                             selectedBitmap = bmp
                             cropAspect = StoryCropAspect.ORIGINAL
-                            panX = 0f
-                            panY = 0f
+                            panX = 0.5f
+                            panY = 0.5f
                         },
                         onVideoCaptured = { uri, durMs ->
                             selectedVideoUri = uri
@@ -1165,6 +1185,7 @@ fun StoryArchiveScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
                 WesalSubScreenTopBar(
                     title = "أرشيف قصصي",

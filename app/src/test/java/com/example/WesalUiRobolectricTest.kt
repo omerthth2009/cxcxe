@@ -36,6 +36,7 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.media.PlaybackState
 import com.example.data.model.AppNotification
 import com.example.data.model.AppNotificationType
 import com.example.data.model.AuthorStatusGroup
@@ -45,20 +46,26 @@ import com.example.data.model.CallType
 import com.example.data.model.Chat
 import com.example.data.model.ChatType
 import com.example.data.model.DirectoryUser
+import com.example.data.model.Message
+import com.example.data.model.MessageTranslationUiState
+import com.example.data.model.MessageType
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
 import com.example.data.model.UsernameAvailability
 import com.example.data.model.UsernameLookupState
+import com.example.data.model.VoiceTranscriptUiState
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.ui.auth.UsernameSetupScreen
 import com.example.ui.components.DockTabItem
 import com.example.ui.components.FloatingGlassBottomDock
+import com.example.ui.components.GlassMessageBubble
 import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.WesalActionIconButton
 import com.example.ui.components.WesalConversationHeader
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.screens.GuestAppShell
+import com.example.ui.screens.ScheduleMessageDialog
 import com.example.ui.screens.StatusStoryViewerDialog
 import com.example.ui.screens.UsernameLookupResultPanel
 import com.example.ui.theme.WesalTheme
@@ -517,6 +524,148 @@ class WesalUiRobolectricTest {
         assertEquals("uid_ahmed", profiledUid)
         composeRule.onNodeWithTag("username_lookup_save_button").performClick()
         assertEquals("uid_ahmed", savedUid)
+    }
+
+    @Test
+    fun `glassMessageBubble displays inline translation separately while preserving original text`() {
+        var selectedLang = "العربية"
+        var copiedText = ""
+        var dismissed = false
+        val msg = Message(
+            id = "m_tr_1",
+            chatId = "c1",
+            senderId = "u2",
+            senderName = "سارة",
+            type = MessageType.TEXT.name,
+            text = "Hello team, meeting is at 4 PM",
+            createdAt = Timestamp.now(),
+        )
+
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    GlassMessageBubble(
+                        message = msg,
+                        isMine = false,
+                        isGroupChat = false,
+                        currentUserId = "u1",
+                        selectionMode = false,
+                        isSelected = false,
+                        isHighlighted = false,
+                        playbackState = PlaybackState(),
+                        onToggleAudio = {},
+                        onOpenImage = {},
+                        onOpenFile = {},
+                        onReplySwipe = {},
+                        onReplyPreviewClick = {},
+                        onReactionClick = {},
+                        onLongClick = {},
+                        onSelectToggle = {},
+                        translationState = MessageTranslationUiState(
+                            targetLang = "العربية",
+                            translatedText = "مرحباً بالفريق، الاجتماع الساعة ٤ مساءً",
+                            isLoading = false,
+                        ),
+                        onChangeTranslationLang = { selectedLang = it },
+                        onCopyTranslation = { copiedText = it },
+                        onDismissTranslation = { dismissed = true },
+                    )
+                }
+            }
+        }
+
+        // Original text stays untouched inside its bubble
+        composeRule.onNodeWithText("Hello team, meeting is at 4 PM").assertIsDisplayed()
+        // Separate inline translation sub-card renders below
+        composeRule.onNodeWithTag("translated_bubble_m_tr_1").assertIsDisplayed()
+        composeRule.onNodeWithText("مرحباً بالفريق، الاجتماع الساعة ٤ مساءً").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("translate_lang_chip_الفرنسية").performClick()
+        assertEquals("الفرنسية", selectedLang)
+
+        composeRule.onNodeWithTag("copy_translation_m_tr_1").performClick()
+        assertEquals("مرحباً بالفريق، الاجتماع الساعة ٤ مساءً", copiedText)
+
+        composeRule.onNodeWithTag("dismiss_translation_m_tr_1").performClick()
+        assertTrue(dismissed)
+    }
+
+    @Test
+    fun `audio bubble renders playback controls and gates smart transcription behind ai opt-in`() {
+        var aiOptIn by mutableStateOf(false)
+        var speedClicked = false
+        var transcribeClicked = false
+        val audioMsg = Message(
+            id = "m_aud_1",
+            chatId = "c1",
+            senderId = "u2",
+            senderName = "سارة",
+            type = MessageType.AUDIO.name,
+            mediaBase64 = "ZmFrZV9hdWRpbw==",
+            durationMs = 8_500L,
+            waveform = listOf(12, 34, 65, 90, 48, 22),
+            createdAt = Timestamp.now(),
+        )
+
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    GlassMessageBubble(
+                        message = audioMsg,
+                        isMine = false,
+                        isGroupChat = false,
+                        currentUserId = "u1",
+                        selectionMode = false,
+                        isSelected = false,
+                        isHighlighted = false,
+                        playbackState = PlaybackState(playingMessageId = "m_aud_1", isPlaying = true, speed = 1.5f),
+                        onToggleAudio = {},
+                        onOpenImage = {},
+                        onOpenFile = {},
+                        onReplySwipe = {},
+                        onReplyPreviewClick = {},
+                        onReactionClick = {},
+                        onLongClick = {},
+                        onSelectToggle = {},
+                        onCycleAudioSpeed = { speedClicked = true },
+                        voiceTranscriptState = null,
+                        aiOptInEnabled = aiOptIn,
+                        onTranscribeAudio = { transcribeClicked = true },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("audio_play_button_m_aud_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_speed_button_m_aud_1").assertIsDisplayed().performClick()
+        assertTrue(speedClicked)
+        composeRule.onNodeWithTag("audio_download_button_m_aud_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_transcribe_button_m_aud_1").assertDoesNotExist()
+
+        aiOptIn = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("audio_transcribe_button_m_aud_1").assertIsDisplayed().performClick()
+        assertTrue(transcribeClicked)
+    }
+
+    @Test
+    fun `scheduleMessageDialog includes custom date time option alongside quick presets`() {
+        var scheduledText = ""
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    ScheduleMessageDialog(
+                        initialText = "موعد المراجعة غداً",
+                        onSchedule = { txt, _ -> scheduledText = txt },
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("schedule_custom_datetime_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_schedule_message_button").performScrollTo().performClick()
+        assertEquals("موعد المراجعة غداً", scheduledText)
     }
 }
 

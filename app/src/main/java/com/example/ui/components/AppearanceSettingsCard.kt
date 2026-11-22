@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -96,16 +97,22 @@ fun AppearanceSettingsCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(120.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .border(1.dp, glass.glassBorderSubtle, RoundedCornerShape(20.dp)),
+                    .heightIn(min = 126.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .border(
+                        width = 1.2.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(glass.glassBorderHighlight, glass.glassBorderSubtle)
+                        ),
+                        shape = RoundedCornerShape(22.dp),
+                    ),
             ) {
                 ChatAuroraWallpaper(preset = wallpaperPreset)
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     val receivedShape = RoundedCornerShape(
                         topStart = primaryCorner,
@@ -128,7 +135,7 @@ fun AppearanceSettingsCard(
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                     ) {
                         Text(
-                            text = "أهلاً! التصميم الزجاجي مريح ومرن ✨",
+                            text = "أهلاً! الفخامة الليلية الزجاجية مريحة ✨",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -142,6 +149,7 @@ fun AppearanceSettingsCard(
                                     listOf(accentPalette.sentBubbleStart, accentPalette.sentBubbleEnd)
                                 )
                             )
+                            .border(0.9.dp, Color.White.copy(alpha = 0.24f), sentShape)
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                     ) {
                         Text(
@@ -306,7 +314,7 @@ fun AppearanceSettingsCard(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(60.dp)
+                                .size(62.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(
                                     Brush.linearGradient(listOf(preset.primaryTint, preset.secondaryTint))
@@ -321,9 +329,12 @@ fun AppearanceSettingsCard(
                             if (selected) {
                                 Box(
                                     modifier = Modifier
-                                        .size(26.dp)
+                                        .size(28.dp)
                                         .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary),
+                                        .background(
+                                            Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
+                                        )
+                                        .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(

@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -216,77 +218,112 @@ fun AuthScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
             ) {
-                // Brand Hero Section
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                // Brand Hero Section with Nocturnal Luxury Artwork
+                FrostedGlassSurface(
+                    shape = RoundedCornerShape(30.dp),
+                    containerColor = glass.glassHigh,
+                    elevation = 14.dp,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    FrostedGlassSurface(
-                        shape = CircleShape,
-                        containerColor = glass.glassHigh,
-                        elevation = 16.dp,
-                        modifier = Modifier.size(104.dp),
-                    ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_auth_hero),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alpha = if (glass.isDark) 0.56f else 0.28f,
+                            modifier = Modifier
+                                .matchParentSize(),
+                        )
                         Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(7.dp)
-                                .clip(CircleShape)
+                                .matchParentSize()
                                 .background(
-                                    Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
-                                ),
-                            contentAlignment = Alignment.Center,
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            glass.canvasBase.copy(alpha = if (glass.isDark) 0.25f else 0.72f),
+                                            glass.canvasBase.copy(alpha = if (glass.isDark) 0.78f else 0.88f),
+                                        )
+                                    )
+                                )
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.wesal_icon_fg),
-                                contentDescription = stringResource(id = R.string.app_name),
-                                contentScale = ContentScale.Crop,
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape),
-                            )
-                        }
-                    }
+                                    .size(96.dp)
+                                    .shadow(
+                                        elevation = 16.dp,
+                                        shape = RoundedCornerShape(28.dp),
+                                        ambientColor = glass.emeraldGlow.copy(alpha = 0.55f),
+                                        spotColor = glass.emeraldGlow.copy(alpha = 0.55f),
+                                    )
+                                    .clip(RoundedCornerShape(28.dp))
+                                    .border(
+                                        width = 1.6.dp,
+                                        brush = Brush.verticalGradient(
+                                            listOf(
+                                                glass.glassBorderHighlight,
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                            )
+                                        ),
+                                        shape = RoundedCornerShape(28.dp),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.wesal_icon_luxury),
+                                    contentDescription = stringResource(id = R.string.app_name),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
 
-                    FrostedGlassSurface(
-                        shape = RoundedCornerShape(20.dp),
-                        containerColor = glass.glassMedium,
-                        elevation = 2.dp,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
+                            FrostedGlassSurface(
+                                shape = RoundedCornerShape(20.dp),
+                                containerColor = glass.surfaceTierInner.copy(alpha = 0.88f),
+                                elevation = 2.dp,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "فخامة ليلية زجاجية فائقة النقاء",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+
                             Text(
-                                text = "مراسلة زجاجية فائقة النقاء",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
+                                text = stringResource(id = R.string.app_name),
+                                style = MaterialTheme.typography.displaySmall,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                fontWeight = FontWeight.Bold,
+                            )
+
+                            Text(
+                                text = stringResource(id = R.string.app_tagline),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 6.dp),
                             )
                         }
                     }
-
-                    Text(
-                        text = stringResource(id = R.string.app_name),
-                        style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        fontWeight = FontWeight.Bold,
-                    )
-
-                    Text(
-                        text = stringResource(id = R.string.app_tagline),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                    )
                 }
 
                 // Feature Highlights & Sign-In Glass Portal
@@ -394,10 +431,17 @@ fun AuthScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(54.dp)
+                                .shadow(
+                                    elevation = 10.dp,
+                                    shape = RoundedCornerShape(18.dp),
+                                    ambientColor = glass.emeraldGlow.copy(alpha = 0.45f),
+                                    spotColor = glass.emeraldGlow.copy(alpha = 0.45f),
+                                )
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(
                                     Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
                                 )
+                                .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(18.dp))
                                 .testTag("google_sign_in_button"),
                         ) {
                             if (isLoading) {

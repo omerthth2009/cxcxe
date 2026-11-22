@@ -33,10 +33,12 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +53,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import com.example.ui.theme.LocalWesalColors
 
 data class TopBarOverflowAction(
@@ -61,8 +69,7 @@ data class TopBarOverflowAction(
 )
 
 /**
- * Seamless canvas-integrated header shell with proper status bar insets and a delicate bottom hairline.
- * Avoids stacked white card strips while maintaining crisp visual separation from scrolled content.
+ * Seamless nocturnal glass header shell with status bar insets and luminous emerald edge hairline.
  */
 @Composable
 fun WesalHeaderContainer(
@@ -73,13 +80,33 @@ fun WesalHeaderContainer(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(glass.canvasBase.copy(alpha = 0.78f))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        glass.canvasBase.copy(alpha = 0.94f),
+                        glass.canvasSecondary.copy(alpha = 0.84f),
+                    )
+                )
+            )
             .statusBarsPadding(),
     ) {
-        content()
-        HorizontalDivider(
-            thickness = 0.6.dp,
-            color = glass.glassBorderSubtle.copy(alpha = 0.45f),
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            content()
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.9.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            glass.glassBorderHighlight.copy(alpha = 0.72f),
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.48f),
+                            Color.Transparent,
+                        )
+                    )
+                )
         )
     }
 }
@@ -98,10 +125,16 @@ fun WesalSearchField(
     val glass = LocalWesalColors.current
     Row(
         modifier = modifier
-            .height(44.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(glass.glassHigh.copy(alpha = 0.90f))
-            .border(1.dp, glass.glassBorderSubtle.copy(alpha = 0.85f), RoundedCornerShape(22.dp))
+            .height(46.dp)
+            .clip(RoundedCornerShape(23.dp))
+            .background(glass.surfaceTierInner)
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(glass.glassBorderHighlight, glass.glassBorderSubtle)
+                ),
+                shape = RoundedCornerShape(23.dp),
+            )
             .padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -323,13 +356,28 @@ fun WesalSectionTopBar(
                     Row(
                         modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        if (isBrandTitle) {
+                            Image(
+                                painter = painterResource(id = R.drawable.wesal_icon_luxury),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                        RoundedCornerShape(10.dp),
+                                    ),
+                            )
+                        }
                         Text(
                             text = title,
                             style = if (isBrandTitle) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
                             color = if (isBrandTitle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            fontWeight = if (isBrandTitle) FontWeight.ExtraBold else FontWeight.Bold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -493,6 +541,7 @@ fun WesalConversationHeader(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "إغلاق البحث",
+                            tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(23.dp),
                         )
                     }

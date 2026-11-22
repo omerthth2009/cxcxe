@@ -3,6 +3,12 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -100,6 +106,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -191,6 +198,7 @@ fun ContactProfileScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
                 WesalSubScreenTopBar(
                     title = "الملف الشخصي",
@@ -237,10 +245,20 @@ fun ContactProfileScreen(
                             val themePreset = remember(peer?.profileTheme) {
                                 ProfileThemePreset.fromRaw(peer?.profileTheme)
                             }
+                            val coverAnim = rememberInfiniteTransition(label = "profileCoverAnim")
+                            val highlightAlpha by coverAnim.animateFloat(
+                                initialValue = 0.06f,
+                                targetValue = 0.24f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(durationMillis = 3800, easing = LinearEasing),
+                                    repeatMode = RepeatMode.Reverse,
+                                ),
+                                label = "profileCoverHighlight",
+                            )
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(120.dp)
+                                    .height(132.dp)
                                     .background(
                                         Brush.linearGradient(
                                             listOf(
@@ -257,7 +275,40 @@ fun ContactProfileScreen(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
                                     )
+                                } else {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.img_profile_cover_luxury),
+                                        contentDescription = "صورة غلاف الملف",
+                                        contentScale = ContentScale.Crop,
+                                        alpha = if (glass.isDark) 0.78f else 0.36f,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
                                 }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(
+                                                    Color(themePreset.startColorLong).copy(alpha = if (coverBitmap != null) 0.14f else 0.24f),
+                                                    glass.glassHigh.copy(alpha = 0.78f),
+                                                )
+                                            )
+                                        ),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    glass.emeraldGlow.copy(alpha = highlightAlpha * 0.18f),
+                                                    Color.Transparent,
+                                                    glass.emeraldGlow.copy(alpha = highlightAlpha * 0.12f),
+                                                )
+                                            )
+                                        ),
+                                )
                             }
                             Column(
                                 modifier = Modifier
@@ -363,7 +414,7 @@ fun ContactProfileScreen(
                                 }
                                 Spacer(modifier = Modifier.height(12.dp))
                                 Surface(
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                    color = glass.surfaceTierInner,
                                     shape = RoundedCornerShape(16.dp),
                                 ) {
                                     Text(
@@ -810,6 +861,7 @@ fun GroupInfoScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
                 WesalSubScreenTopBar(
                     title = if (isChannel) "معلومات القناة" else "معلومات المجموعة",
@@ -855,48 +907,78 @@ fun GroupInfoScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(22.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                if (isChannel) {
-                                    GlassIconContainer(
-                                        icon = Icons.Rounded.Campaign,
-                                        containerSize = 88.dp,
-                                        iconSize = 44.dp,
-                                        shape = CircleShape,
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(84.dp),
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.img_profile_cover_luxury),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        alpha = if (glass.isDark) 0.72f else 0.30f,
+                                        modifier = Modifier.fillMaxSize(),
                                     )
-                                } else {
-                                    WesalAvatar(name = chat.title, size = 88.dp, isGroup = true)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(
+                                                        Color.Transparent,
+                                                        glass.glassHigh.copy(alpha = 0.85f),
+                                                    )
+                                                )
+                                            ),
+                                    )
                                 }
-                                Spacer(modifier = Modifier.height(14.dp))
-                                Text(
-                                    text = chat.title,
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                if (isChannel && !chat.channelHandle.isNullOrBlank()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 22.dp, end = 22.dp, bottom = 22.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    if (isChannel) {
+                                        GlassIconContainer(
+                                            icon = Icons.Rounded.Campaign,
+                                            containerSize = 88.dp,
+                                            iconSize = 44.dp,
+                                            shape = CircleShape,
+                                        )
+                                    } else {
+                                        WesalAvatar(name = chat.title, size = 88.dp, isGroup = true)
+                                    }
+                                    Spacer(modifier = Modifier.height(14.dp))
                                     Text(
-                                        text = "@${chat.channelHandle}",
+                                        text = chat.title,
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    if (isChannel && !chat.channelHandle.isNullOrBlank()) {
+                                        Text(
+                                            text = "@${chat.channelHandle}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = if (isChannel) "${chat.effectiveMemberCount()} مشترك" else "${chat.participantIds.size} أعضاء",
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.secondary,
+                                        color = MaterialTheme.colorScheme.primary,
                                     )
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = if (isChannel) "${chat.effectiveMemberCount()} مشترك" else "${chat.participantIds.size} أعضاء",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                if (!chat.description.isNullOrBlank()) {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Text(
-                                        text = chat.description,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center,
-                                    )
+                                    if (!chat.description.isNullOrBlank()) {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Text(
+                                            text = chat.description,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
                                 }
                             }
                         }

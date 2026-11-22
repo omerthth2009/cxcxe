@@ -411,6 +411,55 @@ data class InChatSearchFilter(
         get() = query.isNotBlank() || senderUid != null || mediaType != null || importantOnly || daysWindow != null
 }
 
+enum class NotificationTonePreset(
+    val labelAr: String,
+    val descriptionAr: String,
+    val toneDurationMs: Int,
+) {
+    SYSTEM_DEFAULT("الافتراضي", "نغمة النظام الافتراضية", 110),
+    CRYSTAL_CHIME("رنين الكريستال", "نغمة واضحة ومشرقة", 120),
+    SOFT_PULSE("نبضة هادئة", "إيقاع ناعم مريح للعين والأذن", 80),
+    AURORA_DROP("قطرة الشفق", "نغمة مائية لطيفة", 140),
+    SILENT("صامت", "كتم جميع نغمات التنبيه داخل التطبيق", 0);
+
+    companion object {
+        fun fromRaw(raw: String?): NotificationTonePreset =
+            entries.firstOrNull { it.name == raw } ?: SYSTEM_DEFAULT
+    }
+}
+
+data class MessageTranslationUiState(
+    val targetLang: String = "العربية",
+    val translatedText: String = "",
+    val isLoading: Boolean = false,
+    val error: String? = null,
+)
+
+data class VoiceTranscriptUiState(
+    val transcript: String = "",
+    val isLoading: Boolean = false,
+    val error: String? = null,
+)
+
+sealed interface ScheduleValidationResult {
+    data object Valid : ScheduleValidationResult
+    data class Invalid(val message: String) : ScheduleValidationResult
+}
+
+object ScheduleTimeValidator {
+    fun validateFutureTime(
+        targetMillis: Long,
+        nowMillis: Long = System.currentTimeMillis(),
+        minLeadMillis: Long = 60_000L,
+    ): ScheduleValidationResult {
+        return if (targetMillis < nowMillis + minLeadMillis) {
+            ScheduleValidationResult.Invalid("اختر وقتاً في المستقبل (بعد دقيقة واحدة على الأقل)")
+        } else {
+            ScheduleValidationResult.Valid
+        }
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class ScheduledMessage(
