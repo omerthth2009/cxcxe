@@ -17,7 +17,7 @@ admin.initializeApp();
 
 const DATABASE_ID =
   process.env.WESAL_FIRESTORE_DB ||
-  "ai-studio-android-cxcxe-b8d73e2f-5ebb-44e5-a04c-00272ed254a0";
+  "ai-studio-android-cxcxe-0708f77d-a042-4c00-b3c8-27d32b99faf6";
 const db = getFirestore(DATABASE_ID);
 
 async function dispatchFcmPush(uid, userData, payload) {
@@ -78,7 +78,14 @@ exports.notifyOnNewMessage = onDocumentCreated(
     const title = String(
       (chat && chat.title) || message.senderName || "رسالة جديدة على وصال"
     ).slice(0, 80);
-    const body = String(message.text || "مرفق جديد").slice(0, 240);
+    let fallbackBody = "مرفق جديد";
+    if (message.type === "AUDIO") fallbackBody = "🎤 رسالة صوتية";
+    else if (message.type === "IMAGE") fallbackBody = "📷 صورة";
+    else if (message.type === "VIDEO") fallbackBody = "🎬 فيديو";
+    else if (message.type === "FILE") fallbackBody = `📎 ${message.fileName || "ملف"}`;
+    else if (message.type === "POLL") fallbackBody = `📊 ${message.pollQuestion || "استطلاع"}`;
+    else if (message.type === "LOCATION") fallbackBody = `📍 ${message.locationLabel || "موقع مشارَك"}`;
+    const body = String(message.text || fallbackBody).slice(0, 240);
 
     await Promise.all(
       recipients.map(async (uid) => {
@@ -181,6 +188,53 @@ exports.notifyOnIncomingCall = onDocumentCreated(
   }
 );
 
+exports.notifyOnContactRequest = onDocumentCreated(
+  {
+    document: "contact_requests/{pairId}",
+    database: DATABASE_ID,
+  },
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+    const req = snap.data();
+    if (!req || req.status !== "PENDING" || !req.toUid) return;
+
+    const toSnap = await db.collection("users").doc(req.toUid).get();
+    const toData = toSnap.data() || {};
+    if (
+      Array.isArray(toData.blockedUserIds) &&
+      toData.blockedUserIds.includes(req.fromUid)
+    ) {
+      return;
+    }
+
+    const title = String(req.fromName || "مستخدم وصال").slice(0, 80);
+    const body = "أرسل لك طلب إضافة إلى جهات الاتصال";
+    await db
+      .collection("users")
+      .doc(req.toUid)
+      .collection("notifications")
+      .add({
+        type: "SYSTEM",
+        title,
+        body,
+        peerId: req.fromUid || "",
+        read: false,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+    await dispatchFcmPush(req.toUid, toData, {
+      title,
+      body,
+      channelId: "wesal_messages",
+      data: {
+        type: "CONTACT_REQUEST",
+        peerId: String(req.fromUid || ""),
+      },
+    });
+  }
+);
+
 exports.expireOldStories = onSchedule("every 30 minutes", async () => {
   const now = admin.firestore.Timestamp.now();
   const expiredSnap = await db
@@ -191,13 +245,20 @@ exports.expireOldStories = onSchedule("every 30 minutes", async () => {
     .get();
 
   if (expiredSnap.empty) return;
+  const bucket = admin.storage().bucket();
   const batch = db.batch();
-  expiredSnap.docs.forEach((doc) => {
-    batch.update(doc.ref, {
-      active: false,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-  });
+  await Promise.all(
+    expiredSnap.docs.map(async (doc) => {
+      const data = doc.data();
+      if (data && typeof data.storagePath === "string" && data.storagePath.trim()) {
+        await bucket.file(data.storagePath.trim()).delete().catch(() => {});
+      }
+      batch.update(doc.ref, {
+        active: false,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    })
+  );
   await batch.commit();
 });
 

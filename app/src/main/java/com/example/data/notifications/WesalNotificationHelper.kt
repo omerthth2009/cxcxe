@@ -27,6 +27,9 @@ object WesalNotificationHelper {
     const val EXTRA_MESSAGE_ID = "extra_message_id"
     const val EXTRA_CALL_ID = "extra_call_id"
 
+    @Volatile
+    var activeChatId: String? = null
+
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
@@ -92,7 +95,7 @@ object WesalNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_wesal)
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -130,7 +133,7 @@ object WesalNotificationHelper {
         )
         val subtitle = if (isVideo) "مكالمة فيديو واردة عبر وصال" else "مكالمة صوتية واردة عبر وصال"
         val notification = NotificationCompat.Builder(context, CHANNEL_CALLS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_wesal)
             .setContentTitle(callerName.ifBlank { "مستخدم وصال" })
             .setContentText(subtitle)
             .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -190,7 +193,7 @@ object WesalNotificationHelper {
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_VOICE_PLAYBACK)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_wesal)
             .setContentTitle(title.ifBlank { "رسالة صوتية" })
             .setContentText(statusText)
             .setOngoing(isPlaying)

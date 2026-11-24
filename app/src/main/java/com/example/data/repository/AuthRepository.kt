@@ -6,13 +6,20 @@ import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.data.firestore.FirestoreProvider
 import com.example.data.firestore.OperationType
 import com.example.data.firestore.handleFirestoreError
 import com.example.data.model.AppNotification
 import com.example.data.model.AppNotificationType
 import com.example.data.model.BackupRecord
 import com.example.data.model.BookmarkedMessage
+import com.example.data.model.CallRecord
+import com.example.data.model.ContactRecord
+import com.example.data.model.ContactRequest
+import com.example.data.model.ContactRequestStatus
 import com.example.data.model.CustomFolder
+import com.example.data.model.DirectoryUser
+import com.example.data.model.EmailPolicy
 import com.example.data.model.Message
 import com.example.data.model.PresenceStatus
 import com.example.data.model.PrivateUser
@@ -31,6 +38,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
@@ -40,6 +48,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
@@ -57,9 +66,7 @@ class AuthRepository(
     private val auth: FirebaseAuth = Firebase.auth,
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        FirestoreProvider.getInstance(context)
     )
 
     private fun requireUserId(): String =
@@ -154,7 +161,8 @@ class AuthRepository(
             val colorIdx = (abs(uid.hashCode()) % 16).toLong()
 
             val privateRef = db.collection("users").document(uid)
-            val existingPrivate = privateRef.get().await()
+            val existingPrivate = FirestoreProvider.getDocumentWithCacheFallback(privateRef, timeoutMs = 2_000L)
+                ?: return Result.failure(IllegalStateException("تعذر الوصول للخادم أو الذاكرة المحلية لتجهيز الحساب، تحقق من الاتصال بالإنترنت"))
             var showOnline = true
             var showPhoto = true
             var existingUsername: String? = null
@@ -177,7 +185,7 @@ class AuthRepository(
                     "customFolders" to emptyList<String>(),
                     "lastSeenPrivacy" to "EVERYONE",
                     "profilePhotoPrivacy" to "EVERYONE",
-                    "storyPrivacyDefault" to "EVERYONE",
+                    "storyPrivacyDefault" to "CONTACTS",
                     "storyExcludedIds" to emptyList<String>(),
                     "readReceiptsEnabled" to true,
                     "wallpaperPreset" to "AURORA_LAVENDER",
@@ -186,7 +194,9 @@ class AuthRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-                privateRef.set(payload.filterValues { it != null }).await()
+                withTimeoutOrNull(2_000L) {
+                    privateRef.set(payload.filterValues { it != null }).await()
+                }
             } else {
                 val obj = existingPrivate.toObject(PrivateUser::class.java)
                 showOnline = obj?.lastSeenPrivacy != "NOBODY"
@@ -198,15 +208,19 @@ class AuthRepository(
                     "lastSeen" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-                if (safeEmail != null) updates["email"] = safeEmail
+                if (obj?.email.isNullOrBlank() && safeEmail != null) {
+                    updates["email"] = safeEmail
+                }
                 if (safePhoto != null) updates["photoUrl"] = safePhoto
-                privateRef.update(updates).await()
+                withTimeoutOrNull(1_800L) {
+                    privateRef.update(updates).await()
+                }
             }
 
             val dirRef = db.collection("directory").document(uid)
-            val existingDir = dirRef.get().await()
+            val existingDir = FirestoreProvider.getDocumentWithCacheFallback(dirRef, timeoutMs = 1_800L)
             val canAttachClaimedUsername = !existingUsername.isNullOrBlank() && !existingNormalized.isNullOrBlank()
-            if (!existingDir.exists()) {
+            if (existingDir != null && !existingDir.exists()) {
                 val dirPayload = mutableMapOf<String, Any?>(
                     "uid" to uid,
                     "displayName" to safeName,
@@ -226,8 +240,10 @@ class AuthRepository(
                     dirPayload["normalizedUsername"] = existingNormalized
                     dirPayload["searchUsername"] = existingNormalized
                 }
-                dirRef.set(dirPayload.filterValues { it != null }).await()
-            } else {
+                withTimeoutOrNull(1_500L) {
+                    dirRef.set(dirPayload.filterValues { it != null }).await()
+                }
+            } else if (existingDir != null) {
                 val resolvedDirName = existingDir.getString("displayName")
                     ?.takeIf { it.isNotBlank() }
                     ?: existingPrivate.getString("displayName")?.takeIf { it.isNotBlank() }
@@ -258,7 +274,9 @@ class AuthRepository(
                     }
                 }
                 if (safePhoto != null) dirUpdates["photoUrl"] = safePhoto
-                dirRef.update(dirUpdates).await()
+                withTimeoutOrNull(1_200L) {
+                    dirRef.update(dirUpdates).await()
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -298,6 +316,7 @@ class AuthRepository(
         about: String? = null,
         photoBase64: String? = null,
         clearPhoto: Boolean = false,
+        email: String? = null,
     ): Result<String> {
         val validation = UsernamePolicy.validate(rawUsername)
         if (validation is UsernameValidationResult.Invalid) {
@@ -309,6 +328,15 @@ class AuthRepository(
             return Result.failure(IllegalArgumentException("الاسم لا يمكن أن يكون فارغاً"))
         }
         val cleanAbout = about?.trim()?.take(140)
+        val cleanEmail: String? = if (email != null) {
+            val emailError = EmailPolicy.validate(email)
+            if (emailError != null) {
+                return Result.failure(IllegalArgumentException(emailError))
+            }
+            EmailPolicy.normalize(email)
+        } else {
+            null
+        }
 
         return try {
             val user = auth.currentUser
@@ -366,7 +394,8 @@ class AuthRepository(
                 val showOnline = userSnap.getString("lastSeenPrivacy") != "NOBODY"
                 val showPhoto = userSnap.getString("profilePhotoPrivacy") != "NOBODY"
                 val colorIdx = (abs(uid.hashCode()) % 16).toLong()
-                val safeEmail = user.email?.trim()?.take(254)
+                val safeEmail = cleanEmail ?: userSnap.getString("email")?.trim()?.takeIf { it.isNotBlank() }?.take(254)
+                    ?: user.email?.trim()?.take(254)
                 val safePhotoUrl = user.photoUrl?.toString()?.take(500)
 
                 if (userSnap.exists()) {
@@ -377,6 +406,7 @@ class AuthRepository(
                     )
                     if (cleanDisplayName != null) userUpdates["displayName"] = safeEffectiveName
                     if (cleanAbout != null) userUpdates["about"] = effectiveAbout
+                    if (cleanEmail != null) userUpdates["email"] = cleanEmail
                     if (clearPhoto) {
                         userUpdates["photoBase64"] = ""
                     } else if (!photoBase64.isNullOrBlank()) {
@@ -403,7 +433,7 @@ class AuthRepository(
                         "customFolders" to emptyList<String>(),
                         "lastSeenPrivacy" to "EVERYONE",
                         "profilePhotoPrivacy" to "EVERYONE",
-                        "storyPrivacyDefault" to "EVERYONE",
+                        "storyPrivacyDefault" to "CONTACTS",
                         "storyExcludedIds" to emptyList<String>(),
                         "readReceiptsEnabled" to true,
                         "wallpaperPreset" to "AURORA_LAVENDER",
@@ -525,11 +555,21 @@ class AuthRepository(
         username: String = "",
         photoBase64: String? = null,
         clearPhoto: Boolean = false,
+        email: String? = null,
     ): Result<Unit> {
         val cleanName = displayName.trim().take(60)
         val cleanAbout = about.trim().take(140)
         if (cleanName.isEmpty()) {
             return Result.failure(IllegalArgumentException("الاسم لا يمكن أن يكون فارغاً"))
+        }
+        val cleanEmail: String? = if (email != null) {
+            val emailError = EmailPolicy.validate(email)
+            if (emailError != null) {
+                return Result.failure(IllegalArgumentException(emailError))
+            }
+            EmailPolicy.normalize(email)
+        } else {
+            null
         }
         val rawUsername = username.trim()
         if (rawUsername.isNotEmpty()) {
@@ -539,21 +579,33 @@ class AuthRepository(
                 about = cleanAbout,
                 photoBase64 = photoBase64,
                 clearPhoto = clearPhoto,
+                email = cleanEmail,
             ).map { }
         }
         return try {
             val uid = requireUserId()
+            val userRef = db.collection("users").document(uid)
+            val dirRef = db.collection("directory").document(uid)
+            val userSnap = userRef.get().await()
+            val dirSnap = dirRef.get().await()
+            if (!userSnap.exists() || !dirSnap.exists()) {
+                auth.currentUser?.let { ensureUserProfileSynced(it) }
+            }
+
             val userUpdates = mutableMapOf<String, Any>(
                 "displayName" to cleanName,
                 "about" to cleanAbout,
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
+            if (cleanEmail != null) {
+                userUpdates["email"] = cleanEmail
+            }
             if (clearPhoto) {
                 userUpdates["photoBase64"] = ""
             } else if (!photoBase64.isNullOrBlank()) {
                 userUpdates["photoBase64"] = photoBase64.take(180_000)
             }
-            db.collection("users").document(uid).update(userUpdates).await()
+            userRef.update(userUpdates).await()
 
             val dirUpdates = mutableMapOf<String, Any>(
                 "displayName" to cleanName,
@@ -566,8 +618,36 @@ class AuthRepository(
             } else if (!photoBase64.isNullOrBlank()) {
                 dirUpdates["photoBase64"] = photoBase64.take(180_000)
             }
-            db.collection("directory").document(uid).update(dirUpdates).await()
+            dirRef.update(dirUpdates).await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/${auth.currentUser?.uid}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveEmail(rawEmail: String): Result<String> {
+        val emailError = EmailPolicy.validate(rawEmail)
+        if (emailError != null) {
+            return Result.failure(IllegalArgumentException(emailError))
+        }
+        val cleanEmail = EmailPolicy.normalize(rawEmail)
+        return try {
+            val uid = requireUserId()
+            val userRef = db.collection("users").document(uid)
+            val snap = userRef.get().await()
+            if (!snap.exists()) {
+                auth.currentUser?.let { ensureUserProfileSynced(it) }
+            }
+            userRef.update(
+                mapOf(
+                    "email" to cleanEmail,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(cleanEmail)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -771,6 +851,279 @@ class AuthRepository(
         }
     }
 
+    fun observeContacts(uid: String): Flow<List<ContactRecord>> =
+        db.collection("users").document(uid).collection("contacts")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    ContactRecord::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedBy { it.displayName.lowercase() }
+            }
+            .catch { error ->
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(error, OperationType.LIST, "users/$uid/contacts")
+                }
+                throw error
+            }
+
+    fun observeIncomingContactRequests(uid: String): Flow<List<ContactRequest>> =
+        db.collection("contact_requests")
+            .whereArrayContains("participantIds", uid)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    ContactRequest::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                    .filter { it.toUid == uid && it.resolvedStatus() == ContactRequestStatus.PENDING }
+                    .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
+            }
+            .catch { error ->
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(error, OperationType.LIST, "contact_requests")
+                }
+                throw error
+            }
+
+    fun observeOutgoingContactRequests(uid: String): Flow<List<ContactRequest>> =
+        db.collection("contact_requests")
+            .whereArrayContains("participantIds", uid)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    ContactRequest::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                    .filter { it.fromUid == uid && it.resolvedStatus() == ContactRequestStatus.PENDING }
+                    .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
+            }
+            .catch { error ->
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(error, OperationType.LIST, "contact_requests")
+                }
+                throw error
+            }
+
+    suspend fun sendContactRequest(
+        target: DirectoryUser,
+        currentProfile: PrivateUser?,
+    ): Result<ContactRequestStatus> {
+        val myUid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً."))
+        if (target.uid.isBlank() || target.uid == myUid) {
+            return Result.failure(IllegalArgumentException("لا يمكنك إرسال طلب تواصل لنفسك"))
+        }
+        val pairId = CallRecord.pairKey(myUid, target.uid)
+        return try {
+            val myContactSnap = db.collection("users").document(myUid)
+                .collection("contacts").document(target.uid).get().await()
+            if (myContactSnap.exists()) {
+                return Result.success(ContactRequestStatus.ACCEPTED)
+            }
+
+            val reqRef = db.collection("contact_requests").document(pairId)
+            val existing = reqRef.get().await().toObject(ContactRequest::class.java)
+            if (existing != null && existing.resolvedStatus() == ContactRequestStatus.PENDING) {
+                if (existing.toUid == myUid && existing.fromUid == target.uid) {
+                    acceptContactRequest(existing, currentProfile).getOrThrow()
+                    return Result.success(ContactRequestStatus.ACCEPTED)
+                }
+                return Result.success(ContactRequestStatus.PENDING)
+            }
+
+            val myName = currentProfile?.displayName?.takeIf { it.isNotBlank() }
+                ?: auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
+                ?: "مستخدم وصال"
+            val payload = mutableMapOf<String, Any?>(
+                "fromUid" to myUid,
+                "fromName" to myName.take(60),
+                "fromUsername" to currentProfile?.username?.takeIf { it.isNotBlank() },
+                "toUid" to target.uid,
+                "toName" to target.displayName.ifBlank { "مستخدم وصال" }.take(60),
+                "toUsername" to target.username?.takeIf { it.isNotBlank() },
+                "participantIds" to listOf(myUid, target.uid).sorted(),
+                "status" to ContactRequestStatus.PENDING.name,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ).filterValues { it != null }
+            reqRef.set(payload).await()
+            Result.success(ContactRequestStatus.PENDING)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "contact_requests/$pairId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun acceptContactRequest(
+        request: ContactRequest,
+        currentProfile: PrivateUser?,
+    ): Result<Unit> {
+        val myUid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً."))
+        if (request.toUid != myUid) {
+            return Result.failure(IllegalStateException("غير مصرح بقبول هذا الطلب"))
+        }
+        val peerUid = request.fromUid
+        val reqId = request.id.ifBlank { CallRecord.pairKey(myUid, peerUid) }
+        return try {
+            val myName = currentProfile?.displayName?.takeIf { it.isNotBlank() }
+                ?: auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
+                ?: request.toName.ifBlank { "مستخدم وصال" }
+            val myUsername = currentProfile?.username?.takeIf { it.isNotBlank() } ?: request.toUsername
+            val myNorm = currentProfile?.normalizedUsername?.takeIf { it.isNotBlank() } ?: myUsername?.lowercase()
+            val peerName = request.fromName.ifBlank { "مستخدم وصال" }
+            val peerUsername = request.fromUsername?.takeIf { it.isNotBlank() }
+            val peerNorm = peerUsername?.lowercase()
+
+            val batch = db.batch()
+            val reqRef = db.collection("contact_requests").document(reqId)
+            batch.update(
+                reqRef,
+                mapOf(
+                    "status" to ContactRequestStatus.ACCEPTED.name,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            val myContactRef = db.collection("users").document(myUid).collection("contacts").document(peerUid)
+            batch.set(
+                myContactRef,
+                mapOf(
+                    "uid" to peerUid,
+                    "displayName" to peerName.take(60),
+                    "username" to peerUsername,
+                    "normalizedUsername" to peerNorm,
+                    "requestId" to reqId,
+                    "addedAt" to FieldValue.serverTimestamp(),
+                ).filterValues { it != null }
+            )
+            val peerContactRef = db.collection("users").document(peerUid).collection("contacts").document(myUid)
+            batch.set(
+                peerContactRef,
+                mapOf(
+                    "uid" to myUid,
+                    "displayName" to myName.take(60),
+                    "username" to myUsername,
+                    "normalizedUsername" to myNorm,
+                    "requestId" to reqId,
+                    "addedAt" to FieldValue.serverTimestamp(),
+                ).filterValues { it != null }
+            )
+            batch.update(
+                db.collection("users").document(myUid),
+                mapOf(
+                    "savedContactIds" to FieldValue.arrayUnion(peerUid),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "contact_requests/$reqId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun rejectContactRequest(requestId: String): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("contact_requests").document(requestId).update(
+                mapOf(
+                    "status" to ContactRequestStatus.REJECTED.name,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "contact_requests/$requestId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cancelContactRequest(requestId: String): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("contact_requests").document(requestId).update(
+                mapOf(
+                    "status" to ContactRequestStatus.CANCELLED.name,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "contact_requests/$requestId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeContact(peerUid: String): Result<Unit> {
+        val myUid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً."))
+        if (peerUid.isBlank() || peerUid == myUid) return Result.success(Unit)
+        val pairId = CallRecord.pairKey(myUid, peerUid)
+        return try {
+            val batch = db.batch()
+            batch.delete(db.collection("users").document(myUid).collection("contacts").document(peerUid))
+            batch.delete(db.collection("users").document(peerUid).collection("contacts").document(myUid))
+            batch.update(
+                db.collection("users").document(myUid),
+                mapOf(
+                    "savedContactIds" to FieldValue.arrayRemove(peerUid),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.commit().await()
+            runCatching {
+                val reqRef = db.collection("contact_requests").document(pairId)
+                if (reqRef.get().await().exists()) {
+                    reqRef.update(
+                        mapOf(
+                            "status" to ContactRequestStatus.CANCELLED.name,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/$myUid/contacts/$peerUid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncFcmToken(tokenOverride: String? = null): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        return try {
+            val token = tokenOverride?.takeIf { it.isNotBlank() }
+                ?: withTimeoutOrNull(2_000L) { FirebaseMessaging.getInstance().token.await() }.orEmpty()
+            if (token.isNotBlank()) {
+                withTimeoutOrNull(1_500L) {
+                    db.collection("users").document(uid).update(
+                        mapOf(
+                            "fcmToken" to token,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.success(Unit)
+        }
+    }
+
     suspend fun toggleSavedContact(
         peerUid: String,
         currentList: List<String>,
@@ -841,7 +1194,7 @@ class AuthRepository(
                 put("wallpaperPreset", profile?.wallpaperPreset ?: "AURORA_LAVENDER")
                 put("lastSeenPrivacy", profile?.lastSeenPrivacy ?: "EVERYONE")
                 put("profilePhotoPrivacy", profile?.profilePhotoPrivacy ?: "EVERYONE")
-                put("storyPrivacyDefault", profile?.storyPrivacyDefault ?: "EVERYONE")
+                put("storyPrivacyDefault", profile?.storyPrivacyDefault ?: "CONTACTS")
                 put("readReceiptsEnabled", profile?.readReceiptsEnabled ?: true)
                 put("pinnedChatIds", JSONArray(profile?.pinnedChatIds ?: emptyList<String>()))
                 put("archivedChatIds", JSONArray(profile?.archivedChatIds ?: emptyList<String>()))
@@ -889,7 +1242,7 @@ class AuthRepository(
                 "wallpaperPreset" to obj.optString("wallpaperPreset", backup.wallpaperPreset).take(32),
                 "lastSeenPrivacy" to obj.optString("lastSeenPrivacy", "EVERYONE"),
                 "profilePhotoPrivacy" to obj.optString("profilePhotoPrivacy", "EVERYONE"),
-                "storyPrivacyDefault" to obj.optString("storyPrivacyDefault", "EVERYONE"),
+                "storyPrivacyDefault" to obj.optString("storyPrivacyDefault", "CONTACTS"),
                 "readReceiptsEnabled" to obj.optBoolean("readReceiptsEnabled", true),
                 "pinnedChatIds" to jsonToList("pinnedChatIds").take(100),
                 "archivedChatIds" to jsonToList("archivedChatIds").take(100),
@@ -1035,27 +1388,33 @@ class AuthRepository(
     suspend fun updateOnlinePresence(online: Boolean): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
         return try {
-            db.collection("directory").document(uid).update(
-                mapOf(
-                    "online" to online,
-                    "lastSeenAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
-            runCatching {
-                db.collection("users").document(uid).update(
+            withTimeoutOrNull(1_500L) {
+                db.collection("directory").document(uid).update(
                     mapOf(
-                        "onlineStatus" to if (online) "ONLINE" else "OFFLINE",
-                        "lastSeen" to FieldValue.serverTimestamp(),
+                        "online" to online,
+                        "lastSeenAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
                 ).await()
+            }
+            withTimeoutOrNull(1_500L) {
+                runCatching {
+                    db.collection("users").document(uid).update(
+                        mapOf(
+                            "onlineStatus" to if (online) "ONLINE" else "OFFLINE",
+                            "lastSeen" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "directory/$uid")
+            if (!FirestoreProvider.isOfflineOrTransient(e)) {
+                handleFirestoreError(e, OperationType.UPDATE, "directory/$uid")
+            }
             Result.failure(e)
         }
     }
@@ -1084,6 +1443,8 @@ class AuthRepository(
                 bookmarks.documents.forEach { it.reference.delete().await() }
                 val notifications = db.collection("users").document(uid).collection("notifications").get().await()
                 notifications.documents.forEach { it.reference.delete().await() }
+                val contacts = db.collection("users").document(uid).collection("contacts").get().await()
+                contacts.documents.forEach { it.reference.delete().await() }
                 db.collection("users").document(uid).delete().await()
                 db.collection("directory").document(uid).delete().await()
             }
@@ -1099,6 +1460,12 @@ class AuthRepository(
 
     suspend fun signOut(credentialManager: CredentialManager) {
         withContext(NonCancellable) {
+            val uid = auth.currentUser?.uid
+            if (uid != null) {
+                runCatching {
+                    db.collection("users").document(uid).update("fcmToken", FieldValue.delete()).await()
+                }
+            }
             try {
                 updateOnlinePresence(false)
             } catch (_: Exception) {

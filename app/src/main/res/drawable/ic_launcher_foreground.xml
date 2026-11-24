@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/wesal_icon_luxury"
+        android:drawable="@drawable/ic_wesal_brand"
         android:gravity="center" />
 </layer-list>

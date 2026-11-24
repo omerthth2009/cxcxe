@@ -30,14 +30,19 @@ import androidx.compose.material.icons.automirrored.rounded.CallReceived
 import androidx.compose.material.icons.rounded.AddIcCall
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -67,7 +72,6 @@ import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.TopBarOverflowAction
-import com.example.ui.components.WesalActionIconButton
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.formatChatListTime
@@ -93,8 +97,12 @@ fun CallsTabScreen(
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val directoryMap by viewModel.directoryMap.collectAsStateWithLifecycle()
+    val callDefaultVideo by viewModel.callDefaultVideo.collectAsStateWithLifecycle()
+    val callAlertsEnabled by viewModel.callAlertsEnabled.collectAsStateWithLifecycle()
+    val callSpeakerDefault by viewModel.callSpeakerDefault.collectAsStateWithLifecycle()
     val glass = LocalWesalColors.current
     var showNewCallSheet by remember { mutableStateOf(false) }
+    var showCallSettingsSheet by remember { mutableStateOf(false) }
     var showCallSearch by remember { mutableStateOf(false) }
     var callSearchQuery by remember { mutableStateOf("") }
 
@@ -133,71 +141,159 @@ fun CallsTabScreen(
             onSearchQueryChange = { callSearchQuery = it },
             searchPlaceholder = "ابحث في سجل المكالمات…",
             searchTestTag = "calls_search_input",
-            actions = {
-                WesalActionIconButton(
-                    icon = Icons.Rounded.AddIcCall,
-                    contentDescription = "مكالمة جديدة",
-                    onClick = { showNewCallSheet = true },
-                    modifier = Modifier.testTag("calls_new_call_button"),
-                )
-            },
             overflowActions = listOf(
                 TopBarOverflowAction("مكالمة جديدة", Icons.Rounded.AddIcCall) {
                     showNewCallSheet = true
                 },
                 TopBarOverflowAction(
-                    label = if (selectedFilter == CallFilter.MISSED) "عرض كل المكالمات" else "المكالمات الفائتة فقط",
+                    label = if (selectedFilter == CallFilter.MISSED) "عرض كل المكالمات" else "المكالمات الفائتة",
                     icon = Icons.AutoMirrored.Rounded.CallMissed,
                 ) {
                     viewModel.selectFilter(if (selectedFilter == CallFilter.MISSED) CallFilter.ALL else CallFilter.MISSED)
                 },
+                TopBarOverflowAction("المكالمات الواردة", Icons.AutoMirrored.Rounded.CallReceived) {
+                    viewModel.selectFilter(CallFilter.INCOMING)
+                },
+                TopBarOverflowAction("المكالمات الصادرة", Icons.AutoMirrored.Rounded.CallMade) {
+                    viewModel.selectFilter(CallFilter.OUTGOING)
+                },
+                TopBarOverflowAction("إعدادات المكالمات", Icons.Rounded.Settings) {
+                    showCallSettingsSheet = true
+                },
             ),
         )
-        // Quick-Dial Contacts Strip
+        // Call Hub Summary & Quick Action Strip
+        val allLoadedCalls = (callsState as? UiState.Success)?.data.orEmpty()
+        val missedCount = allLoadedCalls.count {
+            val st = it.resolvedStatus()
+            st == CallStatus.MISSED || st == CallStatus.DECLINED
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (selectedFilter == CallFilter.MISSED && missedCount > 0) {
+                    glass.missedCallRed.copy(alpha = 0.16f)
+                } else {
+                    glass.glassHigh
+                },
+                onClick = {
+                    viewModel.selectFilter(if (selectedFilter == CallFilter.MISSED) CallFilter.ALL else CallFilter.MISSED)
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.CallMissed,
+                        contentDescription = null,
+                        tint = if (missedCount > 0) glass.missedCallRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Text(
+                        text = if (missedCount > 0) "$missedCount فائتة" else "${allLoadedCalls.size} مكالمة",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (missedCount > 0) glass.missedCallRed else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                onClick = { showNewCallSheet = true },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AddIcCall,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Text(
+                        text = "مكالمة جديدة",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            }
+        }
+
+        // Circular Speed-Dial Medallions Strip
         if (contacts.isNotEmpty()) {
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 items(contacts.take(10), key = { "quick_${it.uid}" }) { peer ->
-                    FrostedGlassSurface(
-                        shape = RoundedCornerShape(20.dp),
-                        containerColor = glass.glassHigh,
-                        elevation = 3.dp,
-                        onClick = {
-                            viewModel.startCallWithPeer(peer.uid, peer.displayName, CallType.AUDIO, onStartCall)
-                        },
-                        modifier = Modifier.width(86.dp),
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .width(68.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                val defaultType = if (callDefaultVideo) CallType.VIDEO else CallType.AUDIO
+                                viewModel.startCallWithPeer(peer.uid, peer.displayName, defaultType, onStartCall)
+                            }
+                            .padding(vertical = 4.dp),
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
+                        Box(modifier = Modifier.size(58.dp), contentAlignment = Alignment.Center) {
                             WesalAvatar(
                                 name = peer.displayName,
                                 colorIndex = peer.avatarColorIndex.toInt(),
-                                size = 48.dp,
+                                size = 56.dp,
                                 online = peer.online && peer.showOnlineStatus,
                                 photoBase64 = peer.visiblePhotoBase64(),
                             )
-                            Text(
-                                text = peer.displayName,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(21.dp)
+                                    .border(1.5.dp, glass.canvasBase, CircleShape),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (callDefaultVideo) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                }
+                            }
                         }
+                        Text(
+                            text = peer.displayName,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
         }
 
-        // All 6 Call Filter Pills
+        // All 6 Compact M3 Call Filter Chips
         val filters = listOf(
             CallFilter.ALL to "الكل",
             CallFilter.MISSED to "فائتة",
@@ -215,39 +311,23 @@ fun CallsTabScreen(
         ) {
             items(filters) { (filter, label) ->
                 val selected = selectedFilter == filter
-                Box(
-                    modifier = Modifier
-                        .then(
-                            if (selected) {
-                                Modifier.shadow(
-                                    elevation = 8.dp,
-                                    shape = RoundedCornerShape(20.dp),
-                                    ambientColor = glass.emeraldGlow.copy(alpha = 0.4f),
-                                    spotColor = glass.emeraldGlow.copy(alpha = 0.4f),
-                                )
-                            } else Modifier
+                FilterChip(
+                    selected = selected,
+                    onClick = { viewModel.selectFilter(filter) },
+                    label = {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         )
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            if (selected) Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
-                            else Brush.linearGradient(listOf(glass.surfaceTierInner, glass.glassMedium))
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (selected) Color.White.copy(alpha = 0.28f) else glass.glassBorderSubtle,
-                            shape = RoundedCornerShape(20.dp),
-                        )
-                        .clickable { viewModel.selectFilter(filter) }
-                        .testTag("call_filter_${filter.name.lowercase()}"),
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
-                    )
-                }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                    modifier = Modifier.testTag("call_filter_${filter.name.lowercase()}"),
+                )
             }
         }
 
@@ -304,23 +384,32 @@ fun CallsTabScreen(
                     LazyColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         contentPadding = PaddingValues(
-                            start = 14.dp,
-                            end = 14.dp,
-                            top = 6.dp,
-                            bottom = bottomPadding + 88.dp,
+                            start = 0.dp,
+                            end = 0.dp,
+                            top = 4.dp,
+                            bottom = bottomPadding + 92.dp,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(visibleCalls, key = { it.id }) { call ->
-                            GlassCallLogCard(
-                                call = call,
-                                currentUserId = viewModel.currentUserId,
-                                directoryMap = directoryMap,
-                                onOpenContactInfo = onOpenContactInfo,
-                                onCallAgain = { peerId, peerName, type ->
-                                    viewModel.startCallWithPeer(peerId, peerName, type, onStartCall)
-                                },
-                            )
+                        items(visibleCalls.size, key = { idx -> visibleCalls[idx].id }) { index ->
+                            val call = visibleCalls[index]
+                            Column {
+                                GlassCallLogCard(
+                                    call = call,
+                                    currentUserId = viewModel.currentUserId,
+                                    directoryMap = directoryMap,
+                                    onOpenContactInfo = onOpenContactInfo,
+                                    onCallAgain = { peerId, peerName, type ->
+                                        viewModel.startCallWithPeer(peerId, peerName, type, onStartCall)
+                                    },
+                                )
+                                if (index < visibleCalls.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = 0.6.dp,
+                                        color = glass.glassBorderSubtle.copy(alpha = 0.28f),
+                                        modifier = Modifier.padding(start = 82.dp, end = 16.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -362,8 +451,14 @@ fun CallsTabScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(modifier = Modifier.height(10.dp))
+                    val qClean = searchContact.trim().removePrefix("@")
                     val filtered = contacts.filter {
-                        searchContact.isBlank() || it.displayName.contains(searchContact, ignoreCase = true)
+                        qClean.isBlank() ||
+                            it.displayName.contains(qClean, ignoreCase = true) ||
+                            it.searchName.contains(qClean, ignoreCase = true) ||
+                            (it.username?.contains(qClean, ignoreCase = true) == true) ||
+                            (it.normalizedUsername?.contains(qClean, ignoreCase = true) == true) ||
+                            (it.searchUsername?.contains(qClean, ignoreCase = true) == true)
                     }
                     LazyColumn(modifier = Modifier.height(320.dp)) {
                         items(filtered, key = { it.uid }) { peer ->
@@ -393,8 +488,9 @@ fun CallsTabScreen(
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     val isPeerOnline = peer.online && peer.showOnlineStatus
+                                    val handlePrefix = peer.username?.takeIf { it.isNotBlank() }?.let { "@$it • " }.orEmpty()
                                     Text(
-                                        text = if (isPeerOnline) "متصل الآن" else peer.about.ifBlank { "متاح على وصال" },
+                                        text = "$handlePrefix${if (isPeerOnline) "متصل الآن" else peer.about.ifBlank { "متاح على وصال" }}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (isPeerOnline) glass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -450,6 +546,98 @@ fun CallsTabScreen(
             }
         }
     }
+
+    if (showCallSettingsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showCallSettingsSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.testTag("call_settings_sheet"),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text(
+                    text = "إعدادات المكالمات",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.4f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "تفضيل مكالمات الفيديو في الاتصال السريع",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (callDefaultVideo) "مكالمة مرئية افتراضياً" else "مكالمة صوتية افتراضياً",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = callDefaultVideo,
+                        onCheckedChange = viewModel::setCallDefaultVideo,
+                        modifier = Modifier.testTag("call_setting_default_video_switch"),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "تنبيهات المكالمات الواردة",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "إظهار إشعار فوري عند رنين المكالمة",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = callAlertsEnabled,
+                        onCheckedChange = viewModel::setCallAlertsEnabled,
+                        modifier = Modifier.testTag("call_setting_alerts_switch"),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "مكبر الصوت تلقائياً",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "تفعيل مكبر الصوت عند بدء المكالمات",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = callSpeakerDefault,
+                        onCheckedChange = viewModel::setCallSpeakerDefault,
+                        modifier = Modifier.testTag("call_setting_speaker_switch"),
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
 }
 
 @Composable
@@ -481,19 +669,17 @@ private fun GlassCallLogCard(
     }
     val iconTint = if (isMissed) glass.missedCallRed else glass.onlinePulse
 
-    FrostedGlassSurface(
-        shape = RoundedCornerShape(24.dp),
-        containerColor = glass.glassHigh,
-        elevation = 5.dp,
-        onClick = {
-            if (!isGroup && peerId.isNotBlank()) onOpenContactInfo(peerId)
-        },
-        modifier = Modifier.fillMaxWidth(),
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !isGroup && peerId.isNotBlank()) {
+                onOpenContactInfo(peerId)
+            },
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             WesalAvatar(
@@ -514,17 +700,33 @@ private fun GlassCallLogCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.height(3.dp))
+                if (!isGroup && !peerDir?.username.isNullOrBlank()) {
+                    Text(
+                        text = "@${peerDir?.username}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(
-                        imageVector = directionIcon,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(17.dp),
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = iconTint.copy(alpha = 0.14f),
+                    ) {
+                        Icon(
+                            imageVector = directionIcon,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier
+                                .padding(3.dp)
+                                .size(13.dp),
+                        )
+                    }
                     val statusLabel = buildString {
                         if (isGroup) {
                             append("جماعية • ")
@@ -552,13 +754,20 @@ private fun GlassCallLogCard(
                         .clickable { onCallAgain(peerId, peerName, call.resolvedCallType()) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    GlassIconContainer(
-                        icon = if (call.resolvedCallType() == CallType.VIDEO) Icons.Rounded.Videocam else Icons.Rounded.Call,
-                        contentDescription = "إعادة الاتصال",
-                        containerSize = 44.dp,
-                        iconSize = 22.dp,
+                    Surface(
                         shape = CircleShape,
-                    )
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (call.resolvedCallType() == CallType.VIDEO) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                                contentDescription = "إعادة الاتصال",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
                 }
             }
         }

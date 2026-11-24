@@ -170,6 +170,9 @@
         "type": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "FILE", "POLL", "LOCATION", "SYSTEM"] },
         "text": { "type": "string" },
         "mediaBase64": { "type": "string" },
+        "mediaUrl": { "type": "string" },
+        "storagePath": { "type": "string" },
+        "uploadStatus": { "type": "string", "enum": ["UPLOADING", "UPLOADED", "FAILED"] },
         "thumbnailBase64": { "type": "string" },
         "fileName": { "type": "string" },
         "mimeType": { "type": "string" },
@@ -198,6 +201,7 @@
         "expiresAt": { "type": "string", "format": "date-time" },
         "edited": { "type": "boolean" },
         "editedAt": { "type": "string", "format": "date-time" },
+        "deliveredTo": { "type": "array" },
         "readBy": { "type": "array" },
         "deleted": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -206,7 +210,7 @@
     },
     "StatusItem": {
       "title": "StatusItem",
-      "description": "Photo or Video story item with optional caption, privacy controls, 24h expiration, reactions, and archival.",
+      "description": "Photo or Video story item stored in Firebase Storage with privacy controls, audienceUids enforcement, 24h expiration, reactions, and archival.",
       "type": "object",
       "properties": {
         "authorId": { "type": "string" },
@@ -215,8 +219,12 @@
         "type": { "type": "string", "enum": ["IMAGE", "VIDEO"] },
         "caption": { "type": "string" },
         "mediaBase64": { "type": "string" },
+        "mediaUrl": { "type": "string" },
+        "storagePath": { "type": "string" },
+        "thumbnailUrl": { "type": "string" },
         "thumbnailBase64": { "type": "string" },
         "privacyMode": { "type": "string", "enum": ["EVERYONE", "CONTACTS", "EXCLUDE", "CUSTOM"] },
+        "audienceUids": { "type": "array" },
         "allowedViewerIds": { "type": "array" },
         "excludedViewerIds": { "type": "array" },
         "reactions": { "type": "object" },
@@ -227,7 +235,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "expiresAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["authorId", "authorName", "authorColorIndex", "type", "mediaBase64", "viewerIds", "active", "createdAt", "expiresAt"]
+      "required": ["authorId", "authorName", "authorColorIndex", "type", "viewerIds", "active", "createdAt", "expiresAt"]
     },
     "CallRecord": {
       "title": "CallRecord",
@@ -357,6 +365,9 @@
         "type": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "FILE", "POLL", "LOCATION"] },
         "text": { "type": "string" },
         "mediaBase64": { "type": "string" },
+        "mediaUrl": { "type": "string" },
+        "storagePath": { "type": "string" },
+        "localFilePath": { "type": "string" },
         "thumbnailBase64": { "type": "string" },
         "fileName": { "type": "string" },
         "mimeType": { "type": "string" },
@@ -385,6 +396,38 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["chatId", "chatTitle", "type", "text", "status", "retryCount", "maxRetries", "nextRetryAtMillis", "createdAt", "updatedAt"]
+    },
+    "ContactRecord": {
+      "title": "ContactRecord",
+      "description": "Accepted mutual contact entry stored under users/{uid}/contacts/{contactUid}.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "username": { "type": "string" },
+        "normalizedUsername": { "type": "string" },
+        "requestId": { "type": "string" },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "addedAt"]
+    },
+    "ContactRequest": {
+      "title": "ContactRequest",
+      "description": "Mutual contact request between two authenticated users without phone numbers.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string" },
+        "fromName": { "type": "string" },
+        "fromUsername": { "type": "string" },
+        "toUid": { "type": "string" },
+        "toName": { "type": "string" },
+        "toUsername": { "type": "string" },
+        "participantIds": { "type": "array" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REJECTED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "fromName", "toUid", "toName", "participantIds", "status", "createdAt", "updatedAt"]
     },
     "GroupActivity": {
       "title": "GroupActivity",
@@ -416,6 +459,10 @@
       "schema": { "$ref": "#/entities/UsernameMapping" },
       "description": "Unique lowercase username lookup index mapping normalizedUsername to owning Firebase UID."
     },
+    "/users/{userId}/contacts/{contactUid}": {
+      "schema": { "$ref": "#/entities/ContactRecord" },
+      "description": "Accepted mutual contacts for the user."
+    },
     "/users/{userId}/backups/{backupId}": {
       "schema": { "$ref": "#/entities/UserBackup" },
       "description": "Per-user Firestore cloud backup snapshots."
@@ -439,6 +486,10 @@
     "/users/{userId}/outboxMessages/{outboxId}": {
       "schema": { "$ref": "#/entities/OutboxMessage" },
       "description": "Per-user persistent outgoing message queue for WorkManager retries and delivery."
+    },
+    "/contact_requests/{pairId}": {
+      "schema": { "$ref": "#/entities/ContactRequest" },
+      "description": "Pairwise mutual contact requests between signed-in users."
     },
     "/directory/{userId}": {
       "schema": { "$ref": "#/entities/DirectoryUser" },

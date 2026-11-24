@@ -11,13 +11,14 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.R
+import com.example.data.firestore.FirestoreProvider
 import com.example.data.model.OutboxMessage
 import com.example.data.model.OutboxStatus
 import com.example.data.repository.ChatRepository
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.storage.StorageException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import java.io.IOException
@@ -59,12 +60,45 @@ object OutboxRetryClassifier {
                 FirebaseFirestoreException.Code.OK -> true
             }
         }
+        val storageException = generateSequence(error) { it.cause }
+            .filterIsInstance<StorageException>()
+            .firstOrNull()
+        if (storageException != null) {
+            return when (storageException.errorCode) {
+                StorageException.ERROR_NOT_AUTHORIZED,
+                StorageException.ERROR_NOT_AUTHENTICATED,
+                StorageException.ERROR_PROJECT_NOT_FOUND,
+                StorageException.ERROR_BUCKET_NOT_FOUND,
+                StorageException.ERROR_QUOTA_EXCEEDED -> false
+                else -> true
+            }
+        }
         return when (error) {
             is IllegalArgumentException,
             is IllegalStateException -> false
             is IOException -> true
             else -> true
         }
+    }
+
+    fun isStorageConfigurationOrAuthFailure(error: Throwable): Boolean {
+        val storageException = generateSequence(error) { it.cause }
+            .filterIsInstance<StorageException>()
+            .firstOrNull()
+        if (storageException != null) {
+            return storageException.errorCode in setOf(
+                StorageException.ERROR_BUCKET_NOT_FOUND,
+                StorageException.ERROR_PROJECT_NOT_FOUND,
+                StorageException.ERROR_NOT_AUTHORIZED,
+                StorageException.ERROR_NOT_AUTHENTICATED,
+                StorageException.ERROR_QUOTA_EXCEEDED,
+            ) || storageException.httpResultCode in setOf(401, 403, 404)
+        }
+        val msg = error.message?.lowercase().orEmpty()
+        return msg.contains("bucket") && msg.contains("not found") ||
+            msg.contains("does not exist") ||
+            msg.contains("app check") ||
+            msg.contains("storage") && msg.contains("403")
     }
 
     fun formatArabicFailureReason(error: Throwable): String {
@@ -83,6 +117,25 @@ object OutboxRetryClassifier {
                 else -> firestoreException.localizedMessage ?: "تعذر تسليم الرسالة"
             }
         }
+        val storageException = generateSequence(error) { it.cause }
+            .filterIsInstance<StorageException>()
+            .firstOrNull()
+        if (storageException != null) {
+            return when (storageException.errorCode) {
+                StorageException.ERROR_BUCKET_NOT_FOUND,
+                StorageException.ERROR_PROJECT_NOT_FOUND ->
+                    "خدمة التخزين السحابي غير مفعّلة لهذا المشروع بعد"
+                StorageException.ERROR_NOT_AUTHORIZED,
+                StorageException.ERROR_NOT_AUTHENTICATED ->
+                    "لا توجد صلاحية لرفع المرفق إلى التخزين السحابي"
+                StorageException.ERROR_QUOTA_EXCEEDED ->
+                    "تم تجاوز حصة التخزين السحابي المتاحة"
+                StorageException.ERROR_RETRY_LIMIT_EXCEEDED,
+                StorageException.ERROR_CANCELED ->
+                    "تعذر رفع المرفق، ستُعاد المحاولة تلقائياً"
+                else -> storageException.localizedMessage ?: "تعذر رفع المرفق إلى التخزين السحابي"
+            }
+        }
         return error.localizedMessage?.take(280) ?: "تعذر إرسال الرسالة، بانتظار إعادة المحاولة"
     }
 }
@@ -99,13 +152,15 @@ class MessageOutboxWorker(
 
     override suspend fun doWork(): Result {
         val uid = Firebase.auth.currentUser?.uid ?: return Result.success()
-        val databaseId = applicationContext.getString(R.string.firestore_database_id)
-        val db = FirebaseFirestore.getInstance(databaseId)
+        val db = FirestoreProvider.getInstance(applicationContext)
         val chatRepository = ChatRepository(db, Firebase.auth)
 
         val senderName = runCatching {
-            val snap = db.collection("users").document(uid).get().await()
-            snap.getString("displayName")?.takeIf { it.isNotBlank() }
+            val snap = FirestoreProvider.getDocumentWithCacheFallback(
+                db.collection("users").document(uid),
+                timeoutMs = 1_500L,
+            )
+            snap?.getString("displayName")?.takeIf { it.isNotBlank() }
         }.getOrNull() ?: Firebase.auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "مستخدم وصال"
 
         val targetOutboxId = inputData.getString(KEY_OUTBOX_ID)?.takeIf { it.isNotBlank() }

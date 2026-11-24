@@ -278,8 +278,13 @@ fun GlobalSearchScreen(
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                     )
+                                    val peerHandle = peerDir?.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
+                                    val subtitleText = listOfNotNull(
+                                        peerHandle,
+                                        chat.lastMessageText.takeIf { it.isNotBlank() },
+                                    ).joinToString(" • ").ifBlank { "محادثة على وصال" }
                                     Text(
-                                        text = chat.lastMessageText.ifBlank { "محادثة على وصال" },
+                                        text = subtitleText,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,

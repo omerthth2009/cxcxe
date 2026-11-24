@@ -22,7 +22,7 @@ object WesalSpacing {
     val TouchMin = 48.dp
     val NavIcon = 24.dp
     val ActionIcon = 22.dp
-    val HeaderHeight = 64.dp
+    val HeaderHeight = 56.dp
 }
 
 enum class WallpaperPreset(
@@ -33,49 +33,49 @@ enum class WallpaperPreset(
     val isDarkWallpaper: Boolean = false,
 ) {
     OBSIDIAN_EMERALD(
-        displayName = "زمردي أوبسيديان",
+        displayName = "أخضر داكن",
         primaryTint = Color(0xFF0A2A24),
         secondaryTint = Color(0xFF091B26),
-        patternAlpha = 0.36f,
+        patternAlpha = 0.24f,
         isDarkWallpaper = true,
     ),
     MIDNIGHT_SAPPHIRE(
-        displayName = "ياقوت ليلي",
+        displayName = "أزرق ليلي",
         primaryTint = Color(0xFF0B2239),
         secondaryTint = Color(0xFF101935),
-        patternAlpha = 0.34f,
+        patternAlpha = 0.22f,
         isDarkWallpaper = true,
     ),
     VELVET_AMETHYST(
-        displayName = "جمشت داكن",
+        displayName = "بنفسجي داكن",
         primaryTint = Color(0xFF1E1336),
         secondaryTint = Color(0xFF0D1E2E),
-        patternAlpha = 0.34f,
+        patternAlpha = 0.22f,
         isDarkWallpaper = true,
     ),
     AURORA_LAVENDER(
-        displayName = "زمردي لؤلؤي",
+        displayName = "أخضر فاتح",
         primaryTint = Color(0xFFD9F7EE),
         secondaryTint = Color(0xFFE6F9F5),
-        patternAlpha = 0.24f,
+        patternAlpha = 0.18f,
     ),
     GLACIER_SKY(
-        displayName = "أزرق سماوي",
+        displayName = "أزرق فاتح",
         primaryTint = Color(0xFFDBEAFE),
         secondaryTint = Color(0xFFE0F2FE),
-        patternAlpha = 0.22f,
+        patternAlpha = 0.16f,
     ),
     VIOLET_BLOOM(
         displayName = "نعناع هادئ",
         primaryTint = Color(0xFFD1FAE5),
         secondaryTint = Color(0xFFCCFBF1),
-        patternAlpha = 0.22f,
+        patternAlpha = 0.16f,
     ),
     PEARL_MINIMAL(
-        displayName = "لؤلؤي نقي",
+        displayName = "فاتح محايد",
         primaryTint = Color(0xFFF7FAF8),
         secondaryTint = Color(0xFFEFF5F2),
-        patternAlpha = 0.14f,
+        patternAlpha = 0.10f,
     );
 
     companion object {
@@ -101,7 +101,7 @@ enum class AppAccentPalette(
     val isDark: Boolean = false,
 ) {
     SOFT_DARK_GLASS(
-        displayName = "فخامة زمردية ليلية",
+        displayName = "أخضر داكن",
         primary = Color(0xFF10B981),
         primaryContainer = Color(0xFF0A3D32),
         onPrimaryContainer = Color(0xFFA7F3D0),
@@ -117,7 +117,7 @@ enum class AppAccentPalette(
         isDark = true,
     ),
     MIDNIGHT_SAPPHIRE(
-        displayName = "سماوي ليلي فاخر",
+        displayName = "أزرق داكن",
         primary = Color(0xFF38BDF8),
         primaryContainer = Color(0xFF0C3454),
         onPrimaryContainer = Color(0xFFBAE6FD),
@@ -133,7 +133,7 @@ enum class AppAccentPalette(
         isDark = true,
     ),
     ABYSSAL_GOLD(
-        displayName = "زمرد وذهب ليلي",
+        displayName = "زمردي دافئ",
         primary = Color(0xFF34D399),
         primaryContainer = Color(0xFF0B3B2E),
         onPrimaryContainer = Color(0xFFD1FAE5),
@@ -149,7 +149,7 @@ enum class AppAccentPalette(
         isDark = true,
     ),
     EMERALD_PEARL(
-        displayName = "زمردي لؤلؤي",
+        displayName = "أخضر فاتح",
         primary = Color(0xFF00A884),
         primaryContainer = Color(0xFFD8F7EE),
         onPrimaryContainer = Color(0xFF043B2E),
@@ -164,7 +164,7 @@ enum class AppAccentPalette(
         orbIndigo = Color(0xFFE0F2FE),
     ),
     SAPPHIRE_SKY(
-        displayName = "أزرق ياقوتي",
+        displayName = "أزرق سماوي",
         primary = Color(0xFF0284C7),
         primaryContainer = Color(0xFFE0F2FE),
         onPrimaryContainer = Color(0xFF0C4A6E),
@@ -179,7 +179,7 @@ enum class AppAccentPalette(
         orbIndigo = Color(0xFFE0F2FE),
     ),
     AMETHYST_BLOOM(
-        displayName = "جمشت أرجواني",
+        displayName = "أرجواني",
         primary = Color(0xFF7C3AED),
         primaryContainer = Color(0xFFEDE9FE),
         onPrimaryContainer = Color(0xFF4C1D95),
@@ -194,7 +194,7 @@ enum class AppAccentPalette(
         orbIndigo = Color(0xFFF3E8FF),
     ),
     SUNSET_CORAL(
-        displayName = "مرجان دافئ",
+        displayName = "مرجاني",
         primary = Color(0xFFE11D48),
         primaryContainer = Color(0xFFFFE4E6),
         onPrimaryContainer = Color(0xFF881337),
@@ -220,9 +220,9 @@ enum class BubbleStylePreset(
     val primaryCornerDp: Float,
     val tailCornerDp: Float,
 ) {
-    GLASS_PILL("منحوت متوازن", 22f, 6f),
-    CRISP_MODERN("هندسي حاد", 14f, 4f),
-    SOFT_ROUND("دائري انسيابي", 26f, 16f);
+    GLASS_PILL("متوازن", 20f, 6f),
+    CRISP_MODERN("حديث", 14f, 4f),
+    SOFT_ROUND("دائري", 24f, 14f);
 
     companion object {
         fun fromRaw(raw: String?): BubbleStylePreset =
@@ -324,17 +324,17 @@ fun WesalTheme(
         if (accentPalette.isDark) {
             WesalGlassColors(
                 canvasBase = ObsidianCanvasBase,
-                canvasSecondary = ObsidianCanvasSecondary,
-                glassHigh = ObsidianGlassHigh,
-                glassMedium = ObsidianGlassMedium,
-                glassLow = ObsidianGlassLow,
-                surfaceTierInner = ObsidianInnerLayer,
-                glassTintViolet = accentPalette.primary.copy(alpha = 0.16f),
-                glassBorderHighlight = accentPalette.primary.copy(alpha = 0.44f),
-                glassBorderBottom = accentPalette.secondary.copy(alpha = 0.16f),
-                glassBorderSubtle = accentPalette.primary.copy(alpha = 0.28f),
+                canvasSecondary = Color(0xFF0B1519),
+                glassHigh = Color(0xFF101E24),
+                glassMedium = Color(0xFF14242B),
+                glassLow = Color(0xFF0D181D),
+                surfaceTierInner = Color(0xFF172A32),
+                glassTintViolet = accentPalette.primary.copy(alpha = 0.14f),
+                glassBorderHighlight = Color(0xFF213840),
+                glassBorderBottom = Color(0xFF192D34),
+                glassBorderSubtle = Color(0xFF1B3038),
                 emeraldGlow = accentPalette.primary,
-                glassShadow = Color(0x66000000),
+                glassShadow = Color(0x33000000),
                 orbViolet = accentPalette.orbViolet,
                 orbBlue = accentPalette.orbBlue,
                 orbIndigo = accentPalette.orbIndigo,
@@ -342,14 +342,14 @@ fun WesalTheme(
                 sentBubbleEnd = accentPalette.sentBubbleEnd,
                 sentBubbleText = Color.White,
                 sentBubbleSubtext = Color(0xFFE0FFF7),
-                receivedBubble = Color(0xF7112026),
-                receivedBubbleBorder = accentPalette.primary.copy(alpha = 0.34f),
+                receivedBubble = Color(0xFF13232A),
+                receivedBubbleBorder = Color(0xFF213740),
                 readCheckSky = ReadCheckSky,
                 onlinePulse = OnlineEmeraldPulse,
                 unreadBadge = accentPalette.primary,
                 missedCallRed = DestructiveRose,
                 statusSeenMuted = Color(0xFF94A3B8),
-                reactionChipBg = Color(0xF515272E),
+                reactionChipBg = Color(0xFF162830),
                 wallpaperPreset = wallpaperPreset,
                 accentPalette = accentPalette,
                 bubbleStyle = bubbleStyle,
@@ -359,17 +359,17 @@ fun WesalTheme(
         } else {
             WesalGlassColors(
                 canvasBase = SnowCanvasBase,
-                canvasSecondary = wallpaperPreset.secondaryTint.copy(alpha = 0.45f),
-                glassHigh = GlassSurfaceHigh,
-                glassMedium = GlassSurfaceMedium,
-                glassLow = GlassSurfaceLow,
-                surfaceTierInner = Color(0xFFEBF5F1),
+                canvasSecondary = Color(0xFFF1F6F3),
+                glassHigh = Color(0xFFFFFFFF),
+                glassMedium = Color(0xFFF3F8F5),
+                glassLow = Color(0xFFEBF2EE),
+                surfaceTierInner = Color(0xFFE8F1ED),
                 glassTintViolet = accentPalette.primary.copy(alpha = 0.10f),
-                glassBorderHighlight = GlassBorderHighlight,
-                glassBorderBottom = accentPalette.secondary.copy(alpha = 0.20f),
-                glassBorderSubtle = accentPalette.secondary.copy(alpha = 0.24f),
+                glassBorderHighlight = Color(0xFFD5E4DD),
+                glassBorderBottom = Color(0xFFDCE8E2),
+                glassBorderSubtle = Color(0xFFDCE8E2),
                 emeraldGlow = accentPalette.primary,
-                glassShadow = GlassShadowAmbient,
+                glassShadow = Color(0x14000000),
                 orbViolet = accentPalette.orbViolet,
                 orbBlue = accentPalette.orbBlue,
                 orbIndigo = accentPalette.orbIndigo,
@@ -377,14 +377,14 @@ fun WesalTheme(
                 sentBubbleEnd = accentPalette.sentBubbleEnd,
                 sentBubbleText = SentBubbleContent,
                 sentBubbleSubtext = SentBubbleSubtext,
-                receivedBubble = ReceivedBubbleGlass,
-                receivedBubbleBorder = accentPalette.secondary.copy(alpha = 0.24f),
+                receivedBubble = Color(0xFFFFFFFF),
+                receivedBubbleBorder = Color(0xFFDCE8E2),
                 readCheckSky = ReadCheckSky,
                 onlinePulse = OnlineEmeraldPulse,
                 unreadBadge = accentPalette.primary,
                 missedCallRed = Color(0xFFE11D48),
                 statusSeenMuted = StatusSeenMuted,
-                reactionChipBg = Color(0xECEDF8F4),
+                reactionChipBg = Color(0xFFEAF3EE),
                 wallpaperPreset = wallpaperPreset,
                 accentPalette = accentPalette,
                 bubbleStyle = bubbleStyle,

@@ -40,7 +40,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Campaign
@@ -61,6 +60,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,6 +79,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -104,6 +106,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.media.MediaCompressor
 import com.example.data.model.AuthorStatusGroup
@@ -121,7 +124,6 @@ import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.QuickReactionEmojis
 import com.example.ui.components.SegmentedStatusRing
 import com.example.ui.components.TopBarOverflowAction
-import com.example.ui.components.WesalActionIconButton
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.formatChatListTime
@@ -132,6 +134,13 @@ import com.google.firebase.Timestamp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+
+private enum class UpdatesFilter(val label: String) {
+    ALL("الكل"),
+    UNSEEN("غير مشاهدة"),
+    VIEWED("مشاهدة"),
+    MUTED("مكتومة"),
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -163,6 +172,7 @@ fun StatusTabScreen(
     var activeViewerPool by remember { mutableStateOf<List<AuthorStatusGroup>>(emptyList()) }
     var showMyStoriesManageSheet by remember { mutableStateOf(false) }
     var showMutedSection by remember { mutableStateOf(false) }
+    var selectedUpdatesFilter by remember { mutableStateOf(UpdatesFilter.ALL) }
     var fullscreenVideoStory by remember { mutableStateOf<StatusItem?>(null) }
     var deleteConfirmStatus by remember { mutableStateOf<StatusItem?>(null) }
 
@@ -181,19 +191,53 @@ fun StatusTabScreen(
     Column(modifier = modifier.fillMaxSize()) {
         WesalSectionTopBar(
             title = stringResource(id = R.string.tab_status),
-            actions = {
-                WesalActionIconButton(
-                    icon = Icons.Rounded.AddCircleOutline,
-                    contentDescription = "إضافة قصة",
-                    onClick = { showCreatePickerSheet = true },
-                    modifier = Modifier.testTag("status_create_button"),
-                )
-            },
             overflowActions = listOf(
-                TopBarOverflowAction("أرشيف القصص", Icons.Rounded.Archive, onClick = onOpenArchive),
-                TopBarOverflowAction("خصوصية التحديثات", Icons.Rounded.Security, onClick = onOpenPrivacySecurity),
+                TopBarOverflowAction("إنشاء حالة", Icons.Rounded.CameraAlt) {
+                    showCreatePickerSheet = true
+                },
+                TopBarOverflowAction("خصوصية الحالة", Icons.Rounded.Security, onClick = onOpenPrivacySecurity),
+                TopBarOverflowAction("التحديثات المشاهَدة", Icons.Rounded.Visibility) {
+                    selectedUpdatesFilter = UpdatesFilter.VIEWED
+                },
+                TopBarOverflowAction("التحديثات المكتومة", Icons.AutoMirrored.Rounded.VolumeOff) {
+                    selectedUpdatesFilter = UpdatesFilter.MUTED
+                    showMutedSection = true
+                },
+                TopBarOverflowAction("أرشيف الحالات", Icons.Rounded.Archive, onClick = onOpenArchive),
             ),
         )
+
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("updates_filter_row"),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(UpdatesFilter.entries) { filter ->
+                val selected = selectedUpdatesFilter == filter
+                FilterChip(
+                    selected = selected,
+                    onClick = {
+                        selectedUpdatesFilter = filter
+                        if (filter == UpdatesFilter.MUTED) showMutedSection = true
+                    },
+                    label = {
+                        Text(
+                            text = filter.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                    modifier = Modifier.testTag("updates_filter_${filter.name.lowercase()}"),
+                )
+            }
+        }
 
         Box(
             modifier = Modifier
@@ -224,9 +268,14 @@ fun StatusTabScreen(
                 val mutedOthers = others.filter { it.isMuted }
                 val unseenOthers = activeOthers.filter { it.hasUnseen }
                 val seenOthers = activeOthers.filter { !it.hasUnseen }
-                val orderedOthers = unseenOthers + seenOthers
+                val orderedOthers = when (selectedUpdatesFilter) {
+                    UpdatesFilter.ALL -> unseenOthers + seenOthers
+                    UpdatesFilter.UNSEEN -> unseenOthers
+                    UpdatesFilter.VIEWED -> seenOthers
+                    UpdatesFilter.MUTED -> mutedOthers
+                }
 
-                LaunchedEffect(state.data) {
+                LaunchedEffect(state.data, selectedUpdatesFilter) {
                     val idx = activeViewerGroupIndex
                     if (idx != null) {
                         val currentGroup = activeViewerPool.getOrNull(idx)
@@ -252,7 +301,7 @@ fun StatusTabScreen(
                     contentPadding = PaddingValues(
                         start = 0.dp,
                         end = 0.dp,
-                        top = 10.dp,
+                        top = 6.dp,
                         bottom = bottomPadding + 92.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -383,7 +432,7 @@ fun StatusTabScreen(
                         }
                     }
 
-                    // Active My Status Summary Row (clean 3-dot management, NO exposed trash icon)
+                    // Active My Status Summary Row or Inviting "Share Your Moment" Card
                     if (myGroup != null) {
                         item {
                             FrostedGlassSurface(
@@ -440,17 +489,126 @@ fun StatusTabScreen(
                                 }
                             }
                         }
+                    } else if (selectedUpdatesFilter == UpdatesFilter.ALL) {
+                        item(key = "share_moment_banner") {
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "شارك لحظتك اليوم",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = "صورة أو فيديو قصير يختفي تلقائياً بعد ٢٤ ساعة",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            onClick = { studioEntry = StoryStudioEntry.CAMERA_PHOTO },
+                                            modifier = Modifier.size(42.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.CameraAlt,
+                                                    contentDescription = "التقاط صورة",
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = glass.glassHigh,
+                                            onClick = { studioEntry = StoryStudioEntry.GALLERY },
+                                            modifier = Modifier.size(42.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PhotoLibrary,
+                                                    contentDescription = "من المعرض",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
-                    // Status Feed Details / Empty Hint when no contact stories
-                    if (unseenOthers.isEmpty() && seenOthers.isEmpty() && mutedOthers.isEmpty() && myGroup == null) {
+                    // Visual Story Preview Cards Deck (media-first Updates identity)
+                    if (orderedOthers.isNotEmpty() && (selectedUpdatesFilter == UpdatesFilter.ALL || selectedUpdatesFilter == UpdatesFilter.UNSEEN)) {
+                        item(key = "visual_story_preview_deck") {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = if (selectedUpdatesFilter == UpdatesFilter.UNSEEN) "تحديثات غير مشاهدة" else "أحدث التحديثات المصورة",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 18.dp),
+                                )
+                                LazyRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    itemsIndexed(orderedOthers, key = { _, g -> "card_${g.authorId}" }) { idx, group ->
+                                        VisualStoryPreviewCard(
+                                            group = group,
+                                            onClick = {
+                                                activeViewerPool = orderedOthers
+                                                activeViewerGroupIndex = idx
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Status Feed Details / Empty Hint when no updates match the active filter
+                    val showFilterEmpty = when (selectedUpdatesFilter) {
+                        UpdatesFilter.ALL -> unseenOthers.isEmpty() && seenOthers.isEmpty() && mutedOthers.isEmpty() && myGroup == null
+                        UpdatesFilter.UNSEEN -> unseenOthers.isEmpty()
+                        UpdatesFilter.VIEWED -> seenOthers.isEmpty()
+                        UpdatesFilter.MUTED -> mutedOthers.isEmpty()
+                    }
+                    if (showFilterEmpty) {
                         item {
                             Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                                 EmptyStatePanel(
                                     icon = Icons.Rounded.CameraAlt,
-                                    title = stringResource(id = R.string.empty_status_title),
-                                    subtitle = stringResource(id = R.string.empty_status_subtitle),
-                                    actionLabel = "أضف تحديثاً بالصورة أو الفيديو",
+                                    title = when (selectedUpdatesFilter) {
+                                        UpdatesFilter.ALL -> stringResource(id = R.string.empty_status_title)
+                                        UpdatesFilter.UNSEEN -> "لا توجد تحديثات غير مشاهدة"
+                                        UpdatesFilter.VIEWED -> "لا توجد تحديثات مشاهدة"
+                                        UpdatesFilter.MUTED -> "لا توجد تحديثات مكتومة"
+                                    },
+                                    subtitle = if (selectedUpdatesFilter == UpdatesFilter.ALL) {
+                                        stringResource(id = R.string.empty_status_subtitle)
+                                    } else {
+                                        "جرّب التبديل إلى تبويب الكل أو أضف حالة جديدة"
+                                    },
+                                    actionLabel = if (selectedUpdatesFilter == UpdatesFilter.ALL) "أضف تحديثاً بالصورة أو الفيديو" else null,
                                     actionIcon = Icons.Rounded.CameraAlt,
                                     onActionClick = { showCreatePickerSheet = true },
                                 )
@@ -458,11 +616,26 @@ fun StatusTabScreen(
                         }
                     }
 
+                    // Viewed Updates Section when VIEWED filter is selected
+                    if (selectedUpdatesFilter == UpdatesFilter.VIEWED && seenOthers.isNotEmpty()) {
+                        itemsIndexed(seenOthers, key = { _, g -> "viewed_${g.authorId}" }) { idx, group ->
+                            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                GlassStatusGroupRow(
+                                    group = group,
+                                    onClick = {
+                                        activeViewerPool = seenOthers
+                                        activeViewerGroupIndex = idx
+                                    },
+                                )
+                            }
+                        }
+                    }
+
                     // Collapsible Muted Updates Section
-                    if (mutedOthers.isNotEmpty()) {
+                    if (mutedOthers.isNotEmpty() && (selectedUpdatesFilter == UpdatesFilter.ALL || selectedUpdatesFilter == UpdatesFilter.MUTED)) {
                         item {
                             FrostedGlassSurface(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 containerColor = glass.glassMedium,
                                 onClick = { showMutedSection = !showMutedSection },
                                 modifier = Modifier
@@ -490,7 +663,7 @@ fun StatusTabScreen(
                                 }
                             }
                         }
-                        if (showMutedSection) {
+                        if (showMutedSection || selectedUpdatesFilter == UpdatesFilter.MUTED) {
                             itemsIndexed(mutedOthers, key = { _, g -> "muted_${g.authorId}" }) { idx, group ->
                                 Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                                     GlassStatusGroupRow(
@@ -564,44 +737,61 @@ fun StatusTabScreen(
                             }
                         }
                     } else {
-                        items(followedChannels, key = { "upd_ch_${it.id}" }) { channel ->
-                            FrostedGlassSurface(
+                        item(key = "followed_channels_group") {
+                            Surface(
                                 shape = RoundedCornerShape(22.dp),
-                                containerColor = glass.glassMedium,
-                                elevation = 3.dp,
-                                onClick = { onOpenChat(channel.id) },
+                                color = glass.glassHigh,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    GlassIconContainer(
-                                        icon = Icons.Rounded.Campaign,
-                                        containerSize = 48.dp,
-                                        iconSize = 24.dp,
-                                        shape = CircleShape,
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(channel.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                        Text(
-                                            text = channel.lastMessageText.ifBlank { "${channel.effectiveMemberCount()} مشترك" },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                Column {
+                                    followedChannels.forEachIndexed { cIdx, channel ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { onOpenChat(channel.id) }
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            GlassIconContainer(
+                                                icon = Icons.Rounded.Campaign,
+                                                containerSize = 46.dp,
+                                                iconSize = 23.dp,
+                                                shape = CircleShape,
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = channel.title,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = channel.lastMessageText.ifBlank { "${channel.effectiveMemberCount()} مشترك" },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = formatChatListTime(channel.lastMessageAt ?: channel.createdAt),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        if (cIdx < followedChannels.lastIndex) {
+                                            HorizontalDivider(
+                                                thickness = 0.6.dp,
+                                                color = glass.glassBorderSubtle.copy(alpha = 0.28f),
+                                                modifier = Modifier.padding(start = 72.dp, end = 14.dp),
+                                            )
+                                        }
                                     }
-                                    Text(
-                                        text = formatChatListTime(channel.lastMessageAt ?: channel.createdAt),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
                                 }
                             }
                         }
@@ -727,10 +917,19 @@ fun StatusTabScreen(
                                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    val thumbB64 = if (st.resolvedType() == StatusType.VIDEO) st.thumbnailBase64 else st.mediaBase64
-                                    val bmp = remember(thumbB64) { MediaCompressor.decodeBase64ToBitmap(thumbB64) }
-                                    if (bmp != null) {
-                                        Image(bmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    if (st.resolvedType() == StatusType.IMAGE && !st.mediaUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = st.mediaUrl,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        val thumbB64 = if (st.resolvedType() == StatusType.VIDEO) st.thumbnailBase64 else st.mediaBase64
+                                        val bmp = remember(thumbB64) { MediaCompressor.decodeBase64ToBitmap(thumbB64) }
+                                        if (bmp != null) {
+                                            Image(bmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                        }
                                     }
                                     if (st.resolvedType() == StatusType.VIDEO) {
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
@@ -779,8 +978,10 @@ fun StatusTabScreen(
                                             leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
                                             onClick = {
                                                 menuOpen = false
-                                                MediaCompressor.shareStatusMedia(context, st)
-                                                    .onFailure { onShowMessage("تعذرت مشاركة القصة") }
+                                                scope.launch {
+                                                    MediaCompressor.shareStatusMediaAsync(context, st)
+                                                        .onFailure { onShowMessage("تعذرت مشاركة القصة") }
+                                                }
                                             },
                                         )
                                         DropdownMenuItem(
@@ -922,9 +1123,10 @@ fun StatusTabScreen(
     }
 
     val vidStory = fullscreenVideoStory
-    if (vidStory != null && !vidStory.mediaBase64.isNullOrBlank()) {
+    if (vidStory != null && (!vidStory.mediaUrl.isNullOrBlank() || !vidStory.mediaBase64.isNullOrBlank())) {
         FullscreenVideoPlayerDialog(
-            videoBase64 = vidStory.mediaBase64,
+            videoBase64 = vidStory.mediaBase64.orEmpty(),
+            videoUrl = vidStory.mediaUrl,
             cacheKey = "story_${vidStory.id}",
             caption = vidStory.caption.orEmpty(),
             onDismiss = { fullscreenVideoStory = null },
@@ -966,33 +1168,181 @@ private fun CreationOptionRow(
 }
 
 @Composable
+private fun VisualStoryPreviewCard(
+    group: AuthorStatusGroup,
+    onClick: () -> Unit,
+) {
+    val glass = LocalWesalColors.current
+    val latest = group.statuses.lastOrNull()
+    val isVideo = latest?.resolvedType() == StatusType.VIDEO
+    val thumbBase64 = if (isVideo) latest?.thumbnailBase64 else latest?.mediaBase64
+    val decodedThumb by produceState<android.graphics.Bitmap?>(initialValue = null, thumbBase64) {
+        value = if (!thumbBase64.isNullOrBlank()) {
+            MediaCompressor.decodeBase64ToBitmapAsync(thumbBase64)
+        } else null
+    }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = glass.glassHigh,
+        tonalElevation = 2.dp,
+        shadowElevation = 2.dp,
+        onClick = onClick,
+        modifier = Modifier
+            .width(136.dp)
+            .height(192.dp)
+            .border(
+                width = if (group.hasUnseen) 1.5.dp else 0.8.dp,
+                color = if (group.hasUnseen) MaterialTheme.colorScheme.primary.copy(alpha = 0.72f) else glass.glassBorderSubtle,
+                shape = RoundedCornerShape(22.dp),
+            ),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (!isVideo && !latest?.mediaUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = latest?.mediaUrl,
+                    contentDescription = group.authorName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (decodedThumb != null) {
+                Image(
+                    bitmap = decodedThumb!!.asImageBitmap(),
+                    contentDescription = group.authorName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    glass.sentBubbleStart.copy(alpha = 0.8f),
+                                    glass.sentBubbleEnd.copy(alpha = 0.9f),
+                                )
+                            )
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isVideo) Icons.Rounded.Videocam else Icons.Rounded.CameraAlt,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.75f),
+                        modifier = Modifier.size(34.dp),
+                    )
+                }
+            }
+
+            // Smooth readability scrim
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.34f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.72f),
+                            )
+                        )
+                    ),
+            )
+
+            // Top row: count pill + video play badge
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SegmentedStatusRing(
+                    segmentCount = group.statuses.size,
+                    hasUnseen = group.hasUnseen,
+                    size = 34.dp,
+                ) {
+                    WesalAvatar(
+                        name = group.authorName,
+                        colorIndex = group.authorColorIndex,
+                        size = 27.dp,
+                        photoBase64 = group.authorPhotoBase64,
+                    )
+                }
+                if (isVideo) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.45f),
+                        modifier = Modifier.size(26.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Bottom author name + time/caption
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(10.dp),
+            ) {
+                Text(
+                    text = group.authorName,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = latest?.caption?.takeIf { it.isNotBlank() } ?: formatTimeShort(latest?.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun GlassStatusGroupRow(
     group: AuthorStatusGroup,
     onClick: () -> Unit,
 ) {
     val latest = group.statuses.lastOrNull()
     FrostedGlassSurface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(20.dp),
         containerColor = LocalWesalColors.current.glassMedium,
-        elevation = 3.dp,
+        elevation = 2.dp,
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SegmentedStatusRing(
                 segmentCount = group.statuses.size,
                 hasUnseen = group.hasUnseen,
-                size = 58.dp,
+                size = 54.dp,
             ) {
                 WesalAvatar(
                     name = group.authorName,
                     colorIndex = group.authorColorIndex,
-                    size = 48.dp,
+                    size = 44.dp,
                     photoBase64 = group.authorPhotoBase64,
                 )
             }
@@ -1158,24 +1508,45 @@ fun StatusStoryViewerDialog(
             ) { _ ->
                 when (currentStatus.resolvedType()) {
                     StatusType.IMAGE -> {
-                        val bmp = remember(currentStatus.mediaBase64) {
-                            MediaCompressor.decodeBase64ToBitmap(currentStatus.mediaBase64)
-                        }
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
+                        if (!currentStatus.mediaUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = currentStatus.mediaUrl,
                                 contentDescription = "صورة القصة",
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize(),
                             )
+                        } else {
+                            val bmp = remember(currentStatus.mediaBase64) {
+                                MediaCompressor.decodeBase64ToBitmap(currentStatus.mediaBase64)
+                            }
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "صورة القصة",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                     }
                     StatusType.VIDEO -> {
                         var tempVideoFile by remember(currentStatus.id) { mutableStateOf<File?>(null) }
-                        LaunchedEffect(currentStatus.id) {
+                        LaunchedEffect(currentStatus.id, currentStatus.mediaUrl, currentStatus.mediaBase64) {
+                            val url = currentStatus.mediaUrl
                             val b64 = currentStatus.mediaBase64
-                            if (!b64.isNullOrBlank()) {
-                                tempVideoFile = MediaCompressor.writeBase64VideoToTempFile(context, b64, "story_${currentStatus.id}")
+                            tempVideoFile = when {
+                                !url.isNullOrBlank() -> MediaCompressor.downloadRemoteMediaToCacheFile(
+                                    context = context,
+                                    mediaUrl = url,
+                                    cacheKey = "story_${currentStatus.id}",
+                                    extension = "mp4",
+                                )
+                                !b64.isNullOrBlank() -> MediaCompressor.writeBase64VideoToTempFile(
+                                    context = context,
+                                    base64 = b64,
+                                    cacheKey = "story_${currentStatus.id}",
+                                )
+                                else -> null
                             }
                         }
 
@@ -1306,8 +1677,10 @@ fun StatusStoryViewerDialog(
                                     leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
                                     onClick = {
                                         showMenu = false
-                                        MediaCompressor.shareStatusMedia(context, currentStatus)
-                                            .onFailure { onShowMessage("تعذرت مشاركة القصة") }
+                                        scope.launch {
+                                            MediaCompressor.shareStatusMediaAsync(context, currentStatus)
+                                                .onFailure { onShowMessage("تعذرت مشاركة القصة") }
+                                        }
                                     },
                                 )
                                 DropdownMenuItem(

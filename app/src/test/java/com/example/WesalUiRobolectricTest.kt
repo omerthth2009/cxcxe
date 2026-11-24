@@ -55,6 +55,7 @@ import com.example.data.model.UsernameAvailability
 import com.example.data.model.UsernameLookupState
 import com.example.data.model.VoiceTranscriptUiState
 import com.example.data.preferences.ThemePreferencesRepository
+import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.UsernameSetupScreen
 import com.example.ui.components.DockTabItem
 import com.example.ui.components.FloatingGlassBottomDock
@@ -514,16 +515,37 @@ class WesalUiRobolectricTest {
         composeRule.onNodeWithText("إعادة").performClick()
         assertTrue(retried)
 
-        lookupState = UsernameLookupState.Found(samplePeer, "ahmed_iraq")
+        lookupState = UsernameLookupState.Found(
+            user = samplePeer,
+            normalizedQuery = "ahmed_iraq",
+            suggestions = listOf(
+                DirectoryUser(
+                    uid = "uid_ahmed_2",
+                    displayName = "أحمد الثاني",
+                    username = "ahmed_dev",
+                    normalizedUsername = "ahmed_dev",
+                    about = "مهندس برمجيات",
+                )
+            ),
+        )
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("username_lookup_result_card").assertIsDisplayed()
         composeRule.onNodeWithText("@ahmed_iraq").assertIsDisplayed()
+        composeRule.onNodeWithText("@ahmed_dev").assertIsDisplayed()
         composeRule.onNodeWithTag("username_lookup_message_button").performClick()
         assertEquals("uid_ahmed", messagedUid)
         composeRule.onNodeWithTag("username_lookup_profile_button").performClick()
         assertEquals("uid_ahmed", profiledUid)
         composeRule.onNodeWithTag("username_lookup_save_button").performClick()
         assertEquals("uid_ahmed", savedUid)
+
+        lookupState = UsernameLookupState.Suggestions(
+            users = listOf(samplePeer),
+            normalizedQuery = "ah",
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("username_lookup_suggestions").assertIsDisplayed()
+        composeRule.onNodeWithText("@ahmed_iraq").assertIsDisplayed()
     }
 
     @Test
@@ -667,5 +689,85 @@ class WesalUiRobolectricTest {
         composeRule.onNodeWithTag("confirm_schedule_message_button").performScrollTo().performClick()
         assertEquals("موعد المراجعة غداً", scheduledText)
     }
+
+    @Test
+    fun `datastore persists call settings preferences`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = ThemePreferencesRepository(context)
+
+        assertFalse(prefs.callDefaultVideoFlow.first())
+        assertTrue(prefs.callAlertsEnabledFlow.first())
+        assertFalse(prefs.callSpeakerDefaultFlow.first())
+
+        prefs.setCallDefaultVideo(true)
+        prefs.setCallAlertsEnabled(false)
+        prefs.setCallSpeakerDefault(true)
+
+        assertTrue(prefs.callDefaultVideoFlow.first())
+        assertFalse(prefs.callAlertsEnabledFlow.first())
+        assertTrue(prefs.callSpeakerDefaultFlow.first())
+    }
+
+    @Test
+    fun `section top bar organizes section overflow items cleanly in RTL`() {
+        var callSettingsClicked = false
+        var missedFilterClicked = false
+
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    WesalSectionTopBar(
+                        title = "المكالمات",
+                        searchEnabled = true,
+                        isSearchExpanded = false,
+                        onSearchExpandedChange = {},
+                        searchQuery = "",
+                        onSearchQueryChange = {},
+                        overflowActions = listOf(
+                            TopBarOverflowAction("المكالمات الفائتة", Icons.Rounded.Call) {
+                                missedFilterClicked = true
+                            },
+                            TopBarOverflowAction("إعدادات المكالمات", Icons.Rounded.Settings) {
+                                callSettingsClicked = true
+                            },
+                        ),
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("المكالمات").assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_overflow_button").performClick()
+        composeRule.onNodeWithText("المكالمات الفائتة").performClick()
+        assertTrue(missedFilterClicked)
+
+        composeRule.onNodeWithTag("topbar_overflow_button").performClick()
+        composeRule.onNodeWithText("إعدادات المكالمات").performClick()
+        assertTrue(callSettingsClicked)
+    }
+
+    @Test
+    fun `auth screen displays brand hero, capability pills, google sign-in, and guest mode`() {
+        var guestEntered = false
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    AuthScreen(
+                        onAuthSuccess = {},
+                        onGuestSignIn = { guestEntered = true },
+                        allowAutoSignIn = false,
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("مراسلة فورية").assertIsDisplayed()
+        composeRule.onNodeWithText("مكالمات HD").assertIsDisplayed()
+        composeRule.onNodeWithText("معرّف @username").assertIsDisplayed()
+        composeRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("guest_sign_in_button").performScrollTo().assertIsDisplayed().performClick()
+        assertTrue(guestEntered)
+    }
 }
+
 

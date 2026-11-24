@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.ChatBubble
@@ -42,10 +45,15 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -101,6 +109,13 @@ import com.example.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private enum class ContactsTabFilter {
+    ALL,
+    SAVED,
+    REQUESTS,
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ContactsScreen(
     viewModel: HomeViewModel,
@@ -124,12 +139,18 @@ fun ContactsScreen(
     val allChats by viewModel.allChats.collectAsStateWithLifecycle()
     val profile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
     val savedContacts by viewModel.savedContacts.collectAsStateWithLifecycle()
+    val acceptedContacts by viewModel.acceptedContacts.collectAsStateWithLifecycle()
+    val incomingRequests by viewModel.incomingContactRequests.collectAsStateWithLifecycle()
+    val outgoingRequests by viewModel.outgoingContactRequests.collectAsStateWithLifecycle()
     val recentDiscovered by viewModel.recentDiscoveredUsers.collectAsStateWithLifecycle()
     val usernameLookupState by viewModel.usernameLookupState.collectAsStateWithLifecycle()
 
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var exactUsernameQuery by rememberSaveable { mutableStateOf("") }
+    var showAddByUsernamePanel by rememberSaveable { mutableStateOf(false) }
+    var activeFilter by rememberSaveable { mutableStateOf(ContactsTabFilter.ALL) }
+    var showBlockedSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { msg ->
@@ -138,26 +159,29 @@ fun ContactsScreen(
     }
 
     LaunchedEffect(exactUsernameQuery) {
-        val cleaned = UsernamePolicy.normalizeInput(exactUsernameQuery)
+        val trimmed = exactUsernameQuery.trim()
+        val cleaned = UsernamePolicy.normalizeInput(trimmed)
         if (cleaned.isEmpty()) {
-            if (!searchExpanded || !UsernamePolicy.looksLikeUsernameQuery(searchQuery)) {
+            if (!searchExpanded || (!UsernamePolicy.looksLikeUsernameQuery(searchQuery) && !UsernamePolicy.looksLikePrefixSearchable(searchQuery))) {
                 viewModel.clearUsernameLookup()
             }
             return@LaunchedEffect
         }
-        if (UsernamePolicy.validate(cleaned) is UsernameValidationResult.Valid) {
-            delay(350L)
-            viewModel.lookupUserByUsername(cleaned)
+        if (UsernamePolicy.looksLikeUsernameQuery("@$cleaned") || UsernamePolicy.looksLikePrefixSearchable(cleaned)) {
+            delay(320L)
+            viewModel.lookupUserByUsername("@$cleaned")
         }
     }
 
     LaunchedEffect(searchExpanded, searchQuery) {
         if (exactUsernameQuery.isNotBlank()) return@LaunchedEffect
         val q = searchQuery.trim()
-        if (!searchExpanded || q.isEmpty() || !UsernamePolicy.looksLikeUsernameQuery(q)) {
+        val shouldLookup = searchExpanded && q.isNotEmpty() &&
+            (UsernamePolicy.looksLikeUsernameQuery(q) || UsernamePolicy.looksLikePrefixSearchable(q))
+        if (!shouldLookup) {
             viewModel.clearUsernameLookup()
         } else {
-            delay(350L)
+            delay(320L)
             viewModel.lookupUserByUsername(q)
         }
     }
@@ -172,7 +196,26 @@ fun ContactsScreen(
     })
 
     val blockedIds = profile?.blockedUserIds?.toSet() ?: emptySet()
-    val savedIds = profile?.savedContactIds?.toSet() ?: emptySet()
+    val savedIds = (acceptedContacts.map { it.uid } + (profile?.savedContactIds ?: emptyList())).toSet()
+    val incomingByUid = remember(incomingRequests) { incomingRequests.associateBy { it.fromUid } }
+    val outgoingByUid = remember(outgoingRequests) { outgoingRequests.associateBy { it.toUid } }
+
+    fun handleContactToggle(peer: DirectoryUser) {
+        val incoming = incomingByUid[peer.uid]
+        val outgoing = outgoingByUid[peer.uid]
+        when {
+            peer.uid in savedIds -> {
+                if (acceptedContacts.any { it.uid == peer.uid }) {
+                    viewModel.removeContact(peer.uid)
+                } else {
+                    viewModel.toggleSavedContact(peer.uid)
+                }
+            }
+            incoming != null -> viewModel.acceptContactRequest(incoming)
+            outgoing != null -> viewModel.cancelContactRequest(outgoing.id)
+            else -> viewModel.sendContactRequest(peer)
+        }
+    }
 
     val recentConversationPeers = remember(allChats, directoryMap, blockedIds) {
         allChats
@@ -213,30 +256,33 @@ fun ContactsScreen(
                     .navigationBarsPadding(),
             ) {
                 WesalSectionTopBar(
-                    title = "الأشخاص وجهات الاتصال",
+                    title = "جهات الاتصال",
                     onBack = onBack,
                     searchEnabled = true,
                     isSearchExpanded = searchExpanded,
                     onSearchExpandedChange = { searchExpanded = it },
                     searchQuery = searchQuery,
                     onSearchQueryChange = { searchQuery = it },
-                    searchPlaceholder = "تصفية بالاسم أو @المعرّف…",
+                    searchPlaceholder = "بحث بالاسم أو @المعرّف…",
                     searchTestTag = "contacts_search_input",
                     actions = {
                         WesalActionIconButton(
-                            icon = Icons.Rounded.QrCodeScanner,
-                            contentDescription = "مسح رمز QR",
-                            onClick = onOpenQrScanner,
-                            modifier = Modifier.testTag("contacts_qr_scanner_button"),
-                        )
-                        WesalActionIconButton(
-                            icon = Icons.Rounded.GroupAdd,
-                            contentDescription = "مجموعة جديدة",
-                            onClick = onOpenNewGroup,
-                            modifier = Modifier.testTag("contacts_new_group_button"),
+                            icon = Icons.Rounded.PersonAddAlt1,
+                            contentDescription = "إضافة جهة اتصال",
+                            onClick = { showAddByUsernamePanel = !showAddByUsernamePanel },
+                            modifier = Modifier.testTag("contacts_add_button"),
                         )
                     },
                     overflowActions = listOf(
+                        TopBarOverflowAction("إضافة عبر @username", Icons.Rounded.PersonAddAlt1) {
+                            showAddByUsernamePanel = true
+                        },
+                        TopBarOverflowAction(
+                            label = if (blockedIds.isEmpty()) "جهات الاتصال المحظورة" else "جهات الاتصال المحظورة (${blockedIds.size})",
+                            icon = Icons.Rounded.Block,
+                        ) {
+                            showBlockedSheet = true
+                        },
                         TopBarOverflowAction("بطاقتي QR", Icons.Rounded.QrCode2, onClick = onOpenQrIdentity),
                         TopBarOverflowAction("مسح رمز QR", Icons.Rounded.QrCodeScanner, onClick = onOpenQrScanner),
                         TopBarOverflowAction("مجموعة جديدة", Icons.Rounded.GroupAdd, onClick = onOpenNewGroup),
@@ -246,6 +292,79 @@ fun ContactsScreen(
                         },
                     ),
                 )
+
+                val visibleIncoming = incomingRequests.filter { it.fromUid !in blockedIds }
+                val visibleOutgoing = outgoingRequests.filter { it.toUid !in blockedIds }
+                val totalRequestsCount = visibleIncoming.size + visibleOutgoing.size
+
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("contacts_filter_row"),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item {
+                        val sel = activeFilter == ContactsTabFilter.ALL
+                        FilterChip(
+                            selected = sel,
+                            onClick = { activeFilter = ContactsTabFilter.ALL },
+                            label = {
+                                Text(
+                                    text = "الكل",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            modifier = Modifier.testTag("contacts_filter_all"),
+                        )
+                    }
+                    item {
+                        val sel = activeFilter == ContactsTabFilter.SAVED
+                        FilterChip(
+                            selected = sel,
+                            onClick = { activeFilter = ContactsTabFilter.SAVED },
+                            label = {
+                                Text(
+                                    text = if (savedContacts.isEmpty()) "المحفوظون" else "المحفوظون (${savedContacts.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            modifier = Modifier.testTag("contacts_filter_saved"),
+                        )
+                    }
+                    item {
+                        val sel = activeFilter == ContactsTabFilter.REQUESTS
+                        FilterChip(
+                            selected = sel,
+                            onClick = { activeFilter = ContactsTabFilter.REQUESTS },
+                            label = {
+                                Text(
+                                    text = if (totalRequestsCount == 0) "طلبات التواصل" else "طلبات التواصل ($totalRequestsCount)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            modifier = Modifier.testTag("contacts_filter_requests"),
+                        )
+                    }
+                }
 
                 val q = searchQuery.trim().removePrefix("@").trim()
                 val filterUser: (DirectoryUser) -> Boolean = { user ->
@@ -270,17 +389,16 @@ fun ContactsScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // 1. My Username Card + Native Share
+                    // 1. My Username Identity Banner + Native Share
                     val myUsername = profile?.username?.takeIf { it.isNotBlank() }
                     if (myUsername != null) {
                         item(key = "my_username_share_card") {
-                            FrostedGlassSurface(
-                                shape = RoundedCornerShape(24.dp),
-                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
-                                elevation = 4.dp,
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (glass.isDark) 0.36f else 0.55f),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("share_my_username_card"),
@@ -288,33 +406,43 @@ fun ContactsScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        .padding(horizontal = 14.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    GlassIconContainer(
-                                        icon = Icons.Rounded.AlternateEmail,
-                                        containerSize = 46.dp,
-                                        iconSize = 23.dp,
+                                    Surface(
                                         shape = CircleShape,
-                                    )
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(44.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AlternateEmail,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        }
+                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "معرّفك الخاص",
-                                            style = MaterialTheme.typography.labelMedium,
+                                            text = "معرّفك الخاص على وصال",
+                                            style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                         Text(
                                             text = "@$myUsername",
                                             style = MaterialTheme.typography.titleMedium,
                                             color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.Bold,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                     IconButton(
                                         onClick = onOpenQrIdentity,
                                         modifier = Modifier
-                                            .size(44.dp)
+                                            .size(42.dp)
                                             .testTag("contacts_my_qr_button"),
                                     ) {
                                         Icon(
@@ -331,7 +459,7 @@ fun ContactsScreen(
                                             }
                                         },
                                         modifier = Modifier
-                                            .size(44.dp)
+                                            .size(42.dp)
                                             .testTag("copy_my_username_button"),
                                     ) {
                                         Icon(
@@ -343,134 +471,276 @@ fun ContactsScreen(
                                     FilledTonalButton(
                                         onClick = { shareMyUsername(myUsername) },
                                         shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                         modifier = Modifier.testTag("share_my_username_button"),
                                     ) {
-                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("مشاركة")
+                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text("مشاركة", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
                         }
                     }
 
-                    // 2. Find People by Exact @username Card
-                    item(key = "find_by_username_card") {
-                        FrostedGlassSurface(
-                            shape = RoundedCornerShape(24.dp),
-                            containerColor = glass.glassHigh,
-                            elevation = 6.dp,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    // 2. Find People by Exact @username Card (expanded on action or when user enters query)
+                    if (showAddByUsernamePanel || exactUsernameQuery.isNotBlank()) {
+                        item(key = "find_by_username_card") {
+                            FrostedGlassSurface(
+                                shape = RoundedCornerShape(20.dp),
+                                containerColor = glass.glassHigh,
+                                elevation = 2.dp,
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                    Text(
-                                        text = "البحث عن أشخاص عبر @username",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                                Text(
-                                    text = "أدخل معرّف أي مستخدم (مثل @ahmed_iraq) للتواصل معه مباشرة دون الحاجة لرقم هاتف.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                        OutlinedTextField(
-                                            value = exactUsernameQuery,
-                                            onValueChange = { raw ->
-                                                exactUsernameQuery = raw
-                                                    .removePrefix("@")
-                                                    .replace(" ", "")
-                                                    .take(UsernamePolicy.MAX_LENGTH)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PersonAddAlt1,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                            Text(
+                                                text = "إضافة جهة اتصال عبر @username",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                showAddByUsernamePanel = false
+                                                exactUsernameQuery = ""
+                                                viewModel.clearUsernameLookup()
                                             },
-                                            placeholder = { Text("ahmed_iraq") },
-                                            prefix = {
-                                                Text(
-                                                    text = "@",
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    fontWeight = FontWeight.Bold,
-                                                )
-                                            },
-                                            trailingIcon = {
-                                                if (exactUsernameQuery.isNotEmpty()) {
-                                                    IconButton(
-                                                        onClick = {
-                                                            exactUsernameQuery = ""
-                                                            viewModel.clearUsernameLookup()
-                                                        },
-                                                    ) {
-                                                        Icon(Icons.Rounded.Close, contentDescription = "مسح")
-                                                    }
-                                                }
-                                            },
-                                            singleLine = true,
-                                            keyboardOptions = KeyboardOptions(
-                                                keyboardType = KeyboardType.Ascii,
-                                                imeAction = ImeAction.Search,
-                                            ),
-                                            keyboardActions = KeyboardActions(
-                                                onSearch = {
-                                                    viewModel.lookupUserByUsername(exactUsernameQuery, forceRetry = true)
-                                                }
-                                            ),
-                                            shape = RoundedCornerShape(16.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("find_username_input"),
-                                        )
+                                            modifier = Modifier.size(36.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "إغلاق")
+                                        }
                                     }
-                                    Button(
-                                        onClick = {
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                            OutlinedTextField(
+                                                value = exactUsernameQuery,
+                                                onValueChange = { raw ->
+                                                    exactUsernameQuery = raw
+                                                        .removePrefix("@")
+                                                        .replace(" ", "")
+                                                        .take(UsernamePolicy.MAX_LENGTH)
+                                                },
+                                                placeholder = { Text("ahmed_iraq") },
+                                                prefix = {
+                                                    Text(
+                                                        text = "@",
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.Bold,
+                                                    )
+                                                },
+                                                trailingIcon = {
+                                                    if (exactUsernameQuery.isNotEmpty()) {
+                                                        IconButton(
+                                                            onClick = {
+                                                                exactUsernameQuery = ""
+                                                                viewModel.clearUsernameLookup()
+                                                            },
+                                                        ) {
+                                                            Icon(Icons.Rounded.Close, contentDescription = "مسح")
+                                                        }
+                                                    }
+                                                },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(
+                                                    keyboardType = KeyboardType.Ascii,
+                                                    imeAction = ImeAction.Search,
+                                                ),
+                                                keyboardActions = KeyboardActions(
+                                                    onSearch = {
+                                                        viewModel.lookupUserByUsername(exactUsernameQuery, forceRetry = true)
+                                                    }
+                                                ),
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("find_username_input"),
+                                            )
+                                        }
+                                        Button(
+                                            onClick = {
+                                                viewModel.lookupUserByUsername(exactUsernameQuery, forceRetry = true)
+                                            },
+                                            enabled = exactUsernameQuery.isNotBlank(),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .height(54.dp)
+                                                .testTag("find_username_submit_button"),
+                                        ) {
+                                            Text("بحث")
+                                        }
+                                    }
+
+                                    UsernameLookupResultPanel(
+                                        state = usernameLookupState,
+                                        currentUserId = viewModel.currentUserId,
+                                        savedIds = savedIds,
+                                        onOpenProfile = { peer -> onOpenContactInfo(peer.uid) },
+                                        onStartChat = { peer -> viewModel.startDirectChat(peer, onOpenChat) },
+                                        onToggleSave = { peer -> handleContactToggle(peer) },
+                                        onRetry = {
                                             viewModel.lookupUserByUsername(exactUsernameQuery, forceRetry = true)
                                         },
-                                        enabled = exactUsernameQuery.isNotBlank(),
-                                        shape = RoundedCornerShape(16.dp),
-                                        modifier = Modifier
-                                            .height(54.dp)
-                                            .testTag("find_username_submit_button"),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 2b. Incoming Contact Requests
+                    if (activeFilter != ContactsTabFilter.SAVED && visibleIncoming.isNotEmpty()) {
+                        item(key = "header_incoming_requests") {
+                            ContactsSectionHeader("طلبات التواصل الواردة (${visibleIncoming.size})")
+                        }
+                        items(visibleIncoming, key = { "incoming_req_${it.id}" }) { req ->
+                            FrostedGlassSurface(
+                                shape = RoundedCornerShape(22.dp),
+                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
+                                elevation = 3.dp,
+                                onClick = { onOpenContactInfo(req.fromUid) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("incoming_contact_request_${req.id}"),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    WesalAvatar(
+                                        name = req.fromName,
+                                        size = 46.dp,
+                                        photoBase64 = directoryMap[req.fromUid]?.visiblePhotoBase64(),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = req.fromName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (!req.fromUsername.isNullOrBlank()) {
+                                            Text(
+                                                text = "@${req.fromUsername}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { viewModel.acceptContactRequest(req) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.testTag("accept_contact_request_${req.id}"),
                                     ) {
-                                        Text("بحث")
+                                        Text("قبول")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { viewModel.rejectContactRequest(req.id) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.testTag("reject_contact_request_${req.id}"),
+                                    ) {
+                                        Text("رفض")
                                     }
                                 }
-
-                                UsernameLookupResultPanel(
-                                    state = usernameLookupState,
-                                    currentUserId = viewModel.currentUserId,
-                                    savedIds = savedIds,
-                                    onOpenProfile = { peer -> onOpenContactInfo(peer.uid) },
-                                    onStartChat = { peer -> viewModel.startDirectChat(peer, onOpenChat) },
-                                    onToggleSave = { peer -> viewModel.toggleSavedContact(peer.uid) },
-                                    onRetry = {
-                                        viewModel.lookupUserByUsername(exactUsernameQuery, forceRetry = true)
-                                    },
-                                )
                             }
+                        }
+                    }
+
+                    // 2c. Pending Outgoing Contact Requests
+                    if (activeFilter != ContactsTabFilter.SAVED && visibleOutgoing.isNotEmpty()) {
+                        item(key = "header_outgoing_requests") {
+                            ContactsSectionHeader("طلبات بانتظار الموافقة (${visibleOutgoing.size})")
+                        }
+                        items(visibleOutgoing, key = { "outgoing_req_${it.id}" }) { req ->
+                            FrostedGlassSurface(
+                                shape = RoundedCornerShape(22.dp),
+                                containerColor = glass.glassHigh,
+                                elevation = 2.dp,
+                                onClick = { onOpenContactInfo(req.toUid) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("outgoing_contact_request_${req.id}"),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    WesalAvatar(
+                                        name = req.toName,
+                                        size = 42.dp,
+                                        photoBase64 = directoryMap[req.toUid]?.visiblePhotoBase64(),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = req.toName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = req.toUsername?.takeIf { it.isNotBlank() }?.let { "@$it • بانتظار القبول" }
+                                                ?: "بانتظار قبول الطلب",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { viewModel.cancelContactRequest(req.id) },
+                                        modifier = Modifier.testTag("cancel_contact_request_${req.id}"),
+                                    ) {
+                                        Text("إلغاء الطلب")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (activeFilter == ContactsTabFilter.REQUESTS && totalRequestsCount == 0) {
+                        item(key = "requests_empty") {
+                            EmptyStatePanel(
+                                icon = Icons.Rounded.PersonAddAlt1,
+                                title = "لا توجد طلبات تواصل",
+                                subtitle = "أضف أصدقاء جدد عبر البحث بـ @username أو رمز QR.",
+                                actionLabel = "إضافة عبر @username",
+                                actionIcon = Icons.Rounded.PersonAddAlt1,
+                                onActionClick = { showAddByUsernamePanel = true },
+                            )
                         }
                     }
 
                     // 3. Saved Contacts
-                    if (filteredSaved.isNotEmpty()) {
+                    if (activeFilter != ContactsTabFilter.REQUESTS && filteredSaved.isNotEmpty()) {
                         item(key = "header_saved_contacts") {
                             ContactsSectionHeader("جهات الاتصال المحفوظة (${filteredSaved.size})")
                         }
@@ -480,13 +750,24 @@ fun ContactsScreen(
                                 isSaved = true,
                                 onStartChat = { viewModel.startDirectChat(peer, onOpenChat) },
                                 onOpenProfile = { onOpenContactInfo(peer.uid) },
-                                onToggleSave = { viewModel.toggleSavedContact(peer.uid) },
+                                onToggleSave = { handleContactToggle(peer) },
+                            )
+                        }
+                    } else if (activeFilter == ContactsTabFilter.SAVED) {
+                        item(key = "saved_empty") {
+                            EmptyStatePanel(
+                                icon = Icons.Rounded.Person,
+                                title = "لا توجد جهات اتصال محفوظة",
+                                subtitle = "ابحث عبر @username لحفظ جهات الاتصال المفضلة لديك.",
+                                actionLabel = "إضافة جهة اتصال",
+                                actionIcon = Icons.Rounded.PersonAddAlt1,
+                                onActionClick = { showAddByUsernamePanel = true },
                             )
                         }
                     }
 
                     // 4. Recent Conversations
-                    if (filteredRecentChats.isNotEmpty()) {
+                    if (activeFilter == ContactsTabFilter.ALL && filteredRecentChats.isNotEmpty()) {
                         item(key = "header_recent_chats") {
                             ContactsSectionHeader("المحادثات الأخيرة (${filteredRecentChats.size})")
                         }
@@ -496,13 +777,13 @@ fun ContactsScreen(
                                 isSaved = peer.uid in savedIds,
                                 onStartChat = { viewModel.startDirectChat(peer, onOpenChat) },
                                 onOpenProfile = { onOpenContactInfo(peer.uid) },
-                                onToggleSave = { viewModel.toggleSavedContact(peer.uid) },
+                                onToggleSave = { handleContactToggle(peer) },
                             )
                         }
                     }
 
                     // 5. Recently Discovered via @username
-                    if (filteredDiscovered.isNotEmpty()) {
+                    if (activeFilter == ContactsTabFilter.ALL && filteredDiscovered.isNotEmpty()) {
                         item(key = "header_recent_discovered") {
                             ContactsSectionHeader("المكتشفون مؤخراً (${filteredDiscovered.size})")
                         }
@@ -512,54 +793,55 @@ fun ContactsScreen(
                                 isSaved = peer.uid in savedIds,
                                 onStartChat = { viewModel.startDirectChat(peer, onOpenChat) },
                                 onOpenProfile = { onOpenContactInfo(peer.uid) },
-                                onToggleSave = { viewModel.toggleSavedContact(peer.uid) },
+                                onToggleSave = { handleContactToggle(peer) },
                             )
                         }
                     }
 
                     // 6. All Discoverable Users
-                    item(key = "header_discoverable") {
-                        ContactsSectionHeader("أشخاص على وصال")
-                    }
+                    if (activeFilter == ContactsTabFilter.ALL) {
+                        item(key = "header_discoverable") {
+                            ContactsSectionHeader("أشخاص على وصال")
+                        }
 
-                    when (val state = directoryState) {
-                        is UiState.Loading -> {
-                            item(key = "directory_loading") {
-                                GlassSkeletonList(count = 4)
+                        when (val state = directoryState) {
+                            is UiState.Loading -> {
+                                item(key = "directory_loading") {
+                                    GlassSkeletonList(count = 4)
+                                }
                             }
-                        }
-                        is UiState.Error -> {
-                            item(key = "directory_error") {
-                                EmptyStatePanel(
-                                    icon = Icons.Rounded.Person,
-                                    title = "تعذر تحميل قائمة المستخدمين",
-                                    subtitle = state.message,
-                                    isError = true,
-                                )
-                            }
-                        }
-                        is UiState.Success -> {
-                            if (discoverableUsers.isEmpty()) {
-                                item(key = "directory_empty") {
+                            is UiState.Error -> {
+                                item(key = "directory_error") {
                                     EmptyStatePanel(
                                         icon = Icons.Rounded.Person,
-                                        title = if (q.isEmpty()) "لا يوجد مستخدمون ظاهرون حالياً" else "لا توجد نتائج مطابقة",
-                                        subtitle = if (q.isEmpty()) {
-                                            "استخدم البحث بـ @username بالأعلى للعثور على أي مستخدم فوراً."
-                                        } else {
-                                            "جرّب البحث بالمعرّف الدقيق @username في صندوق البحث بالأعلى."
-                                        },
+                                        title = "تعذر تحميل قائمة المستخدمين",
+                                        subtitle = state.message,
+                                        isError = true,
                                     )
                                 }
-                            } else {
-                                items(discoverableUsers, key = { "dir_${it.uid}" }) { peer ->
-                                    ContactPersonRowCard(
-                                        peer = peer,
-                                        isSaved = peer.uid in savedIds,
-                                        onStartChat = { viewModel.startDirectChat(peer, onOpenChat) },
-                                        onOpenProfile = { onOpenContactInfo(peer.uid) },
-                                        onToggleSave = { viewModel.toggleSavedContact(peer.uid) },
-                                    )
+                            }
+                            is UiState.Success -> {
+                                if (discoverableUsers.isEmpty()) {
+                                    item(key = "directory_empty") {
+                                        EmptyStatePanel(
+                                            icon = Icons.Rounded.Person,
+                                            title = if (q.isEmpty()) "لا يوجد مستخدمون ظاهرون حالياً" else "لا توجد نتائج مطابقة",
+                                            subtitle = "استخدم زر الإضافة بالأعلى للبحث عبر @username.",
+                                            actionLabel = "إضافة عبر @username",
+                                            actionIcon = Icons.Rounded.PersonAddAlt1,
+                                            onActionClick = { showAddByUsernamePanel = true },
+                                        )
+                                    }
+                                } else {
+                                    items(discoverableUsers, key = { "dir_${it.uid}" }) { peer ->
+                                        ContactPersonRowCard(
+                                            peer = peer,
+                                            isSaved = peer.uid in savedIds,
+                                            onStartChat = { viewModel.startDirectChat(peer, onOpenChat) },
+                                            onOpenProfile = { onOpenContactInfo(peer.uid) },
+                                            onToggleSave = { handleContactToggle(peer) },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -568,17 +850,110 @@ fun ContactsScreen(
             }
         }
     }
+
+    if (showBlockedSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showBlockedSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.testTag("blocked_contacts_sheet"),
+        ) {
+            val blockedList = blockedIds.toList()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "جهات الاتصال المحظورة",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.4f))
+                if (blockedList.isEmpty()) {
+                    EmptyStatePanel(
+                        icon = Icons.Rounded.Block,
+                        title = "لا توجد جهات اتصال محظورة",
+                        subtitle = "المستخدمون الذين تقوم بحظرهم سيظهرون هنا ويمكنك إلغاء حظرهم في أي وقت.",
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(blockedList, key = { "blocked_$it" }) { blockedUid ->
+                            val peer = directoryMap[blockedUid]
+                            val name = peer?.displayName?.takeIf { it.isNotBlank() } ?: "مستخدم محظور"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                WesalAvatar(
+                                    name = name,
+                                    colorIndex = peer?.avatarColorIndex?.toInt() ?: kotlin.math.abs(blockedUid.hashCode()),
+                                    size = 44.dp,
+                                    photoBase64 = peer?.visiblePhotoBase64(),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val handle = peer?.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
+                                        ?: blockedUid.take(10)
+                                    Text(
+                                        text = handle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { viewModel.unblockUser(blockedUid) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("unblock_user_$blockedUid"),
+                                ) {
+                                    Text("إلغاء الحظر")
+                                }
+                            }
+                            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.2f))
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+        }
+    }
 }
 
 @Composable
 private fun ContactsSectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        HorizontalDivider(
+            thickness = 0.6.dp,
+            color = LocalWesalColors.current.glassBorderSubtle.copy(alpha = 0.35f),
+            modifier = Modifier.weight(1f),
+        )
+    }
 }
 
 @Composable
@@ -695,117 +1070,192 @@ fun UsernameLookupResultPanel(
             }
         }
         is UsernameLookupState.Found -> {
-            val peer = state.user
-            val isSelf = peer.uid == currentUserId
-            val isSaved = peer.uid in savedIds
-            FrostedGlassSurface(
-                shape = RoundedCornerShape(18.dp),
-                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                elevation = 2.dp,
-                onClick = { if (!isSelf) onOpenProfile(peer) else onStartChat(peer) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("username_lookup_result_card"),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                UsernameLookupUserCard(
+                    peer = state.user,
+                    currentUserId = currentUserId,
+                    savedIds = savedIds,
+                    onOpenProfile = onOpenProfile,
+                    onStartChat = onStartChat,
+                    onToggleSave = onToggleSave,
+                    cardTestTag = "username_lookup_result_card",
+                )
+                if (state.suggestions.isNotEmpty()) {
+                    Text(
+                        text = "معرّفات مطابقة أخرى:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp, start = 4.dp),
+                    )
+                    Column(
+                        modifier = Modifier.testTag("username_lookup_suggestions_list"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        WesalAvatar(
-                            name = peer.displayName,
-                            colorIndex = peer.avatarColorIndex.toInt(),
-                            size = 50.dp,
-                            online = peer.online && peer.showOnlineStatus,
-                            photoBase64 = peer.visiblePhotoBase64(),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = peer.displayName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (isSelf) {
-                                    Text(
-                                        text = "(أنت)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            }
-                            if (!peer.username.isNullOrBlank()) {
-                                Text(
-                                    text = "@${peer.username}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                            Text(
-                                text = peer.about.ifBlank { "متاح على وصال" },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        state.suggestions.forEach { suggestion ->
+                            UsernameLookupUserCard(
+                                peer = suggestion,
+                                currentUserId = currentUserId,
+                                savedIds = savedIds,
+                                onOpenProfile = onOpenProfile,
+                                onStartChat = onStartChat,
+                                onToggleSave = onToggleSave,
+                                cardTestTag = "username_suggestion_${suggestion.uid}",
                             )
                         }
                     }
+                }
+            }
+        }
+        is UsernameLookupState.Suggestions -> {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("username_lookup_suggestions_list"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "نتائج مطابقة للمعرّف @${state.normalizedQuery}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                state.users.forEach { peer ->
+                    UsernameLookupUserCard(
+                        peer = peer,
+                        currentUserId = currentUserId,
+                        savedIds = savedIds,
+                        onOpenProfile = onOpenProfile,
+                        onStartChat = onStartChat,
+                        onToggleSave = onToggleSave,
+                        cardTestTag = "username_suggestion_${peer.uid}",
+                    )
+                }
+            }
+        }
+    }
+}
 
+@Composable
+private fun UsernameLookupUserCard(
+    peer: DirectoryUser,
+    currentUserId: String,
+    savedIds: Set<String>,
+    onOpenProfile: (DirectoryUser) -> Unit,
+    onStartChat: (DirectoryUser) -> Unit,
+    onToggleSave: ((DirectoryUser) -> Unit)?,
+    cardTestTag: String,
+) {
+    val glass = LocalWesalColors.current
+    val isSelf = peer.uid == currentUserId
+    val isSaved = peer.uid in savedIds
+    val isPrimaryResult = cardTestTag == "username_lookup_result_card"
+    FrostedGlassSurface(
+        shape = RoundedCornerShape(18.dp),
+        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+        elevation = 2.dp,
+        onClick = { if (!isSelf) onOpenProfile(peer) else onStartChat(peer) },
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(cardTestTag),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                WesalAvatar(
+                    name = peer.displayName,
+                    colorIndex = peer.avatarColorIndex.toInt(),
+                    size = 50.dp,
+                    online = peer.online && peer.showOnlineStatus,
+                    photoBase64 = peer.visiblePhotoBase64(),
+                )
+                Column(modifier = Modifier.weight(1f)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Button(
-                            onClick = { onStartChat(peer) },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .testTag("username_lookup_message_button"),
-                        ) {
-                            Icon(Icons.Rounded.ChatBubble, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isSelf) "الرسائل المحفوظة" else "مراسلة")
+                        Text(
+                            text = peer.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (isSelf) {
+                            Text(
+                                text = "(أنت)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
-                        if (!isSelf) {
-                            OutlinedButton(
-                                onClick = { onOpenProfile(peer) },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .testTag("username_lookup_profile_button"),
-                            ) {
-                                Icon(Icons.Rounded.PersonOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("الملف الشخصي")
-                            }
-                            if (onToggleSave != null) {
-                                IconButton(
-                                    onClick = { onToggleSave(peer) },
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .testTag("username_lookup_save_button"),
-                                ) {
-                                    Icon(
-                                        imageVector = if (isSaved) Icons.Rounded.PersonRemove else Icons.Rounded.PersonAddAlt1,
-                                        contentDescription = if (isSaved) "إزالة من المحفوظة" else "حفظ جهة الاتصال",
-                                        tint = if (isSaved) glass.onlinePulse else MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
+                    }
+                    if (!peer.username.isNullOrBlank()) {
+                        Text(
+                            text = "@${peer.username}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Text(
+                        text = peer.about.ifBlank { "متاح على وصال" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = { onStartChat(peer) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .then(if (isPrimaryResult) Modifier.testTag("username_lookup_message_button") else Modifier),
+                ) {
+                    Icon(Icons.Rounded.ChatBubble, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (isSelf) "الرسائل المحفوظة" else "مراسلة")
+                }
+                if (!isSelf) {
+                    OutlinedButton(
+                        onClick = { onOpenProfile(peer) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .then(if (isPrimaryResult) Modifier.testTag("username_lookup_profile_button") else Modifier),
+                    ) {
+                        Icon(Icons.Rounded.PersonOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("الملف الشخصي")
+                    }
+                    if (onToggleSave != null) {
+                        IconButton(
+                            onClick = { onToggleSave(peer) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .then(if (isPrimaryResult) Modifier.testTag("username_lookup_save_button") else Modifier),
+                        ) {
+                            Icon(
+                                imageVector = if (isSaved) Icons.Rounded.PersonRemove else Icons.Rounded.PersonAddAlt1,
+                                contentDescription = if (isSaved) "إزالة من المحفوظة" else "حفظ جهة الاتصال",
+                                tint = if (isSaved) glass.onlinePulse else MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                 }
@@ -823,25 +1273,23 @@ private fun ContactPersonRowCard(
     onToggleSave: () -> Unit,
 ) {
     val glass = LocalWesalColors.current
-    FrostedGlassSurface(
-        shape = RoundedCornerShape(22.dp),
-        containerColor = glass.glassHigh,
-        elevation = 3.dp,
-        onClick = onStartChat,
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onStartChat)
             .testTag("contact_item_${peer.uid}"),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 11.dp),
+                .padding(horizontal = 6.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             WesalAvatar(
                 name = peer.displayName,
                 colorIndex = peer.avatarColorIndex.toInt(),
-                size = 48.dp,
+                size = 50.dp,
                 online = peer.online && peer.showOnlineStatus,
                 photoBase64 = peer.visiblePhotoBase64(),
                 modifier = Modifier
@@ -871,26 +1319,48 @@ private fun ContactPersonRowCard(
             }
             IconButton(
                 onClick = onToggleSave,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(44.dp),
             ) {
-                Icon(
-                    imageVector = if (isSaved) Icons.Rounded.PersonRemove else Icons.Rounded.PersonAddAlt1,
-                    contentDescription = if (isSaved) "إزالة من المحفوظة" else "إضافة إلى جهات الاتصال",
-                    tint = if (isSaved) glass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(21.dp),
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = if (isSaved) glass.onlinePulse.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isSaved) Icons.Rounded.PersonRemove else Icons.Rounded.PersonAddAlt1,
+                            contentDescription = if (isSaved) "إزالة من المحفوظة" else "إضافة إلى جهات الاتصال",
+                            tint = if (isSaved) glass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
+            Spacer(modifier = Modifier.width(2.dp))
             IconButton(
                 onClick = onOpenProfile,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(44.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.PersonOutline,
-                    contentDescription = "عرض الملف الشخصي",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp),
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.PersonOutline,
+                            contentDescription = "عرض الملف الشخصي",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
         }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = glass.glassBorderSubtle.copy(alpha = 0.25f),
+            modifier = Modifier.padding(start = 68.dp, end = 8.dp),
+        )
     }
 }

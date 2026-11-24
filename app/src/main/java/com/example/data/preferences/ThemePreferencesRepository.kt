@@ -39,6 +39,9 @@ class ThemePreferencesRepository(private val context: Context) {
     private val aiFeaturesOptInKey = booleanPreferencesKey("ai_features_opt_in")
     private val remindersJsonKey = stringPreferencesKey("reminders_json")
     private val notificationToneKey = stringPreferencesKey("notification_tone")
+    private val callDefaultVideoKey = booleanPreferencesKey("call_default_video")
+    private val callAlertsEnabledKey = booleanPreferencesKey("call_alerts_enabled")
+    private val callSpeakerDefaultKey = booleanPreferencesKey("call_speaker_default")
 
     val allDraftsFlow: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
         buildMap {
@@ -96,6 +99,18 @@ class ThemePreferencesRepository(private val context: Context) {
 
     val remindersFlow: Flow<List<MessageReminder>> = context.dataStore.data.map { prefs ->
         decodeReminders(prefs[remindersJsonKey].orEmpty())
+    }
+
+    val callDefaultVideoFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[callDefaultVideoKey] ?: false
+    }
+
+    val callAlertsEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[callAlertsEnabledKey] ?: true
+    }
+
+    val callSpeakerDefaultFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[callSpeakerDefaultKey] ?: false
     }
 
     fun chatWallpaperFlow(chatId: String): Flow<WallpaperPreset?> =
@@ -199,6 +214,24 @@ class ThemePreferencesRepository(private val context: Context) {
     suspend fun setNotificationTone(preset: NotificationTonePreset) {
         context.dataStore.edit { prefs ->
             prefs[notificationToneKey] = preset.name
+        }
+    }
+
+    suspend fun setCallDefaultVideo(videoByDefault: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[callDefaultVideoKey] = videoByDefault
+        }
+    }
+
+    suspend fun setCallAlertsEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[callAlertsEnabledKey] = enabled
+        }
+    }
+
+    suspend fun setCallSpeakerDefault(speakerByDefault: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[callSpeakerDefaultKey] = speakerByDefault
         }
     }
 

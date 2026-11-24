@@ -11,6 +11,9 @@ import com.example.data.model.CallStatus
 import com.example.data.model.CallType
 import com.example.data.model.Chat
 import com.example.data.model.ChatType
+import com.example.data.model.ContactRecord
+import com.example.data.model.ContactRequest
+import com.example.data.model.ContactRequestStatus
 import com.example.data.model.DirectoryUser
 import com.example.data.model.Message
 import com.example.data.model.MessageType
@@ -69,13 +72,40 @@ class ContactProfileViewModel(
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    val acceptedContacts: StateFlow<List<ContactRecord>> = authRepository.observeContacts(currentUserId)
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val incomingContactRequests: StateFlow<List<ContactRequest>> = authRepository.observeIncomingContactRequests(currentUserId)
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val outgoingContactRequests: StateFlow<List<ContactRequest>> = authRepository.observeOutgoingContactRequests(currentUserId)
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val isAcceptedContact: StateFlow<Boolean> = acceptedContacts
+        .map { list -> list.any { it.uid == peerId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    val incomingRequestFromPeer: StateFlow<ContactRequest?> = incomingContactRequests
+        .map { list -> list.firstOrNull { it.fromUid == peerId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val outgoingRequestToPeer: StateFlow<ContactRequest?> = outgoingContactRequests
+        .map { list -> list.firstOrNull { it.toUid == peerId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
     val isBlocked: StateFlow<Boolean> = currentUserProfile
         .map { peerId in (it?.blockedUserIds ?: emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
-    val isSavedContact: StateFlow<Boolean> = currentUserProfile
-        .map { peerId in (it?.savedContactIds ?: emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+    val isSavedContact: StateFlow<Boolean> = combine(
+        currentUserProfile,
+        isAcceptedContact,
+    ) { profile, accepted ->
+        accepted || peerId in (profile?.savedContactIds ?: emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
     val mutualGroups: StateFlow<List<Chat>> = allChats
         .map { chats ->
@@ -119,12 +149,13 @@ class ContactProfileViewModel(
     val peerStories: StateFlow<AuthorStatusGroup?> = combine(
         statusRepository.observeActiveStatuses(currentUserId).catch { emit(emptyList()) },
         currentUserProfile,
+        acceptedContacts,
         allDirectory,
         peerUser,
-    ) { items, profile, contacts, directPeer ->
+    ) { items, profile, accepted, contacts, directPeer ->
         val blockedIds = profile?.blockedUserIds?.toSet() ?: emptySet()
         if (peerId in blockedIds) return@combine null
-        val contactIds = contacts.map { it.uid }.toSet() + (profile?.savedContactIds ?: emptyList())
+        val contactIds = accepted.map { it.uid }.toSet() + (profile?.savedContactIds ?: emptyList())
         val peerDir = directPeer ?: contacts.firstOrNull { it.uid == peerId }
         val peerItems = items.filter {
             it.authorId == peerId && it.isVisibleTo(currentUserId, contactIds)
@@ -170,15 +201,56 @@ class ContactProfileViewModel(
 
     fun toggleSavedContact() {
         if (peerId == currentUserId) return
+        val accepted = isAcceptedContact.value
+        val incoming = incomingRequestFromPeer.value
+        val outgoing = outgoingRequestToPeer.value
         viewModelScope.launch {
-            val current = currentUserProfile.value?.savedContactIds ?: emptyList()
-            authRepository.toggleSavedContact(peerId, current)
-                .onSuccess { added ->
-                    _events.emit(if (added) "تمت الإضافة إلى جهات الاتصال المحفوظة" else "تمت الإزالة من جهات الاتصال المحفوظة")
+            when {
+                accepted -> {
+                    authRepository.removeContact(peerId)
+                        .onSuccess { _events.emit("تمت الإزالة من جهات الاتصال") }
+                        .onFailure { err -> _events.emit(err.localizedMessage ?: "تعذر تحديث جهات الاتصال") }
                 }
-                .onFailure { err ->
-                    _events.emit(err.localizedMessage ?: "تعذر تحديث جهات الاتصال")
+                incoming != null -> {
+                    authRepository.acceptContactRequest(incoming, currentUserProfile.value)
+                        .onSuccess { _events.emit("تم قبول طلب التواصل وإضافته لجهات الاتصال") }
+                        .onFailure { err -> _events.emit(err.localizedMessage ?: "تعذر قبول الطلب") }
                 }
+                outgoing != null -> {
+                    authRepository.cancelContactRequest(outgoing.id)
+                        .onSuccess { _events.emit("تم إلغاء طلب التواصل") }
+                        .onFailure { err -> _events.emit(err.localizedMessage ?: "تعذر إلغاء الطلب") }
+                }
+                else -> {
+                    val target = peerUser.value ?: DirectoryUser(uid = peerId, displayName = "مستخدم وصال")
+                    authRepository.sendContactRequest(target, currentUserProfile.value)
+                        .onSuccess { status ->
+                            _events.emit(
+                                if (status == ContactRequestStatus.ACCEPTED) "أصبحتما جهتي اتصال"
+                                else "تم إرسال طلب التواصل"
+                            )
+                        }
+                        .onFailure { err -> _events.emit(err.localizedMessage ?: "تعذر إرسال طلب التواصل") }
+                }
+            }
+        }
+    }
+
+    fun acceptIncomingContactRequest() {
+        val incoming = incomingRequestFromPeer.value ?: return
+        viewModelScope.launch {
+            authRepository.acceptContactRequest(incoming, currentUserProfile.value)
+                .onSuccess { _events.emit("تم قبول طلب التواصل") }
+                .onFailure { err -> _events.emit(err.localizedMessage ?: "تعذر قبول الطلب") }
+        }
+    }
+
+    fun rejectIncomingContactRequest() {
+        val incoming = incomingRequestFromPeer.value ?: return
+        viewModelScope.launch {
+            authRepository.rejectContactRequest(incoming.id)
+                .onSuccess { _events.emit("تم رفض طلب التواصل") }
+                .onFailure { err -> _events.emit(err.localizedMessage ?: "تعذر رفض الطلب") }
         }
     }
 
@@ -271,6 +343,9 @@ class BookmarksAndNotificationsViewModel(
         .map { list -> list.associateBy { it.uid } }
         .catch { emit(emptyMap()) }
 
+    private val acceptedContactsFlow = authRepository.observeContacts(currentUserId).catch { emit(emptyList()) }
+    private val incomingRequestsFlow = authRepository.observeIncomingContactRequests(currentUserId).catch { emit(emptyList()) }
+
     private val baseNotificationsFlow = combine(
         chatRepository.observeUserChats(currentUserId).catch { emit(emptyList()) },
         callRepository.observeCalls(currentUserId).catch { emit(emptyList()) },
@@ -283,14 +358,34 @@ class BookmarksAndNotificationsViewModel(
 
     val notificationsState: StateFlow<UiState<List<AppNotification>>> = combine(
         baseNotificationsFlow,
+        acceptedContactsFlow,
+        incomingRequestsFlow,
         directoryMap,
         themePreferencesRepository.readNotificationIdsFlow,
-    ) { inputs, dirMap, localReadIds ->
+    ) { inputs, acceptedContacts, incomingRequests, dirMap, localReadIds ->
         val profile = inputs.profile
         val blockedIds = profile?.blockedUserIds?.toSet() ?: emptySet()
         val mutedChatIds = profile?.mutedChatIds?.toSet() ?: emptySet()
-        val contactIds = dirMap.keys
+        val contactIds = acceptedContacts.map { it.uid }.toSet() + (profile?.savedContactIds ?: emptyList())
         val list = mutableListOf<AppNotification>()
+
+        // 0. Pending contact requests
+        incomingRequests.filter { it.fromUid !in blockedIds }.forEach { req ->
+            val id = "contact_req_${req.id}"
+            val handle = req.fromUsername?.takeIf { it.isNotBlank() }?.let { " (@$it)" }.orEmpty()
+            list.add(
+                AppNotification(
+                    id = id,
+                    type = AppNotificationType.GROUP_INVITE.name,
+                    title = "طلب تواصل جديد من ${req.fromName}$handle",
+                    body = "افتح ملفه الشخصي أو جهات الاتصال للقبول أو الرفض",
+                    peerId = req.fromUid,
+                    read = id in localReadIds,
+                    createdAt = req.updatedAt ?: req.createdAt,
+                    timestampMillis = (req.updatedAt ?: req.createdAt)?.toDate()?.time ?: 0L,
+                )
+            )
+        }
 
         // 1. Unread conversations
         inputs.chats.forEach { chat ->
@@ -407,7 +502,8 @@ class BookmarksAndNotificationsViewModel(
             themePreferencesRepository.markNotificationRead(notification.id)
             if (!notification.id.startsWith("chat_") &&
                 !notification.id.startsWith("call_") &&
-                !notification.id.startsWith("story_")
+                !notification.id.startsWith("story_") &&
+                !notification.id.startsWith("contact_req_")
             ) {
                 authRepository.markUserNotificationRead(notification.id)
             }
@@ -422,7 +518,8 @@ class BookmarksAndNotificationsViewModel(
                 !it.read &&
                     !it.id.startsWith("chat_") &&
                     !it.id.startsWith("call_") &&
-                    !it.id.startsWith("story_")
+                    !it.id.startsWith("story_") &&
+                    !it.id.startsWith("contact_req_")
             }.forEach { authRepository.markUserNotificationRead(it.id) }
             _events.emit("تم تحديد جميع الإشعارات كمقروءة")
         }

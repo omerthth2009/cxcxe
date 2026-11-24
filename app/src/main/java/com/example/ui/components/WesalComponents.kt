@@ -5,6 +5,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -97,6 +98,11 @@ import java.util.Calendar
 import java.util.Locale
 import kotlin.math.abs
 
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
+
 @Composable
 fun AuroraGlassBackground(
     modifier: Modifier = Modifier,
@@ -107,75 +113,7 @@ fun AuroraGlassBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .drawWithCache {
-                val bgBrush = if (glass.isDark) {
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            glass.canvasBase,
-                            glass.canvasSecondary,
-                            glass.wallpaperPreset.primaryTint.copy(alpha = 0.28f),
-                            glass.canvasBase,
-                        )
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            glass.canvasBase,
-                            glass.wallpaperPreset.primaryTint.copy(alpha = 0.36f),
-                            glass.wallpaperPreset.secondaryTint.copy(alpha = 0.24f),
-                            glass.canvasBase,
-                        )
-                    )
-                }
-                val c1 = Offset(size.width * 0.86f, size.height * 0.08f)
-                val r1 = (size.width * 0.72f).coerceAtLeast(1f)
-                val orb1Brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.0f to glass.orbViolet.copy(alpha = if (glass.isDark) 0.26f else 0.36f),
-                        0.48f to glass.orbViolet.copy(alpha = if (glass.isDark) 0.09f else 0.14f),
-                        1.0f to Color.Transparent,
-                    ),
-                    center = c1,
-                    radius = r1,
-                )
-                val c2 = Offset(size.width * 0.12f, size.height * 0.38f)
-                val r2 = (size.width * 0.66f).coerceAtLeast(1f)
-                val orb2Brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.0f to glass.orbBlue.copy(alpha = if (glass.isDark) 0.22f else 0.34f),
-                        0.48f to glass.orbBlue.copy(alpha = if (glass.isDark) 0.08f else 0.12f),
-                        1.0f to Color.Transparent,
-                    ),
-                    center = c2,
-                    radius = r2,
-                )
-                val c3 = Offset(size.width * 0.78f, size.height * 0.86f)
-                val r3 = (size.width * 0.68f).coerceAtLeast(1f)
-                val orb3Brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.0f to glass.orbIndigo.copy(alpha = if (glass.isDark) 0.20f else 0.30f),
-                        0.48f to glass.orbIndigo.copy(alpha = if (glass.isDark) 0.07f else 0.10f),
-                        1.0f to Color.Transparent,
-                    ),
-                    center = c3,
-                    radius = r3,
-                )
-                val topSheenBrush = Brush.linearGradient(
-                    colors = listOf(
-                        glass.emeraldGlow.copy(alpha = if (glass.isDark) 0.06f else 0.04f),
-                        Color.Transparent,
-                    ),
-                    start = Offset(0f, 0f),
-                    end = Offset(size.width * 0.75f, size.height * 0.35f),
-                )
-                onDrawBehind {
-                    drawRect(brush = bgBrush)
-                    drawCircle(brush = orb1Brush, radius = r1, center = c1)
-                    drawCircle(brush = orb2Brush, radius = r2, center = c2)
-                    drawCircle(brush = orb3Brush, radius = r3, center = c3)
-                    drawRect(brush = topSheenBrush)
-                }
-            },
+            .background(glass.canvasBase),
         content = content,
     )
 }
@@ -183,44 +121,22 @@ fun AuroraGlassBackground(
 @Composable
 fun FrostedGlassSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(24.dp),
+    shape: Shape = RoundedCornerShape(20.dp),
     containerColor: Color = LocalWesalColors.current.glassHigh,
     borderHighlight: Boolean = true,
-    elevation: Dp = 8.dp,
+    elevation: Dp = 1.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val glass = LocalWesalColors.current
-    val borderBrush = remember(glass.glassBorderHighlight, glass.glassBorderBottom, glass.glassBorderSubtle) {
-        Brush.verticalGradient(
-            colors = listOf(
-                glass.glassBorderHighlight,
-                glass.glassBorderSubtle,
-                glass.glassBorderBottom,
-            )
-        )
+    val borderColor = if (borderHighlight) {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     }
-    val cappedElevation = if (elevation >= 4.dp) elevation.coerceAtMost(8.dp) else 0.dp
     val baseMod = modifier
-        .then(
-            if (cappedElevation > 0.dp) {
-                Modifier.shadow(
-                    elevation = cappedElevation,
-                    shape = shape,
-                    clip = false,
-                    ambientColor = if (glass.isDark) glass.emeraldGlow.copy(alpha = 0.20f) else glass.glassShadow,
-                    spotColor = if (glass.isDark) glass.emeraldGlow.copy(alpha = 0.24f) else glass.glassShadow,
-                )
-            } else {
-                Modifier
-            }
-        )
         .clip(shape)
         .background(containerColor)
-        .then(
-            if (borderHighlight) Modifier.border(BorderStroke(1.1.dp, borderBrush), shape)
-            else Modifier.border(BorderStroke(0.85.dp, glass.glassBorderSubtle), shape)
-        )
+        .border(BorderStroke(0.8.dp, borderColor), shape)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
 
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
@@ -232,7 +148,7 @@ fun FrostedGlassSurface(
 fun GlassIconContainer(
     icon: ImageVector,
     tint: Color = MaterialTheme.colorScheme.primary,
-    backgroundColor: Color = tint.copy(alpha = 0.16f),
+    backgroundColor: Color = tint.copy(alpha = 0.12f),
     containerSize: Dp = 44.dp,
     iconSize: Dp = 22.dp,
     shape: Shape = RoundedCornerShape(14.dp),
@@ -243,15 +159,7 @@ fun GlassIconContainer(
         modifier = modifier
             .size(containerSize)
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        backgroundColor,
-                        tint.copy(alpha = 0.08f),
-                    )
-                )
-            )
-            .border(0.9.dp, tint.copy(alpha = 0.32f), shape),
+            .background(backgroundColor),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -271,54 +179,24 @@ fun GlassGradientButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalWesalColors.current
-    val gradient = if (enabled) {
-        Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
-    } else {
-        Brush.linearGradient(
-            listOf(
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f),
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f),
-            )
-        )
-    }
-
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         contentPadding = PaddingValues(horizontal = 20.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = Color.Transparent,
-            contentColor = Color.White,
-            disabledContainerColor = Color.Transparent,
-            disabledContentColor = Color.White.copy(alpha = 0.65f),
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            disabledContainerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f),
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
-        modifier = modifier
-            .height(52.dp)
-            .then(
-                if (enabled) {
-                    Modifier.shadow(
-                        elevation = 10.dp,
-                        shape = RoundedCornerShape(18.dp),
-                        ambientColor = glass.emeraldGlow.copy(alpha = 0.45f),
-                        spotColor = glass.emeraldGlow.copy(alpha = 0.45f),
-                    )
-                } else Modifier
-            )
-            .clip(RoundedCornerShape(18.dp))
-            .background(gradient)
-            .border(
-                width = 1.dp,
-                color = if (enabled) Color.White.copy(alpha = 0.28f) else glass.glassBorderSubtle,
-                shape = RoundedCornerShape(18.dp),
-            ),
+        modifier = modifier.height(50.dp),
     ) {
         if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(21.dp),
+                modifier = Modifier.size(20.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
         }
@@ -346,26 +224,26 @@ fun FloatingGlassBottomDock(
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalWesalColors.current
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = glass.canvasSecondary,
+        tonalElevation = 2.dp,
     ) {
-        FrostedGlassSurface(
-            shape = RoundedCornerShape(30.dp),
-            containerColor = glass.glassHigh,
-            elevation = 12.dp,
+        Column(
             modifier = Modifier
-                .widthIn(max = 580.dp)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .navigationBarsPadding(),
         ) {
+            HorizontalDivider(
+                thickness = 0.6.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    .height(68.dp)
+                    .padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 items.forEachIndexed { index, item ->
@@ -374,6 +252,7 @@ fun FloatingGlassBottomDock(
                         icon = if (selectedIndex == index) item.selectedIcon else item.unselectedIcon,
                         selected = selectedIndex == index,
                         badgeCount = item.badgeCount,
+                        barBg = glass.canvasSecondary,
                         onClick = { onSelect(index) },
                         modifier = Modifier
                             .weight(1f)
@@ -393,93 +272,95 @@ fun GlassNavDockItem(
     badgeCount: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    barBg: Color = LocalWesalColors.current.canvasSecondary,
 ) {
-    val glass = LocalWesalColors.current
-    val bgColor by animateColorAsState(
+    val indicatorColor by animateColorAsState(
         targetValue = if (selected) {
-            MaterialTheme.colorScheme.primary.copy(alpha = if (glass.isDark) 0.18f else 0.14f)
+            MaterialTheme.colorScheme.primaryContainer
         } else {
             Color.Transparent
         },
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "dockBg",
+        animationSpec = tween(200),
+        label = "dockIndicatorBg",
     )
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "dockTint",
+    val indicatorWidth by animateDpAsState(
+        targetValue = if (selected) 58.dp else 32.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "dockIndicatorWidth",
     )
     val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.09f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "dockScale",
+        targetValue = if (selected) 1.07f else 1f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f),
+        label = "dockIconScale",
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(180),
+        label = "dockIconTint",
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(180),
+        label = "dockLabelTint",
     )
 
     Column(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(bgColor)
-            .then(
-                if (selected) Modifier.border(
-                    width = 0.9.dp,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
-                    shape = RoundedCornerShape(22.dp),
-                ) else Modifier
-            )
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 2.dp),
+            .padding(vertical = 5.dp, horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.Center,
     ) {
         Box(
             modifier = Modifier
-                .width(if (selected) 18.dp else 0.dp)
-                .height(2.5.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent),
-        )
-        Box(
-            modifier = Modifier.height(26.dp),
+                .width(58.dp)
+                .height(32.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = contentColor,
+            Box(
                 modifier = Modifier
-                    .size(23.dp)
-                    .graphicsLayer {
-                        scaleX = iconScale
-                        scaleY = iconScale
-                    },
+                    .width(indicatorWidth)
+                    .height(30.dp)
+                    .clip(CircleShape)
+                    .background(indicatorColor),
             )
-            if (badgeCount > 0) {
-                Box(
+            BadgedBox(
+                badge = {
+                    if (badgeCount > 0) {
+                        Badge(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = Color.White,
+                            modifier = Modifier.border(1.5.dp, barBg, CircleShape),
+                        ) {
+                            Text(
+                                text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                },
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = iconColor,
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 10.dp, y = (-3).dp)
-                        .widthIn(min = 17.dp)
-                        .height(17.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(MaterialTheme.colorScheme.primary)
-                        .border(1.5.dp, glass.canvasBase, RoundedCornerShape(9.dp))
-                        .padding(horizontal = 4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (badgeCount > 99) "99+" else badgeCount.toString(),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                        .size(22.dp)
+                        .graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        },
+                )
             }
         }
+        Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-            color = contentColor,
+            color = labelColor,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             softWrap = false,

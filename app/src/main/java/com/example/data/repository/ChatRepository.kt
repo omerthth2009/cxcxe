@@ -1,9 +1,15 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.net.Uri
+import android.util.Base64
 import com.example.R
+import com.example.data.firestore.FirestoreProvider
 import com.example.data.firestore.OperationType
 import com.example.data.firestore.handleFirestoreError
+import com.example.data.media.ChatMediaManager
+import com.example.data.media.MediaCompressor
+import com.example.data.media.MediaUploadProgress
 import com.example.data.model.Chat
 import com.example.data.model.ChatType
 import com.example.data.model.DirectoryUser
@@ -20,6 +26,7 @@ import com.example.data.model.UsernamePolicy
 import com.example.data.model.UsernameValidationResult
 import com.example.data.work.OutboxProcessingResult
 import com.example.data.work.OutboxRetryClassifier
+import com.google.android.gms.tasks.Task
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -27,35 +34,87 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
+import com.google.firebase.storage.UploadTask
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.util.Date
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+data class MessagePage(
+    val messages: List<Message>,
+    val oldestCreatedAt: Timestamp?,
+    val hasMore: Boolean,
+)
 
 class ChatRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
+    private val storage: FirebaseStorage = FirebaseStorage.getInstance(),
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        FirestoreProvider.getInstance(context)
     )
+
+    private val activeUploadTasks = ConcurrentHashMap<String, UploadTask>()
+    private val cancelledUploadIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val _uploadProgressFlow = MutableStateFlow<Map<String, MediaUploadProgress>>(emptyMap())
+    val uploadProgressFlow: StateFlow<Map<String, MediaUploadProgress>> = _uploadProgressFlow.asStateFlow()
 
     @Volatile
     private var maxKnownServerTimeMs: Long = 0L
 
+    @Volatile
+    private var serverClockOffsetMs: Long = 0L
+
     private fun recordServerTime(timestamp: Timestamp?) {
         val ms = timestamp?.toDate()?.time ?: return
+        val localNow = System.currentTimeMillis()
         if (ms > maxKnownServerTimeMs) {
             maxKnownServerTimeMs = ms
+        }
+        val delta = ms - localNow
+        if (kotlin.math.abs(delta) in 1_000L..600_000L) {
+            serverClockOffsetMs = delta
+        } else if (kotlin.math.abs(delta) < 1_000L) {
+            serverClockOffsetMs = 0L
+        }
+    }
+
+    fun estimatedServerNowMillis(): Long = System.currentTimeMillis() + serverClockOffsetMs
+
+    private suspend fun awaitTaskOfflineAware(
+        task: Task<*>,
+        isOnline: Boolean,
+        waitOnlineMs: Long = 3_500L,
+        waitOfflineMs: Long = 250L,
+    ) {
+        val completed = withTimeoutOrNull(if (isOnline) waitOnlineMs else waitOfflineMs) {
+            task.await()
+            true
+        }
+        if (completed == null && task.isComplete && !task.isSuccessful) {
+            throw (task.exception ?: IllegalStateException("تعذر حفظ التعديلات"))
         }
     }
 
@@ -115,8 +174,11 @@ class ChatRepository(
         val result = mutableMapOf<String, DirectoryUser>()
         for (targetUid in cleanIds) {
             runCatching {
-                val snap = db.collection("directory").document(targetUid).get().await()
-                val user = snap.toObject(DirectoryUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                val snap = FirestoreProvider.getDocumentWithCacheFallback(
+                    db.collection("directory").document(targetUid),
+                    timeoutMs = 1_800L,
+                )
+                val user = snap?.toObject(DirectoryUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 if (user != null) result[targetUid] = user
             }
         }
@@ -162,15 +224,152 @@ class ChatRepository(
         }
     }
 
+    suspend fun searchDirectoryUsersByPrefix(rawQuery: String, limit: Long = 15L): List<DirectoryUser> {
+        val clean = rawQuery.trim().removePrefix("@").trim().lowercase()
+        if (clean.isEmpty()) return emptyList()
+        auth.currentUser?.uid ?: return emptyList()
+
+        val merged = LinkedHashMap<String, DirectoryUser>()
+        val isAsciiUsernamePrefix = clean.matches(Regex("^[a-z0-9_]+$"))
+        if (isAsciiUsernamePrefix) {
+            runCatching {
+                val snap = db.collection("directory")
+                    .whereEqualTo("discoverable", true)
+                    .orderBy("searchUsername")
+                    .startAt(clean)
+                    .endAt(clean + "\uf8ff")
+                    .limit(limit)
+                    .get()
+                    .await()
+                snap.toObjects(DirectoryUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .forEach { user -> if (user.uid.isNotBlank()) merged[user.uid] = user }
+            }
+        }
+        if (merged.size < limit) {
+            runCatching {
+                val snap = db.collection("directory")
+                    .whereEqualTo("discoverable", true)
+                    .orderBy("searchName")
+                    .startAt(clean)
+                    .endAt(clean + "\uf8ff")
+                    .limit(limit)
+                    .get()
+                    .await()
+                snap.toObjects(DirectoryUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .forEach { user -> if (user.uid.isNotBlank()) merged.putIfAbsent(user.uid, user) }
+            }
+        }
+        return merged.values.toList()
+    }
+
+    suspend fun searchUsersByUsernameQuery(rawQuery: String): UsernameLookupState {
+        val cleanKey = UsernamePolicy.normalizeKey(rawQuery)
+        if (cleanKey.isEmpty()) return UsernameLookupState.Idle
+        if (cleanKey.any { it.isWhitespace() }) {
+            return UsernameLookupState.InvalidFormat("اسم المستخدم لا يمكن أن يحتوي على مسافات")
+        }
+        if (cleanKey.length > UsernamePolicy.MAX_LENGTH) {
+            return UsernameLookupState.InvalidFormat("يجب أن لا يتجاوز اسم المستخدم 30 حرفاً")
+        }
+        if (!cleanKey.matches(Regex("^[a-z0-9_]+$"))) {
+            return UsernameLookupState.InvalidFormat("يُسمح فقط بالأحرف الإنجليزية والأرقام والشرطة السفلية (_)")
+        }
+
+        return try {
+            requireUserId()
+
+            var exactUser: DirectoryUser? = null
+            var lookupError: Exception? = null
+            if (UsernamePolicy.validate(rawQuery) is UsernameValidationResult.Valid) {
+                try {
+                    val mappingSnap = db.collection("usernames").document(cleanKey).get().await()
+                    if (mappingSnap.exists()) {
+                        val targetUid = mappingSnap.getString("uid")?.takeIf { it.isNotBlank() }
+                        if (targetUid != null) {
+                            val dirSnap = db.collection("directory").document(targetUid).get().await()
+                            exactUser = dirSnap.toObject(
+                                DirectoryUser::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                            ) ?: DirectoryUser(
+                                uid = targetUid,
+                                displayName = "@${mappingSnap.getString("username") ?: rawQuery.trim().removePrefix("@")}",
+                                username = mappingSnap.getString("username") ?: rawQuery.trim().removePrefix("@"),
+                                normalizedUsername = cleanKey,
+                                discoverable = false,
+                            )
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lookupError = e
+                }
+            }
+
+            val prefixUsers = try {
+                db.collection("directory")
+                    .whereEqualTo("discoverable", true)
+                    .orderBy("searchUsername")
+                    .startAt(cleanKey)
+                    .endAt(cleanKey + "\uf8ff")
+                    .limit(12)
+                    .get()
+                    .await()
+                    .toObjects(DirectoryUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+
+            val resolvedExact = exactUser ?: prefixUsers.firstOrNull {
+                it.normalizedUsername?.equals(cleanKey, ignoreCase = true) == true ||
+                    it.username?.equals(cleanKey, ignoreCase = true) == true
+            }
+
+            if (resolvedExact != null) {
+                val otherSuggestions = prefixUsers.filter { it.uid != resolvedExact.uid }
+                return UsernameLookupState.Found(
+                    user = resolvedExact,
+                    normalizedQuery = cleanKey,
+                    suggestions = otherSuggestions,
+                )
+            }
+
+            if (prefixUsers.isNotEmpty()) {
+                return UsernameLookupState.Suggestions(
+                    users = prefixUsers,
+                    normalizedQuery = cleanKey,
+                )
+            }
+
+            if (lookupError != null) {
+                throw lookupError
+            }
+
+            UsernameLookupState.NotFound(cleanKey)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "usernames/$cleanKey")
+            UsernameLookupState.Error(
+                message = "تعذر البحث عن المستخدم. تحقق من اتصالك بالإنترنت ثم حاول مجدداً.",
+                lastQuery = cleanKey,
+            )
+        }
+    }
+
     fun observeUserChats(uid: String): Flow<List<Chat>> =
         db.collection("chats")
             .whereArrayContains("participantIds", uid)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
-                snapshot.toObjects(
-                    Chat::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedByDescending { it.lastMessageAt ?: it.createdAt ?: Timestamp(0, 0) }
+                snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(
+                        Chat::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )?.copy(pendingSync = doc.metadata.hasPendingWrites())
+                }.sortedByDescending { it.lastMessageAt ?: it.createdAt ?: Timestamp(0, 0) }
             }
             .catch { error ->
                 if (auth.currentUser?.uid == uid) {
@@ -199,13 +398,15 @@ class ChatRepository(
 
     fun observeChat(chatId: String, uid: String): Flow<Chat?> =
         db.collection("chats").document(chatId)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
-                snapshot.toObject(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.also {
-                    if (!snapshot.metadata.hasPendingWrites()) {
-                        recordServerTime(it.updatedAt ?: it.lastMessageAt)
+                snapshot.toObject(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?.copy(pendingSync = snapshot.metadata.hasPendingWrites())
+                    ?.also {
+                        if (!snapshot.metadata.hasPendingWrites() && !snapshot.metadata.isFromCache) {
+                            recordServerTime(it.updatedAt ?: it.lastMessageAt)
+                        }
                     }
-                }
             }
             .catch { error ->
                 if (auth.currentUser?.uid == uid) {
@@ -218,10 +419,17 @@ class ChatRepository(
         if (chatId.isBlank()) return null
         return try {
             requireUserId()
-            val snap = db.collection("chats").document(chatId).get().await()
-            snap.toObject(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.also {
-                recordServerTime(it.updatedAt ?: it.lastMessageAt)
-            }
+            val snap = FirestoreProvider.getDocumentWithCacheFallback(
+                db.collection("chats").document(chatId),
+                timeoutMs = 2_000L,
+            ) ?: return null
+            snap.toObject(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.copy(pendingSync = snap.metadata.hasPendingWrites())
+                ?.also {
+                    if (!snap.metadata.hasPendingWrites() && !snap.metadata.isFromCache) {
+                        recordServerTime(it.updatedAt ?: it.lastMessageAt)
+                    }
+                }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -230,22 +438,25 @@ class ChatRepository(
         }
     }
 
-    fun observeMessages(chatId: String, uid: String): Flow<List<Message>> =
+    fun observeMessages(chatId: String, uid: String, pageSize: Long = 50L): Flow<List<Message>> =
         db.collection("chats").document(chatId).collection("messages")
-            .snapshots()
+            .orderBy("createdAt", Query.Direction.ASCENDING)
+            .limitToLast(pageSize)
+            .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
                 val nowMillis = System.currentTimeMillis()
-                snapshot.toObjects(
-                    Message::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
+                snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(
+                        Message::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )?.copy(pendingSync = doc.metadata.hasPendingWrites())
+                }
                     .also { list ->
-                        if (!snapshot.metadata.hasPendingWrites()) {
+                        if (!snapshot.metadata.hasPendingWrites() && !snapshot.metadata.isFromCache) {
                             list.lastOrNull()?.createdAt?.let(::recordServerTime)
                         }
                     }
                     .filter { !it.isExpired(nowMillis) }
-                    .sortedBy { it.createdAt ?: Timestamp(0, 0) }
             }
             .catch { error ->
                 if (auth.currentUser?.uid == uid) {
@@ -253,6 +464,47 @@ class ChatRepository(
                 }
                 throw error
             }
+
+    suspend fun fetchOlderMessages(
+        chatId: String,
+        beforeTimestamp: Timestamp,
+        pageSize: Int = 50,
+    ): Result<MessagePage> {
+        if (chatId.isBlank()) {
+            return Result.success(MessagePage(emptyList(), null, false))
+        }
+        return try {
+            requireUserId()
+            val snap = FirestoreProvider.getQueryWithCacheFallback(
+                db.collection("chats").document(chatId).collection("messages")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .whereLessThan("createdAt", beforeTimestamp)
+                    .limit((pageSize + 1).toLong()),
+                timeoutMs = 2_200L,
+            ) ?: return Result.failure(IllegalStateException("تعذر تحميل الرسائل الأقدم في وضع عدم الاتصال"))
+            val nowMillis = System.currentTimeMillis()
+            val raw = snap.documents.mapNotNull { doc ->
+                doc.toObject(Message::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?.copy(pendingSync = doc.metadata.hasPendingWrites())
+            }
+            val hasMore = raw.size > pageSize
+            val pageItems = raw.take(pageSize)
+                .filter { !it.isExpired(nowMillis) }
+                .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+            Result.success(
+                MessagePage(
+                    messages = pageItems,
+                    oldestCreatedAt = pageItems.firstOrNull()?.createdAt,
+                    hasMore = hasMore,
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "chats/$chatId/messages")
+            Result.failure(e)
+        }
+    }
 
     suspend fun searchGlobalMessages(chats: List<Chat>, query: String): List<Pair<Chat, Message>> {
         val clean = query.trim().lowercase()
@@ -262,10 +514,14 @@ class ChatRepository(
         val results = mutableListOf<Pair<Chat, Message>>()
         for (chat in chats.take(25)) {
             runCatching {
-                val msgs = db.collection("chats").document(chat.id).collection("messages")
-                    .get()
-                    .await()
-                    .toObjects(Message::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                val snap = FirestoreProvider.getQueryWithCacheFallback(
+                    db.collection("chats").document(chat.id).collection("messages"),
+                    timeoutMs = 1_500L,
+                )
+                val msgs = snap?.documents?.mapNotNull { doc ->
+                    doc.toObject(Message::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?.copy(pendingSync = doc.metadata.hasPendingWrites())
+                }.orEmpty()
                 msgs.filter { msg ->
                     !msg.deleted && !msg.isExpired(nowMillis) && (
                         msg.text.lowercase().contains(clean) ||
@@ -282,6 +538,7 @@ class ChatRepository(
     suspend fun getOrCreateDirectChat(
         currentUserName: String,
         peer: DirectoryUser,
+        isOnline: Boolean = true,
     ): Result<String> {
         val uid = try {
             requireUserId()
@@ -294,8 +551,8 @@ class ChatRepository(
 
         return try {
             val docRef = db.collection("chats").document(chatId)
-            val existing = docRef.get().await()
-            if (!existing.exists()) {
+            val existing = FirestoreProvider.getDocumentWithCacheFallback(docRef, timeoutMs = 2_000L)
+            if (existing == null || !existing.exists()) {
                 val names = mutableMapOf(
                     uid to currentUserName.ifBlank { "أنا" }.take(60),
                     peer.uid to peer.displayName.ifBlank { "مستخدم وصال" }.take(60),
@@ -319,7 +576,7 @@ class ChatRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-                docRef.set(payload).await()
+                awaitTaskOfflineAware(docRef.set(payload), isOnline = isOnline)
             }
             Result.success(chatId)
         } catch (e: CancellationException) {
@@ -328,6 +585,43 @@ class ChatRepository(
             handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
+    }
+
+    private suspend fun ensureDirectChatCommittedIfNeeded(chat: Chat) {
+        if (chat.resolvedType() != ChatType.DIRECT || chat.id.isBlank()) return
+        val docRef = db.collection("chats").document(chat.id)
+        val serverExists = runCatching {
+            docRef.get(Source.SERVER).await().exists()
+        }.getOrElse { err ->
+            val ffe = generateSequence(err) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (ffe?.code == FirebaseFirestoreException.Code.NOT_FOUND) false else return
+        }
+        if (serverExists) return
+
+        val uid = auth.currentUser?.uid ?: return
+        val participants = chat.participantIds.ifEmpty { listOf(uid) }.distinct().sorted()
+        val unread = participants.associateWith { chat.unreadCounts[it] ?: 0L }
+        val payload = mapOf(
+            "type" to "DIRECT",
+            "title" to "",
+            "description" to "",
+            "participantIds" to participants,
+            "participantNames" to chat.participantNames,
+            "adminIds" to (chat.adminIds.ifEmpty { participants }),
+            "lastMessageText" to "",
+            "lastMessageType" to "TEXT",
+            "lastMessageSenderId" to uid,
+            "lastMessageAt" to FieldValue.serverTimestamp(),
+            "unreadCounts" to unread,
+            "pinnedMessageId" to "",
+            "pinnedMessagePreview" to "",
+            "typingUsers" to emptyMap<String, Any>(),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        runCatching { docRef.set(payload).await() }
     }
 
     suspend fun createGroupChat(
@@ -585,7 +879,15 @@ class ChatRepository(
         type: MessageType,
         text: String,
         mediaBase64: String? = null,
+        mediaUrl: String? = null,
+        storagePath: String? = null,
+        uploadStatus: String? = null,
+        deliveryStatus: String? = null,
         thumbnailBase64: String? = null,
+        thumbnailUrl: String? = null,
+        thumbnailStoragePath: String? = null,
+        width: Long? = null,
+        height: Long? = null,
         fileName: String? = null,
         mimeType: String? = null,
         fileSizeBytes: Long? = null,
@@ -605,6 +907,7 @@ class ChatRepository(
         locationLabel: String? = null,
         expiresAt: Timestamp? = null,
         messageId: String? = null,
+        isOnline: Boolean = true,
     ): Result<Unit> {
         val cleanText = text.trim().take(4000)
         if (type == MessageType.TEXT && cleanText.isEmpty()) {
@@ -615,6 +918,13 @@ class ChatRepository(
         }
         if (mediaBase64 != null && mediaBase64.length > 600_000) {
             return Result.failure(IllegalArgumentException("حجم المرفق يتجاوز الحد المسموح"))
+        }
+        if (fileSizeBytes != null && fileSizeBytes > ChatMediaManager.MAX_CHAT_MEDIA_BYTES) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "حجم الملف (${ChatMediaManager.formatReadableSize(fileSizeBytes)}) يتجاوز الحد الأقصى المسموح به وهو 30 MB"
+                )
+            )
         }
         val chatId = chat.id
         if (chatId.isBlank()) {
@@ -639,18 +949,29 @@ class ChatRepository(
                 chatRef.collection("messages").document()
             }
             val messagePayload = mapOf(
+                "messageId" to messageRef.id,
                 "chatId" to chatId,
                 "senderId" to uid,
                 "senderName" to senderName.ifBlank { "مستخدم وصال" }.take(60),
                 "participantIds" to chat.participantIds,
                 "type" to type.name,
                 "text" to cleanText,
-                "mediaBase64" to mediaBase64,
-                "thumbnailBase64" to thumbnailBase64,
+                "mediaBase64" to mediaBase64?.takeIf { it.isNotBlank() },
+                "mediaUrl" to mediaUrl?.takeIf { it.isNotBlank() }?.take(1000),
+                "storagePath" to storagePath?.takeIf { it.isNotBlank() }?.take(300),
+                "uploadStatus" to uploadStatus?.takeIf { it.isNotBlank() }?.take(32),
+                "deliveryStatus" to (deliveryStatus?.takeIf { it.isNotBlank() } ?: "SENT"),
+                "thumbnailBase64" to thumbnailBase64?.takeIf { it.isNotBlank() },
+                "thumbnailUrl" to thumbnailUrl?.takeIf { it.isNotBlank() }?.take(1000),
+                "thumbnailStoragePath" to thumbnailStoragePath?.takeIf { it.isNotBlank() }?.take(300),
+                "width" to width?.coerceIn(0L, 20_000L),
+                "height" to height?.coerceIn(0L, 20_000L),
                 "fileName" to fileName?.take(160),
                 "mimeType" to mimeType?.take(100),
-                "fileSizeBytes" to fileSizeBytes?.coerceIn(0L, 5_000_000L),
-                "durationMs" to durationMs?.coerceIn(0L, 300_000L),
+                "fileSizeBytes" to fileSizeBytes?.coerceIn(0L, ChatMediaManager.MAX_CHAT_MEDIA_BYTES),
+                "durationMs" to durationMs?.let {
+                    if (type == MessageType.AUDIO) it.coerceIn(0L, 120_000L) else it.coerceIn(0L, 3_600_000L)
+                },
                 "waveform" to waveform?.take(64),
                 "replyToId" to replyToId?.take(128),
                 "replyPreview" to replyPreview?.take(160),
@@ -673,6 +994,7 @@ class ChatRepository(
                 "editHistory" to emptyList<String>(),
                 "expiresAt" to effectiveExpiresAt,
                 "edited" to false,
+                "deliveredTo" to listOf(uid),
                 "readBy" to listOf(uid),
                 "deleted" to false,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -711,7 +1033,7 @@ class ChatRepository(
             val batch = db.batch()
             batch.set(messageRef, messagePayload)
             batch.update(chatRef, chatUpdates)
-            batch.commit().await()
+            awaitTaskOfflineAware(batch.commit(), isOnline = isOnline)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -721,7 +1043,12 @@ class ChatRepository(
         }
     }
 
-    suspend fun votePoll(chatId: String, message: Message, optionIndex: Int): Result<Unit> {
+    suspend fun votePoll(
+        chatId: String,
+        message: Message,
+        optionIndex: Int,
+        isOnline: Boolean = true,
+    ): Result<Unit> {
         if (message.pollClosed || message.deleted) return Result.success(Unit)
         return try {
             val uid = requireUserId()
@@ -740,10 +1067,12 @@ class ChatRepository(
             } else {
                 currentVotes[uid] = selected.sorted().joinToString(",")
             }
-            db.collection("chats").document(chatId)
-                .collection("messages").document(message.id)
-                .update("pollVotes", currentVotes)
-                .await()
+            awaitTaskOfflineAware(
+                db.collection("chats").document(chatId)
+                    .collection("messages").document(message.id)
+                    .update("pollVotes", currentVotes),
+                isOnline = isOnline,
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -794,17 +1123,39 @@ class ChatRepository(
         senderName: String,
         original: Message,
     ): Result<Unit> {
+        val sanitizedFileSizeBytes = when {
+            (original.fileSizeBytes ?: 0L) > 0L -> original.fileSizeBytes
+            !original.mediaUrl.isNullOrBlank() && original.resolvedType() in setOf(
+                MessageType.IMAGE,
+                MessageType.VIDEO,
+                MessageType.FILE,
+            ) -> 1L
+            else -> original.fileSizeBytes
+        }
+        val sanitizedDurationMs = if (original.resolvedType() == MessageType.AUDIO) {
+            original.durationMs?.coerceIn(0L, 120_000L)
+        } else {
+            original.durationMs
+        }
         return sendMessage(
             chat = targetChat,
             senderName = senderName,
             type = original.resolvedType(),
             text = original.text,
             mediaBase64 = original.mediaBase64,
+            mediaUrl = original.mediaUrl,
+            storagePath = original.storagePath,
+            uploadStatus = original.uploadStatus,
+            deliveryStatus = "SENT",
             thumbnailBase64 = original.thumbnailBase64,
+            thumbnailUrl = original.thumbnailUrl,
+            thumbnailStoragePath = original.thumbnailStoragePath,
+            width = original.width,
+            height = original.height,
             fileName = original.fileName,
             mimeType = original.mimeType,
-            fileSizeBytes = original.fileSizeBytes,
-            durationMs = original.durationMs,
+            fileSizeBytes = sanitizedFileSizeBytes,
+            durationMs = sanitizedDurationMs,
             waveform = original.waveform,
             forwardedFrom = original.senderName.ifBlank { "مستخدم وصال" }.take(60),
             pollQuestion = original.pollQuestion,
@@ -841,6 +1192,7 @@ class ChatRepository(
         messageId: String,
         currentReactions: Map<String, String>,
         emoji: String,
+        isOnline: Boolean = true,
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
@@ -850,10 +1202,12 @@ class ChatRepository(
             } else {
                 next[uid] = emoji
             }
-            db.collection("chats").document(chatId)
-                .collection("messages").document(messageId)
-                .update("reactions", next)
-                .await()
+            awaitTaskOfflineAware(
+                db.collection("chats").document(chatId)
+                    .collection("messages").document(messageId)
+                    .update("reactions", next),
+                isOnline = isOnline,
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -869,6 +1223,7 @@ class ChatRepository(
         newText: String,
         previousText: String = "",
         existingHistory: List<String> = emptyList(),
+        isOnline: Boolean = true,
     ): Result<Unit> {
         val cleanText = newText.trim().take(4000)
         if (cleanText.isEmpty()) {
@@ -882,16 +1237,19 @@ class ChatRepository(
             } else {
                 existingHistory.takeLast(10)
             }
-            db.collection("chats").document(chatId)
-                .collection("messages").document(messageId)
-                .update(
-                    mapOf(
-                        "text" to cleanText,
-                        "edited" to true,
-                        "editedAt" to FieldValue.serverTimestamp(),
-                        "editHistory" to nextHistory,
-                    )
-                ).await()
+            awaitTaskOfflineAware(
+                db.collection("chats").document(chatId)
+                    .collection("messages").document(messageId)
+                    .update(
+                        mapOf(
+                            "text" to cleanText,
+                            "edited" to true,
+                            "editedAt" to FieldValue.serverTimestamp(),
+                            "editHistory" to nextHistory,
+                        )
+                    ),
+                isOnline = isOnline,
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -901,14 +1259,20 @@ class ChatRepository(
         }
     }
 
-    suspend fun toggleMessageImportant(chatId: String, message: Message): Result<Boolean> {
+    suspend fun toggleMessageImportant(
+        chatId: String,
+        message: Message,
+        isOnline: Boolean = true,
+    ): Result<Boolean> {
         return try {
             requireUserId()
             val next = !message.important
-            db.collection("chats").document(chatId)
-                .collection("messages").document(message.id)
-                .update("important", next)
-                .await()
+            awaitTaskOfflineAware(
+                db.collection("chats").document(chatId)
+                    .collection("messages").document(message.id)
+                    .update("important", next),
+                isOnline = isOnline,
+            )
             Result.success(next)
         } catch (e: CancellationException) {
             throw e
@@ -948,17 +1312,21 @@ class ChatRepository(
         chatId: String,
         messageId: String,
         preview: String,
+        isOnline: Boolean = true,
     ): Result<Unit> {
         return try {
             requireUserId()
-            db.collection("chats").document(chatId)
-                .update(
-                    mapOf(
-                        "pinnedMessageId" to messageId.take(128),
-                        "pinnedMessagePreview" to preview.take(160),
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
+            awaitTaskOfflineAware(
+                db.collection("chats").document(chatId)
+                    .update(
+                        mapOf(
+                            "pinnedMessageId" to messageId.take(128),
+                            "pinnedMessagePreview" to preview.take(160),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ),
+                isOnline = isOnline,
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -968,17 +1336,23 @@ class ChatRepository(
         }
     }
 
-    suspend fun unpinMessage(chatId: String): Result<Unit> {
+    suspend fun unpinMessage(
+        chatId: String,
+        isOnline: Boolean = true,
+    ): Result<Unit> {
         return try {
             requireUserId()
-            db.collection("chats").document(chatId)
-                .update(
-                    mapOf(
-                        "pinnedMessageId" to "",
-                        "pinnedMessagePreview" to "",
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
+            awaitTaskOfflineAware(
+                db.collection("chats").document(chatId)
+                    .update(
+                        mapOf(
+                            "pinnedMessageId" to "",
+                            "pinnedMessagePreview" to "",
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ),
+                isOnline = isOnline,
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -993,9 +1367,11 @@ class ChatRepository(
         if (chatId.isBlank()) return Result.success(Unit)
         return try {
             val value: Any = if (isTyping) FieldValue.serverTimestamp() else FieldValue.delete()
-            db.collection("chats").document(chatId)
-                .update("typingUsers.$uid", value)
-                .await()
+            withTimeoutOrNull(1_200L) {
+                db.collection("chats").document(chatId)
+                    .update("typingUsers.$uid", value)
+                    .await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1150,46 +1526,109 @@ class ChatRepository(
             if (chat.unreadCountFor(uid) > 0) {
                 val updatedUnread = chat.unreadCounts.toMutableMap()
                 updatedUnread[uid] = 0L
-                db.collection("chats").document(chatId).update(
-                    mapOf(
-                        "unreadCounts" to updatedUnread,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
+                withTimeoutOrNull(1_200L) {
+                    db.collection("chats").document(chatId).update(
+                        mapOf(
+                            "unreadCounts" to updatedUnread,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                }
             }
             if (sendReadReceipts) {
-                unreadMessages
+                val toMark = unreadMessages
                     .filter { uid !in it.readBy && it.id.isNotBlank() }
                     .take(30)
-                    .forEach { msg ->
-                        db.collection("chats").document(chatId)
-                            .collection("messages").document(msg.id)
-                            .update("readBy", FieldValue.arrayUnion(uid))
-                            .await()
+                if (toMark.isNotEmpty()) {
+                    val col = db.collection("chats").document(chatId).collection("messages")
+                    val batch = db.batch()
+                    toMark.forEach { msg ->
+                        batch.update(
+                            col.document(msg.id),
+                            mapOf(
+                                "deliveredTo" to FieldValue.arrayUnion(uid),
+                                "readBy" to FieldValue.arrayUnion(uid),
+                            )
+                        )
                     }
+                    withTimeoutOrNull(1_200L) {
+                        batch.commit().await()
+                    }
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId")
+            if (!FirestoreProvider.isOfflineOrTransient(e)) {
+                handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId")
+            }
             Result.failure(e)
         }
     }
 
-    suspend fun softDeleteMessage(chatId: String, messageId: String): Result<Unit> {
+    suspend fun markMessagesDelivered(
+        chatId: String,
+        messages: List<Message>,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        if (chatId.isBlank()) return Result.success(Unit)
+        val pending = messages.filter { msg ->
+            msg.id.isNotBlank() && !msg.deleted && msg.senderId != uid && uid !in msg.deliveredTo
+        }.take(25)
+        if (pending.isEmpty()) return Result.success(Unit)
+        return try {
+            val batch = db.batch()
+            val col = db.collection("chats").document(chatId).collection("messages")
+            pending.forEach { msg ->
+                batch.update(col.document(msg.id), "deliveredTo", FieldValue.arrayUnion(uid))
+            }
+            withTimeoutOrNull(1_200L) {
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.success(Unit)
+        }
+    }
+
+    suspend fun softDeleteMessage(
+        chatId: String,
+        messageId: String,
+        isOnline: Boolean = true,
+    ): Result<Unit> {
         return try {
             requireUserId()
-            db.collection("chats").document(chatId)
+            val msgRef = db.collection("chats").document(chatId)
                 .collection("messages").document(messageId)
-                .update(
+            val msgSnap = runCatching {
+                FirestoreProvider.getDocumentWithCacheFallback(msgRef, timeoutMs = 1_200L)
+            }.getOrNull()
+            val existingPath = msgSnap?.getString("storagePath")
+            val existingThumbPath = msgSnap?.getString("thumbnailStoragePath")
+            if (isOnline && !existingPath.isNullOrBlank()) {
+                runCatching { withTimeoutOrNull(1_500L) { storage.reference.child(existingPath).delete().await() } }
+            }
+            if (isOnline && !existingThumbPath.isNullOrBlank()) {
+                runCatching { withTimeoutOrNull(1_500L) { storage.reference.child(existingThumbPath).delete().await() } }
+            }
+            awaitTaskOfflineAware(
+                msgRef.update(
                     mapOf(
                         "deleted" to true,
                         "text" to "",
                         "mediaBase64" to "",
+                        "mediaUrl" to "",
+                        "storagePath" to "",
                         "thumbnailBase64" to "",
+                        "thumbnailUrl" to "",
+                        "thumbnailStoragePath" to "",
                     )
-                ).await()
+                ),
+                isOnline = isOnline,
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1503,7 +1942,15 @@ class ChatRepository(
         type: MessageType,
         text: String,
         mediaBase64: String? = null,
+        mediaUrl: String? = null,
+        storagePath: String? = null,
+        localFilePath: String? = null,
         thumbnailBase64: String? = null,
+        thumbnailUrl: String? = null,
+        thumbnailStoragePath: String? = null,
+        localThumbnailPath: String? = null,
+        width: Long? = null,
+        height: Long? = null,
         fileName: String? = null,
         mimeType: String? = null,
         fileSizeBytes: Long? = null,
@@ -1533,6 +1980,13 @@ class ChatRepository(
         if (mediaBase64 != null && mediaBase64.length > 600_000) {
             return Result.failure(IllegalArgumentException("حجم المرفق يتجاوز الحد المسموح"))
         }
+        if (fileSizeBytes != null && fileSizeBytes > ChatMediaManager.MAX_CHAT_MEDIA_BYTES) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "حجم الملف (${ChatMediaManager.formatReadableSize(fileSizeBytes)}) يتجاوز الحد الأقصى المسموح به وهو 30 MB"
+                )
+            )
+        }
         if (chatId.isBlank()) {
             return Result.failure(IllegalArgumentException("معرف المحادثة غير صالح"))
         }
@@ -1543,17 +1997,29 @@ class ChatRepository(
             val docRef = db.collection("users").document(uid).collection("outboxMessages").document(outboxId)
             val cleanTitle = chatTitle.ifBlank { "محادثة وصال" }.take(80)
             val cleanPollOptions = pollOptions?.map { it.trim().take(80) }?.filter { it.isNotEmpty() }?.take(10)
+            val boundedSize = fileSizeBytes?.coerceIn(0L, ChatMediaManager.MAX_CHAT_MEDIA_BYTES)
+            val boundedDurationMs = durationMs?.let {
+                if (type == MessageType.AUDIO) it.coerceIn(0L, 120_000L) else it.coerceIn(0L, 3_600_000L)
+            }
             val payload = mapOf(
                 "chatId" to chatId,
                 "chatTitle" to cleanTitle,
                 "type" to type.name,
                 "text" to cleanText,
-                "mediaBase64" to mediaBase64,
-                "thumbnailBase64" to thumbnailBase64,
+                "mediaBase64" to mediaBase64?.takeIf { it.isNotBlank() },
+                "mediaUrl" to mediaUrl?.takeIf { it.isNotBlank() },
+                "storagePath" to storagePath?.takeIf { it.isNotBlank() },
+                "localFilePath" to localFilePath?.takeIf { it.isNotBlank() },
+                "thumbnailBase64" to thumbnailBase64?.takeIf { it.isNotBlank() },
+                "thumbnailUrl" to thumbnailUrl?.takeIf { it.isNotBlank() }?.take(1000),
+                "thumbnailStoragePath" to thumbnailStoragePath?.takeIf { it.isNotBlank() }?.take(300),
+                "localThumbnailPath" to localThumbnailPath?.takeIf { it.isNotBlank() }?.take(500),
+                "width" to width?.coerceIn(0L, 20_000L),
+                "height" to height?.coerceIn(0L, 20_000L),
                 "fileName" to fileName?.take(160),
                 "mimeType" to mimeType?.take(100),
-                "fileSizeBytes" to fileSizeBytes?.coerceIn(0L, 5_000_000L),
-                "durationMs" to durationMs?.coerceIn(0L, 300_000L),
+                "fileSizeBytes" to boundedSize,
+                "durationMs" to boundedDurationMs,
                 "waveform" to waveform?.take(64),
                 "replyToId" to replyToId?.take(128),
                 "replyPreview" to replyPreview?.take(160),
@@ -1577,8 +2043,6 @@ class ChatRepository(
                 "updatedAt" to FieldValue.serverTimestamp(),
             ).filterValues { it != null }
 
-            // Firestore writes to the local disk persistence queue synchronously before returning Task;
-            // bounded wait lets online validation errors surface quickly without blocking offline sends.
             withTimeoutOrNull(900L) {
                 docRef.set(payload).await()
             }
@@ -1590,12 +2054,20 @@ class ChatRepository(
                     chatTitle = cleanTitle,
                     type = type.name,
                     text = cleanText,
-                    mediaBase64 = mediaBase64,
-                    thumbnailBase64 = thumbnailBase64,
+                    mediaBase64 = mediaBase64?.takeIf { it.isNotBlank() },
+                    mediaUrl = mediaUrl?.takeIf { it.isNotBlank() },
+                    storagePath = storagePath?.takeIf { it.isNotBlank() },
+                    localFilePath = localFilePath?.takeIf { it.isNotBlank() },
+                    thumbnailBase64 = thumbnailBase64?.takeIf { it.isNotBlank() },
+                    thumbnailUrl = thumbnailUrl?.takeIf { it.isNotBlank() }?.take(1000),
+                    thumbnailStoragePath = thumbnailStoragePath?.takeIf { it.isNotBlank() }?.take(300),
+                    localThumbnailPath = localThumbnailPath?.takeIf { it.isNotBlank() }?.take(500),
+                    width = width?.coerceIn(0L, 20_000L),
+                    height = height?.coerceIn(0L, 20_000L),
                     fileName = fileName?.take(160),
                     mimeType = mimeType?.take(100),
-                    fileSizeBytes = fileSizeBytes?.coerceIn(0L, 5_000_000L),
-                    durationMs = durationMs?.coerceIn(0L, 300_000L),
+                    fileSizeBytes = boundedSize,
+                    durationMs = boundedDurationMs,
                     waveform = waveform?.take(64),
                     replyToId = replyToId?.take(128),
                     replyPreview = replyPreview?.take(160),
@@ -1626,6 +2098,7 @@ class ChatRepository(
     }
 
     suspend fun retryOutboxMessageNow(outboxId: String): Result<Unit> {
+        cancelledUploadIds.remove(outboxId)
         return try {
             val uid = requireUserId()
             withTimeoutOrNull(800L) {
@@ -1651,7 +2124,24 @@ class ChatRepository(
         }
     }
 
+    suspend fun cancelActiveUpload(item: OutboxMessage): Result<Unit> {
+        cancelledUploadIds.add(item.id)
+        activeUploadTasks.remove(item.id)?.cancel()
+        _uploadProgressFlow.update { it - item.id }
+        ChatMediaManager.cleanupStagedFiles(item.localFilePath, item.localThumbnailPath)
+        if (!item.storagePath.isNullOrBlank()) {
+            runCatching { storage.reference.child(item.storagePath).delete().await() }
+        }
+        if (!item.thumbnailStoragePath.isNullOrBlank()) {
+            runCatching { storage.reference.child(item.thumbnailStoragePath).delete().await() }
+        }
+        return deleteOutboxMessage(item.id)
+    }
+
     suspend fun deleteOutboxMessage(outboxId: String): Result<Unit> {
+        cancelledUploadIds.add(outboxId)
+        activeUploadTasks.remove(outboxId)?.cancel()
+        _uploadProgressFlow.update { it - outboxId }
         return try {
             val uid = requireUserId()
             withTimeoutOrNull(800L) {
@@ -1674,6 +2164,9 @@ class ChatRepository(
         cachedChat: Chat?,
         senderName: String,
     ): Result<Unit> {
+        if (item.id in cancelledUploadIds) {
+            return Result.failure(CancellationException("تم إلغاء الإرسال من قبل المستخدم"))
+        }
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً."))
         val outboxRef = db.collection("users").document(uid).collection("outboxMessages").document(item.id)
@@ -1696,54 +2189,454 @@ class ChatRepository(
         val alreadyDelivered = runCatching {
             db.collection("chats").document(targetChat.id)
                 .collection("messages").document(item.id)
-                .get()
+                .get(Source.SERVER)
                 .await()
                 .exists()
         }.getOrDefault(false)
 
         if (alreadyDelivered) {
+            ChatMediaManager.cleanupStagedFiles(item.localFilePath, item.localThumbnailPath)
+            _uploadProgressFlow.update { it - item.id }
             withTimeoutOrNull(800L) { runCatching { outboxRef.delete().await() } }
             return Result.success(Unit)
         }
 
-        val sendResult = sendMessage(
-            chat = targetChat,
-            senderName = senderName,
-            type = item.resolvedType(),
-            text = item.text,
-            mediaBase64 = item.mediaBase64,
-            thumbnailBase64 = item.thumbnailBase64,
-            fileName = item.fileName,
-            mimeType = item.mimeType,
-            fileSizeBytes = item.fileSizeBytes,
-            durationMs = item.durationMs,
-            waveform = item.waveform,
-            replyToId = item.replyToId,
-            replyPreview = item.replyPreview,
-            forwardedFrom = item.forwardedFrom,
-            pollQuestion = item.pollQuestion,
-            pollOptions = item.pollOptions,
-            pollAnonymous = item.pollAnonymous,
-            pollMultiChoice = item.pollMultiChoice,
-            important = item.important,
-            ephemeral = item.ephemeral,
-            locationLat = item.locationLat,
-            locationLng = item.locationLng,
-            locationLabel = item.locationLabel,
-            expiresAt = item.expiresAtMillis?.takeIf { it > 0L }?.let { Timestamp(Date(it)) },
-            messageId = item.id,
-        )
+        // Ensure newly created direct chats exist on Firestore server before running message batch
+        ensureDirectChatCommittedIfNeeded(targetChat)
+
+        var resolvedMediaBase64 = item.mediaBase64?.takeIf { it.isNotBlank() }
+        var resolvedMediaUrl = item.mediaUrl?.takeIf { it.isNotBlank() }
+        var resolvedStoragePath = item.storagePath?.takeIf { it.isNotBlank() }
+        var resolvedThumbUrl = item.thumbnailUrl?.takeIf { it.isNotBlank() }
+        var resolvedThumbStoragePath = item.thumbnailStoragePath?.takeIf { it.isNotBlank() }
+        var resolvedUploadStatus = if (resolvedMediaUrl != null) "UPLOADED" else null
+        var authoritativeFileSize = item.fileSizeBytes
+        val localPath = item.localFilePath?.takeIf { it.isNotBlank() }
+        val localThumbPath = item.localThumbnailPath?.takeIf { it.isNotBlank() }
+        val msgType = item.resolvedType()
+
+        if (msgType == MessageType.AUDIO && resolvedMediaUrl == null && resolvedMediaBase64 == null && localPath != null) {
+            val localFile = File(localPath)
+            if (!localFile.exists() || localFile.length() <= 0L) {
+                val missingErr = IllegalStateException("ملف الصوت المؤقت غير موجود، يرجى إعادة التسجيل")
+                markOutboxFailed(outboxRef, item.retryCount + 1, missingErr.message ?: "تعذر رفع الصوت")
+                return Result.failure(missingErr)
+            }
+            val actualBytes = localFile.length()
+            authoritativeFileSize = actualBytes
+            try {
+                val path = "voice_messages/${targetChat.id}/${item.id}.m4a"
+                val ref = storage.reference.child(path)
+                val metadata = StorageMetadata.Builder()
+                    .setContentType(item.mimeType?.takeIf { it.isNotBlank() } ?: "audio/mp4")
+                    .build()
+                _uploadProgressFlow.update {
+                    it + (item.id to MediaUploadProgress(item.id, 0.05f, 0L, actualBytes, "جارٍ رفع البصمة الصوتية…"))
+                }
+                val uploadTask = ref.putFile(Uri.fromFile(localFile), metadata)
+                uploadTask.addOnProgressListener { snap ->
+                    val total = snap.totalByteCount.takeIf { it > 0L } ?: actualBytes
+                    val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0.05f, 0.96f)
+                    _uploadProgressFlow.update {
+                        it + (item.id to MediaUploadProgress(item.id, fraction, snap.bytesTransferred, total, "جارٍ رفع البصمة الصوتية…"))
+                    }
+                }
+                activeUploadTasks[item.id] = uploadTask
+                try {
+                    uploadTask.await()
+                } finally {
+                    activeUploadTasks.remove(item.id)
+                }
+                resolvedMediaUrl = ref.downloadUrl.await().toString()
+                resolvedStoragePath = path
+                resolvedUploadStatus = "UPLOADED"
+                withTimeoutOrNull(800L) {
+                    runCatching {
+                        outboxRef.update(
+                            mapOf(
+                                "mediaUrl" to resolvedMediaUrl,
+                                "storagePath" to resolvedStoragePath,
+                                "fileSizeBytes" to authoritativeFileSize,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        ).await()
+                    }
+                }
+            } catch (e: CancellationException) {
+                _uploadProgressFlow.update { it - item.id }
+                if (item.id !in cancelledUploadIds) {
+                    withContext(NonCancellable) {
+                        resetOutboxToQueuedAfterCancel(outboxRef)
+                    }
+                }
+                throw e
+            } catch (e: Exception) {
+                _uploadProgressFlow.update { it - item.id }
+                if (actualBytes <= 420_000L && OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(e)) {
+                    val encoded = runCatching { Base64.encodeToString(localFile.readBytes(), Base64.NO_WRAP) }.getOrNull()
+                    if (!encoded.isNullOrBlank() && encoded.length <= 600_000) {
+                        resolvedMediaBase64 = encoded
+                        resolvedMediaUrl = null
+                        resolvedStoragePath = null
+                    } else {
+                        recordRetryAttempt(outboxRef, item, e)
+                        return Result.failure(e)
+                    }
+                } else {
+                    recordRetryAttempt(outboxRef, item, e)
+                    return Result.failure(e)
+                }
+            }
+        } else if (msgType == MessageType.FILE && resolvedMediaUrl == null && resolvedMediaBase64 == null && localPath != null) {
+            val localFile = File(localPath)
+            if (!localFile.exists() || localFile.length() <= 0L) {
+                val missingErr = IllegalStateException("المستند غير متاح محلياً، يرجى إعادة الاختيار")
+                markOutboxFailed(outboxRef, item.retryCount + 1, missingErr.message ?: "المستند غير موجود")
+                return Result.failure(missingErr)
+            }
+            val actualBytes = localFile.length()
+            authoritativeFileSize = actualBytes
+            if (actualBytes > ChatMediaManager.MAX_CHAT_MEDIA_BYTES) {
+                val limitErr = IllegalArgumentException(
+                    "حجم الملف (${ChatMediaManager.formatReadableSize(actualBytes)}) يتجاوز الحد الأقصى المسموح به وهو 30 MB"
+                )
+                markOutboxFailed(outboxRef, item.retryCount + 1, limitErr.message ?: "تجاوز الحد الأقصى 30 MB")
+                return Result.failure(limitErr)
+            }
+            val safeName = ChatMediaManager.sanitizeStorageFileName(item.fileName, item.id, "bin")
+            val docPath = resolvedStoragePath ?: "chats/${targetChat.id}/$uid/${item.id}_$safeName"
+            val docRefStorage = storage.reference.child(docPath)
+            val resolvedMime = item.mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+            val docMeta = StorageMetadata.Builder()
+                .setContentType(resolvedMime)
+                .setCustomMetadata("senderUid", uid)
+                .setCustomMetadata("conversationId", targetChat.id)
+                .setCustomMetadata("messageId", item.id)
+                .build()
+            try {
+                _uploadProgressFlow.update {
+                    it + (item.id to MediaUploadProgress(item.id, 0.05f, 0L, actualBytes, "جارٍ رفع المستند…"))
+                }
+                val uploadTask = docRefStorage.putFile(Uri.fromFile(localFile), docMeta)
+                uploadTask.addOnProgressListener { snap ->
+                    val total = snap.totalByteCount.takeIf { it > 0L } ?: actualBytes
+                    val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0.05f, 0.96f)
+                    _uploadProgressFlow.update {
+                        it + (item.id to MediaUploadProgress(item.id, fraction, snap.bytesTransferred, total, "جارٍ رفع المستند…"))
+                    }
+                }
+                activeUploadTasks[item.id] = uploadTask
+                try {
+                    uploadTask.await()
+                } finally {
+                    activeUploadTasks.remove(item.id)
+                }
+                if (item.id in cancelledUploadIds) {
+                    runCatching { docRefStorage.delete().await() }
+                    throw CancellationException("تم إلغاء رفع الملف")
+                }
+                resolvedMediaUrl = docRefStorage.downloadUrl.await().toString()
+                resolvedStoragePath = docPath
+                resolvedUploadStatus = "UPLOADED"
+                withTimeoutOrNull(800L) {
+                    runCatching {
+                        outboxRef.update(
+                            mapOf(
+                                "mediaUrl" to resolvedMediaUrl,
+                                "storagePath" to resolvedStoragePath,
+                                "fileSizeBytes" to authoritativeFileSize,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        ).await()
+                    }
+                }
+            } catch (e: CancellationException) {
+                _uploadProgressFlow.update { it - item.id }
+                if (item.id !in cancelledUploadIds) {
+                    withContext(NonCancellable) {
+                        resetOutboxToQueuedAfterCancel(outboxRef)
+                    }
+                }
+                throw e
+            } catch (e: Exception) {
+                _uploadProgressFlow.update { it - item.id }
+                if (actualBytes <= 420_000L && OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(e)) {
+                    val encoded = runCatching { Base64.encodeToString(localFile.readBytes(), Base64.NO_WRAP) }.getOrNull()
+                    if (!encoded.isNullOrBlank() && encoded.length <= 600_000) {
+                        resolvedMediaBase64 = encoded
+                        resolvedMediaUrl = null
+                        resolvedStoragePath = null
+                    } else {
+                        recordRetryAttempt(outboxRef, item, e)
+                        return Result.failure(e)
+                    }
+                } else {
+                    recordRetryAttempt(outboxRef, item, e)
+                    return Result.failure(e)
+                }
+            }
+        } else if ((msgType == MessageType.IMAGE || msgType == MessageType.VIDEO) && resolvedMediaUrl == null && resolvedMediaBase64 == null && localPath != null) {
+            val localFile = File(localPath)
+            if (!localFile.exists() || localFile.length() <= 0L) {
+                val missingErr = IllegalStateException("ملف الوسائط غير متاح محلياً، يرجى إعادة الاختيار")
+                markOutboxFailed(outboxRef, item.retryCount + 1, missingErr.message ?: "ملف الوسائط غير موجود")
+                return Result.failure(missingErr)
+            }
+            val actualBytes = localFile.length()
+            authoritativeFileSize = actualBytes
+            if (actualBytes > ChatMediaManager.MAX_CHAT_MEDIA_BYTES) {
+                val limitErr = IllegalArgumentException(
+                    "حجم الملف (${ChatMediaManager.formatReadableSize(actualBytes)}) يتجاوز الحد الأقصى المسموح به وهو 30 MB"
+                )
+                markOutboxFailed(outboxRef, item.retryCount + 1, limitErr.message ?: "تجاوز الحد الأقصى 30 MB")
+                return Result.failure(limitErr)
+            }
+
+            val ext = ChatMediaManager.extensionForMime(
+                item.mimeType,
+                if (msgType == MessageType.VIDEO) com.example.data.media.MediaAttachmentKind.VIDEO
+                else com.example.data.media.MediaAttachmentKind.IMAGE,
+            )
+            val safeFileName = ChatMediaManager.sanitizeStorageFileName(item.fileName, item.id, ext)
+            val baseName = safeFileName.substringBeforeLast('.').ifBlank { item.id }
+            val mediaPath = resolvedStoragePath ?: "chat_media/${targetChat.id}/${item.id}/$safeFileName"
+            val thumbPath = resolvedThumbStoragePath ?: "chat_media/${targetChat.id}/${item.id}/thumb_${baseName}.jpg"
+
+            try {
+                // 1) Upload compact JPEG thumbnail first (if present and not yet uploaded)
+                if (resolvedThumbUrl == null && localThumbPath != null) {
+                    val thumbFile = File(localThumbPath)
+                    if (thumbFile.exists() && thumbFile.length() in 1L..ChatMediaManager.MAX_CHAT_MEDIA_BYTES) {
+                        _uploadProgressFlow.update {
+                            it + (item.id to MediaUploadProgress(item.id, 0.03f, 0L, actualBytes, "جارٍ تجهيز المعاينة…"))
+                        }
+                        val thumbRef = storage.reference.child(thumbPath)
+                        val thumbMeta = StorageMetadata.Builder()
+                            .setContentType("image/jpeg")
+                            .setCustomMetadata("senderUid", uid)
+                            .setCustomMetadata("conversationId", targetChat.id)
+                            .setCustomMetadata("messageId", item.id)
+                            .build()
+                        val thumbTask = thumbRef.putFile(Uri.fromFile(thumbFile), thumbMeta)
+                        activeUploadTasks[item.id] = thumbTask
+                        try {
+                            thumbTask.await()
+                        } finally {
+                            activeUploadTasks.remove(item.id)
+                        }
+                        if (item.id in cancelledUploadIds) {
+                            runCatching { thumbRef.delete().await() }
+                            throw CancellationException("تم إلغاء رفع المرفق")
+                        }
+                        resolvedThumbUrl = thumbRef.downloadUrl.await().toString()
+                        resolvedThumbStoragePath = thumbPath
+                        withTimeoutOrNull(800L) {
+                            runCatching {
+                                outboxRef.update(
+                                    mapOf(
+                                        "thumbnailUrl" to resolvedThumbUrl,
+                                        "thumbnailStoragePath" to resolvedThumbStoragePath,
+                                        "updatedAt" to FieldValue.serverTimestamp(),
+                                    )
+                                ).await()
+                            }
+                        }
+                    }
+                }
+
+                if (item.id in cancelledUploadIds) {
+                    throw CancellationException("تم إلغاء رفع المرفق")
+                }
+
+                // 2) Upload main media file with real progress callbacks
+                val mediaRef = storage.reference.child(mediaPath)
+                val resolvedMime = item.mimeType?.takeIf { it.isNotBlank() }
+                    ?: if (msgType == MessageType.VIDEO) "video/mp4" else "image/jpeg"
+                val mediaMeta = StorageMetadata.Builder()
+                    .setContentType(resolvedMime)
+                    .setCustomMetadata("senderUid", uid)
+                    .setCustomMetadata("conversationId", targetChat.id)
+                    .setCustomMetadata("messageId", item.id)
+                    .build()
+
+                _uploadProgressFlow.update {
+                    it + (item.id to MediaUploadProgress(item.id, 0.05f, 0L, actualBytes, "جارٍ رفع الوسائط…"))
+                }
+                val uploadTask = mediaRef.putFile(Uri.fromFile(localFile), mediaMeta)
+                uploadTask.addOnProgressListener { snap ->
+                    val total = snap.totalByteCount.takeIf { it > 0L } ?: actualBytes
+                    val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0.05f, 0.96f)
+                    _uploadProgressFlow.update {
+                        it + (item.id to MediaUploadProgress(
+                            outboxId = item.id,
+                            fraction = fraction,
+                            bytesTransferred = snap.bytesTransferred,
+                            totalBytes = total,
+                            phaseLabel = "جارٍ رفع الوسائط…",
+                        ))
+                    }
+                }
+                activeUploadTasks[item.id] = uploadTask
+                val uploadSnapshot = try {
+                    uploadTask.await()
+                } finally {
+                    activeUploadTasks.remove(item.id)
+                }
+
+                if (item.id in cancelledUploadIds) {
+                    runCatching { mediaRef.delete().await() }
+                    if (!resolvedThumbStoragePath.isNullOrBlank()) {
+                        runCatching { storage.reference.child(resolvedThumbStoragePath).delete().await() }
+                    }
+                    throw CancellationException("تم إلغاء رفع المرفق")
+                }
+
+                // Verify uploaded object integrity in Storage before creating Firestore message
+                val verifiedSize = uploadSnapshot.metadata?.sizeBytes
+                    ?: runCatching { mediaRef.metadata.await().sizeBytes }.getOrDefault(0L)
+                if (verifiedSize <= 0L) {
+                    throw IllegalStateException("تعذر التحقق من اكتمال رفع الملف إلى التخزين السحابي")
+                }
+
+                _uploadProgressFlow.update {
+                    it + (item.id to MediaUploadProgress(item.id, 0.98f, actualBytes, actualBytes, "جارٍ تأكيد الإرسال…"))
+                }
+                resolvedMediaUrl = mediaRef.downloadUrl.await().toString()
+                resolvedStoragePath = mediaPath
+                resolvedUploadStatus = "UPLOADED"
+
+                // Save uploaded URLs on outbox item so retry after transient Firestore failure never re-uploads to Storage
+                withTimeoutOrNull(800L) {
+                    runCatching {
+                        outboxRef.update(
+                            mapOf(
+                                "mediaUrl" to resolvedMediaUrl,
+                                "storagePath" to resolvedStoragePath,
+                                "thumbnailUrl" to (resolvedThumbUrl ?: ""),
+                                "thumbnailStoragePath" to (resolvedThumbStoragePath ?: ""),
+                                "fileSizeBytes" to authoritativeFileSize,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        ).await()
+                    }
+                }
+            } catch (e: CancellationException) {
+                _uploadProgressFlow.update { it - item.id }
+                if (item.id !in cancelledUploadIds) {
+                    withContext(NonCancellable) {
+                        resetOutboxToQueuedAfterCancel(outboxRef)
+                    }
+                }
+                throw e
+            } catch (e: Exception) {
+                _uploadProgressFlow.update { it - item.id }
+                if (msgType == MessageType.IMAGE && OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(e)) {
+                    val compressedBase64 = MediaCompressor.compressImageFileToBoundedBase64(localFile)
+                    if (!compressedBase64.isNullOrBlank() && compressedBase64.length <= 600_000) {
+                        resolvedMediaBase64 = compressedBase64
+                        resolvedMediaUrl = null
+                        resolvedStoragePath = null
+                    } else {
+                        recordRetryAttempt(outboxRef, item, e)
+                        return Result.failure(e)
+                    }
+                } else {
+                    recordRetryAttempt(outboxRef, item, e)
+                    return Result.failure(e)
+                }
+            }
+        }
+
+        val sendResult = try {
+            sendMessage(
+                chat = targetChat,
+                senderName = senderName,
+                type = msgType,
+                text = item.text,
+                mediaBase64 = resolvedMediaBase64,
+                mediaUrl = resolvedMediaUrl,
+                storagePath = resolvedStoragePath,
+                uploadStatus = resolvedUploadStatus,
+                deliveryStatus = "SENT",
+                thumbnailBase64 = item.thumbnailBase64,
+                thumbnailUrl = resolvedThumbUrl,
+                thumbnailStoragePath = resolvedThumbStoragePath,
+                width = item.width,
+                height = item.height,
+                fileName = item.fileName,
+                mimeType = item.mimeType,
+                fileSizeBytes = authoritativeFileSize,
+                durationMs = item.durationMs,
+                waveform = item.waveform,
+                replyToId = item.replyToId,
+                replyPreview = item.replyPreview,
+                forwardedFrom = item.forwardedFrom,
+                pollQuestion = item.pollQuestion,
+                pollOptions = item.pollOptions,
+                pollAnonymous = item.pollAnonymous,
+                pollMultiChoice = item.pollMultiChoice,
+                important = item.important,
+                ephemeral = item.ephemeral,
+                locationLat = item.locationLat,
+                locationLng = item.locationLng,
+                locationLabel = item.locationLabel,
+                expiresAt = item.expiresAtMillis?.takeIf { it > 0L }?.let { Timestamp(Date(it)) },
+                messageId = item.id,
+            )
+        } catch (e: CancellationException) {
+            _uploadProgressFlow.update { it - item.id }
+            if (item.id !in cancelledUploadIds) {
+                withContext(NonCancellable) {
+                    resetOutboxToQueuedAfterCancel(outboxRef)
+                }
+            }
+            throw e
+        }
 
         return sendResult.fold(
             onSuccess = {
+                _uploadProgressFlow.update { it - item.id }
+                if (localPath != null) {
+                    val f = File(localPath)
+                    if ((msgType == MessageType.IMAGE || msgType == MessageType.VIDEO) && f.exists()) {
+                        val ext = ChatMediaManager.extensionForMime(
+                            item.mimeType,
+                            if (msgType == MessageType.VIDEO) com.example.data.media.MediaAttachmentKind.VIDEO
+                            else com.example.data.media.MediaAttachmentKind.IMAGE,
+                        )
+                        val parentCacheRoot = f.parentFile?.parentFile
+                        if (parentCacheRoot != null && f.parentFile?.name == "staged_media") {
+                            runCatching {
+                                val cacheDir = File(parentCacheRoot, "media_cache").apply { mkdirs() }
+                                val dest = File(cacheDir, "msg_${item.id}.$ext")
+                                f.copyTo(dest, overwrite = true)
+                            }
+                        }
+                    }
+                }
+                ChatMediaManager.cleanupStagedFiles(localPath, localThumbPath)
                 withTimeoutOrNull(800L) { runCatching { outboxRef.delete().await() } }
                 Result.success(Unit)
             },
             onFailure = { err ->
+                _uploadProgressFlow.update { it - item.id }
                 recordRetryAttempt(outboxRef, item, err)
                 Result.failure(err)
             },
         )
+    }
+
+    private suspend fun resetOutboxToQueuedAfterCancel(outboxRef: com.google.firebase.firestore.DocumentReference) {
+        withTimeoutOrNull(800L) {
+            runCatching {
+                outboxRef.update(
+                    mapOf(
+                        "status" to OutboxStatus.QUEUED.name,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+        }
     }
 
     suspend fun processPendingOutbox(
@@ -1752,11 +2645,13 @@ class ChatRepository(
     ): OutboxProcessingResult {
         val uid = auth.currentUser?.uid ?: return OutboxProcessingResult()
         val now = System.currentTimeMillis()
-        val pendingItems = db.collection("users").document(uid)
-            .collection("outboxMessages")
-            .whereIn("status", listOf(OutboxStatus.QUEUED.name, OutboxStatus.SENDING.name))
-            .get()
-            .await()
+        val snap = FirestoreProvider.getQueryWithCacheFallback(
+            db.collection("users").document(uid)
+                .collection("outboxMessages")
+                .whereIn("status", listOf(OutboxStatus.QUEUED.name, OutboxStatus.SENDING.name)),
+            timeoutMs = 2_000L,
+        ) ?: return OutboxProcessingResult()
+        val pendingItems = snap
             .toObjects(OutboxMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             .sortedBy { it.createdAt ?: Timestamp(0, 0) }
 

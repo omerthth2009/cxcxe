@@ -69,7 +69,7 @@ data class TopBarOverflowAction(
 )
 
 /**
- * Seamless nocturnal glass header shell with status bar insets and luminous emerald edge hairline.
+ * Clean Material 3 tonal header shell with status bar insets and subtle hairline divider.
  */
 @Composable
 fun WesalHeaderContainer(
@@ -80,33 +80,15 @@ fun WesalHeaderContainer(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        glass.canvasBase.copy(alpha = 0.94f),
-                        glass.canvasSecondary.copy(alpha = 0.84f),
-                    )
-                )
-            )
+            .background(glass.canvasSecondary)
             .statusBarsPadding(),
     ) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             content()
         }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(0.9.dp)
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            glass.glassBorderHighlight.copy(alpha = 0.72f),
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.48f),
-                            Color.Transparent,
-                        )
-                    )
-                )
+        HorizontalDivider(
+            thickness = 0.6.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
         )
     }
 }
@@ -123,17 +105,16 @@ fun WesalSearchField(
     testTag: String = "wesal_search_input",
 ) {
     val glass = LocalWesalColors.current
+    val hasQuery = query.isNotEmpty()
     Row(
         modifier = modifier
-            .height(46.dp)
-            .clip(RoundedCornerShape(23.dp))
+            .height(44.dp)
+            .clip(RoundedCornerShape(22.dp))
             .background(glass.surfaceTierInner)
             .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    listOf(glass.glassBorderHighlight, glass.glassBorderSubtle)
-                ),
-                shape = RoundedCornerShape(23.dp),
+                width = if (hasQuery) 1.2.dp else 0.8.dp,
+                color = if (hasQuery) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(22.dp),
             )
             .padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -206,17 +187,25 @@ fun WesalOverflowMenuButton(
                 .size(48.dp)
                 .testTag(buttonTestTag),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.MoreVert,
-                contentDescription = "المزيد من الخيارات",
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(22.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(glass.surfaceTierInner.copy(alpha = 0.72f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "المزيد من الخيارات",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            containerColor = glass.glassHigh,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             actions.forEach { action ->
                 val tintColor = if (action.isDestructive) {
@@ -347,7 +336,7 @@ fun WesalSectionTopBar(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = "رجوع",
                                 tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(23.dp),
+                                modifier = Modifier.size(22.dp),
                             )
                         }
                         Spacer(modifier = Modifier.width(2.dp))
@@ -360,37 +349,32 @@ fun WesalSectionTopBar(
                     ) {
                         if (isBrandTitle) {
                             Image(
-                                painter = painterResource(id = R.drawable.wesal_icon_luxury),
+                                painter = painterResource(id = R.drawable.ic_wesal_brand),
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .size(32.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .border(
-                                        1.dp,
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                                        RoundedCornerShape(10.dp),
-                                    ),
+                                    .clip(RoundedCornerShape(10.dp)),
                             )
                         }
                         Text(
                             text = title,
                             style = if (isBrandTitle) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
                             color = if (isBrandTitle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (!titleBadge.isNullOrBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                color = MaterialTheme.colorScheme.primaryContainer,
                             ) {
                                 Text(
                                     text = titleBadge,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 )
                             }
@@ -403,18 +387,27 @@ fun WesalSectionTopBar(
                     ) {
                         actions()
                         if (searchEnabled) {
+                            val glass = LocalWesalColors.current
                             IconButton(
                                 onClick = { onSearchExpandedChange(true) },
                                 modifier = Modifier
                                     .size(48.dp)
                                     .testTag("topbar_search_button"),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = "بحث",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(23.dp),
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(glass.surfaceTierInner.copy(alpha = 0.72f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = "بحث",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                         WesalOverflowMenuButton(actions = overflowActions)
@@ -576,15 +569,24 @@ fun WesalActionIconButton(
     modifier: Modifier = Modifier,
     tint: Color = MaterialTheme.colorScheme.onSurface,
 ) {
+    val glass = LocalWesalColors.current
     IconButton(
         onClick = onClick,
         modifier = modifier.size(48.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(22.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(glass.surfaceTierInner.copy(alpha = 0.72f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }

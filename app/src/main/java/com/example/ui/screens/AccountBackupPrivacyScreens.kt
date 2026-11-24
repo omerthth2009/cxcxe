@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Block
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
@@ -41,12 +43,14 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -54,6 +58,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,10 +70,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.EmailPolicy
 import com.example.data.model.StoryPrivacy
 import com.example.data.model.UiState
 import com.example.data.model.VisibilityLevel
@@ -109,6 +120,7 @@ fun AccountAndBackupScreen(
     val user = (profileState as? UiState.Success)?.data
 
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var showEditEmailDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { msg ->
@@ -150,14 +162,30 @@ fun AccountAndBackupScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                WesalAvatar(name = user?.displayName ?: "وصال", size = 60.dp, online = true)
+                                WesalAvatar(name = user?.displayName ?: "وصال", size = 60.dp, online = true, photoBase64 = user?.photoBase64)
                                 Spacer(modifier = Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(user?.displayName ?: "مستخدم وصال", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                    Text(user?.email ?: "حساب Google مرتبط", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                    Text(
+                                        text = user?.email?.takeIf { it.isNotBlank() } ?: "أضف بريدك الإلكتروني لحفظه بالحساب",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
                                     if (!user?.username.isNullOrBlank()) {
                                         Text("@${user?.username}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
+                                }
+                                IconButton(
+                                    onClick = { showEditEmailDialog = true },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("account_edit_email_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "تعديل البريد الإلكتروني",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
                                 }
                                 GlassIconContainer(icon = Icons.Rounded.CloudDone, tint = glass.onlinePulse, containerSize = 42.dp, iconSize = 22.dp)
                             }
@@ -292,6 +320,93 @@ fun AccountAndBackupScreen(
         }
     }
 
+    if (showEditEmailDialog) {
+        var emailDraft by remember(user?.email) { mutableStateOf(user?.email.orEmpty()) }
+        var savingEmail by remember { mutableStateOf(false) }
+        var emailSaveError by remember { mutableStateOf<String?>(null) }
+        val localValidationError = if (emailDraft.isNotBlank()) EmailPolicy.validate(emailDraft) else "يرجى إدخال البريد الإلكتروني"
+
+        AlertDialog(
+            onDismissRequest = { if (!savingEmail) showEditEmailDialog = false },
+            containerColor = glass.glassHigh,
+            title = { Text("حفظ البريد الإلكتروني") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "سيتم حفظ البريد الإلكتروني مباشرة في ملفك السحابي على وصال.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(
+                            value = emailDraft,
+                            onValueChange = { raw ->
+                                emailDraft = raw.replace(" ", "").take(EmailPolicy.MAX_LENGTH)
+                                emailSaveError = null
+                            },
+                            label = { Text("البريد الإلكتروني") },
+                            placeholder = { Text("name@example.com") },
+                            singleLine = true,
+                            isError = emailDraft.isNotBlank() && localValidationError != null,
+                            supportingText = emailDraft.takeIf { it.isNotBlank() }?.let {
+                                localValidationError?.let { msg -> { Text(msg, color = MaterialTheme.colorScheme.error) } }
+                            },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Email,
+                                imeAction = ImeAction.Done,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("account_email_input"),
+                        )
+                    }
+                    if (!emailSaveError.isNullOrBlank()) {
+                        Text(
+                            text = emailSaveError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = localValidationError == null && !savingEmail,
+                    onClick = {
+                        savingEmail = true
+                        emailSaveError = null
+                        viewModel.saveEmail(
+                            email = emailDraft,
+                            onError = { msg ->
+                                emailSaveError = msg
+                                savingEmail = false
+                            },
+                            onSaved = {
+                                savingEmail = false
+                                showEditEmailDialog = false
+                            },
+                        )
+                    },
+                    modifier = Modifier.testTag("account_email_save_button"),
+                ) {
+                    if (savingEmail) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("حفظ")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !savingEmail,
+                    onClick = { showEditEmailDialog = false },
+                ) {
+                    Text("إلغاء")
+                }
+            },
+        )
+    }
+
     if (showDeleteAccountDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteAccountDialog = false },
@@ -331,7 +446,7 @@ fun PrivacySecurityScreen(
     val user = (profileState as? UiState.Success)?.data
     val lastSeen = user?.resolvedLastSeenPrivacy() ?: VisibilityLevel.EVERYONE
     val photoPrivacy = user?.resolvedPhotoPrivacy() ?: VisibilityLevel.EVERYONE
-    val storyPrivacy = user?.resolvedStoryPrivacy() ?: StoryPrivacy.EVERYONE
+    val storyPrivacy = user?.resolvedStoryPrivacy() ?: StoryPrivacy.CONTACTS
     val readReceipts = user?.readReceiptsEnabled ?: true
     val blockedIds = user?.blockedUserIds ?: emptyList()
 
@@ -738,7 +853,7 @@ fun AboutAndLanguageScreen(onBack: () -> Unit) {
                             GlassIconContainer(icon = Icons.Rounded.Info, containerSize = 46.dp, iconSize = 24.dp)
                             Column {
                                 Text("تطبيق وصال — Wesal 2.0", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text("تصميم زجاجي فاتح فائق الصفاء • مبني على Firebase Firestore", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("مراسلة ومكالمات فورية وآمنة • مبني على Firebase Firestore", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                         HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))

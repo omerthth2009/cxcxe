@@ -11,6 +11,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.ChatBubble
@@ -72,6 +75,7 @@ import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -116,7 +120,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.example.R
+import com.example.data.media.ChatMediaManager
 import com.example.data.media.MediaCompressor
 import com.example.data.media.PlaybackState
 import com.example.data.media.VoiceNoteManager
@@ -138,6 +145,7 @@ import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.WesalActionIconButton
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalSubScreenTopBar
+import com.example.ui.components.ZoomableFullscreenImageDialog
 import com.example.ui.components.formatDurationMillis
 import com.example.ui.components.formatFileSize
 import com.example.ui.components.formatLastSeen
@@ -163,6 +171,8 @@ fun ContactProfileScreen(
     val peerStories by viewModel.peerStories.collectAsStateWithLifecycle()
     val isBlocked by viewModel.isBlocked.collectAsStateWithLifecycle()
     val isSavedContact by viewModel.isSavedContact.collectAsStateWithLifecycle()
+    val incomingRequest by viewModel.incomingRequestFromPeer.collectAsStateWithLifecycle()
+    val outgoingRequest by viewModel.outgoingRequestToPeer.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val glass = LocalWesalColors.current
 
@@ -180,7 +190,7 @@ fun ContactProfileScreen(
     val displayName = peer?.displayName ?: "مستخدم وصال"
     val about = peer?.about?.ifBlank { "متاح على وصال" } ?: "متاح على وصال"
 
-    var fullscreenImageBase64 by remember { mutableStateOf<String?>(null) }
+    var fullscreenImageMessage by remember { mutableStateOf<Message?>(null) }
     var fullscreenVideoMessage by remember { mutableStateOf<Message?>(null) }
     var showReportDialog by remember { mutableStateOf(false) }
     var showPeerStoryViewer by remember { mutableStateOf(false) }
@@ -232,7 +242,7 @@ fun ContactProfileScreen(
                     FrostedGlassSurface(
                         shape = RoundedCornerShape(28.dp),
                         containerColor = glass.glassHigh,
-                        elevation = 10.dp,
+                        elevation = 6.dp,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -245,20 +255,10 @@ fun ContactProfileScreen(
                             val themePreset = remember(peer?.profileTheme) {
                                 ProfileThemePreset.fromRaw(peer?.profileTheme)
                             }
-                            val coverAnim = rememberInfiniteTransition(label = "profileCoverAnim")
-                            val highlightAlpha by coverAnim.animateFloat(
-                                initialValue = 0.06f,
-                                targetValue = 0.24f,
-                                animationSpec = infiniteRepeatable(
-                                    animation = tween(durationMillis = 3800, easing = LinearEasing),
-                                    repeatMode = RepeatMode.Reverse,
-                                ),
-                                label = "profileCoverHighlight",
-                            )
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(132.dp)
+                                    .height(124.dp)
                                     .background(
                                         Brush.linearGradient(
                                             listOf(
@@ -275,14 +275,6 @@ fun ContactProfileScreen(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
                                     )
-                                } else {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.img_profile_cover_luxury),
-                                        contentDescription = "صورة غلاف الملف",
-                                        contentScale = ContentScale.Crop,
-                                        alpha = if (glass.isDark) 0.78f else 0.36f,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
                                 }
                                 Box(
                                     modifier = Modifier
@@ -290,34 +282,23 @@ fun ContactProfileScreen(
                                         .background(
                                             Brush.verticalGradient(
                                                 listOf(
-                                                    Color(themePreset.startColorLong).copy(alpha = if (coverBitmap != null) 0.14f else 0.24f),
-                                                    glass.glassHigh.copy(alpha = 0.78f),
-                                                )
-                                            )
-                                        ),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(
-                                                    glass.emeraldGlow.copy(alpha = highlightAlpha * 0.18f),
                                                     Color.Transparent,
-                                                    glass.emeraldGlow.copy(alpha = highlightAlpha * 0.12f),
+                                                    glass.glassHigh.copy(alpha = 0.55f),
                                                 )
                                             )
                                         ),
                                 )
                             }
-                            Column(
+
+                            // Overlapping avatar
+                            val activeStories = peerStories
+                            val currentPeer = peer
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 22.dp, vertical = 16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
+                                    .offset(y = (-48).dp)
+                                    .border(3.5.dp, glass.glassHigh, CircleShape)
+                                    .clip(CircleShape),
                             ) {
-                                val activeStories = peerStories
-                                val currentPeer = peer
                                 if (activeStories != null && activeStories.statuses.isNotEmpty()) {
                                     Box(
                                         modifier = Modifier
@@ -327,20 +308,38 @@ fun ContactProfileScreen(
                                         SegmentedStatusRing(
                                             segmentCount = activeStories.statuses.size,
                                             hasUnseen = activeStories.hasUnseen,
-                                            size = 104.dp,
+                                            size = 102.dp,
                                         ) {
                                             WesalAvatar(
                                                 name = displayName,
                                                 colorIndex = currentPeer?.avatarColorIndex?.toInt() ?: 0,
-                                                size = 90.dp,
+                                                size = 88.dp,
                                                 online = currentPeer?.online == true && currentPeer.showOnlineStatus,
                                                 photoBase64 = currentPeer?.visiblePhotoBase64(),
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                } else {
+                                    WesalAvatar(
+                                        name = displayName,
+                                        colorIndex = currentPeer?.avatarColorIndex?.toInt() ?: 0,
+                                        size = 94.dp,
+                                        online = currentPeer?.online == true && currentPeer.showOnlineStatus,
+                                        photoBase64 = currentPeer?.visiblePhotoBase64(),
+                                    )
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .offset(y = (-34).dp)
+                                    .padding(horizontal = 20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                if (activeStories != null && activeStories.statuses.isNotEmpty()) {
                                     Surface(
-                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                                         shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(14.dp))
@@ -354,30 +353,30 @@ fun ContactProfileScreen(
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                         )
                                     }
-                                } else {
-                                    WesalAvatar(
-                                        name = displayName,
-                                        colorIndex = currentPeer?.avatarColorIndex?.toInt() ?: 0,
-                                        size = 92.dp,
-                                        online = currentPeer?.online == true && currentPeer.showOnlineStatus,
-                                        photoBase64 = currentPeer?.visiblePhotoBase64(),
-                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
                                 }
-                                Spacer(modifier = Modifier.height(14.dp))
                                 Text(
                                     text = displayName,
                                     style = MaterialTheme.typography.headlineMedium,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    textAlign = TextAlign.Center,
                                 )
                                 if (!currentPeer?.username.isNullOrBlank()) {
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = "@${currentPeer?.username}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                    ) {
+                                        Text(
+                                            text = "@${currentPeer?.username}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                        )
+                                    }
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.height(6.dp))
                                 Text(
                                     text = when {
                                         currentPeer == null -> "متصل عبر وصال"
@@ -416,6 +415,7 @@ fun ContactProfileScreen(
                                 Surface(
                                     color = glass.surfaceTierInner,
                                     shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Text(
                                         text = about,
@@ -530,6 +530,12 @@ fun ContactProfileScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             if (viewModel.peerId != viewModel.currentUserId) {
+                                val actionLabel = when {
+                                    isSavedContact -> "في جهاتك"
+                                    incomingRequest != null -> "قبول الطلب"
+                                    outgoingRequest != null -> "بانتظار القبول"
+                                    else -> "طلب تواصل"
+                                }
                                 FrostedGlassSurface(
                                     shape = RoundedCornerShape(22.dp),
                                     containerColor = glass.glassHigh,
@@ -554,7 +560,7 @@ fun ContactProfileScreen(
                                             iconSize = 20.dp,
                                         )
                                         Text(
-                                            text = if (isSavedContact) "محفوظ بجهاتك" else "حفظ جهة الاتصال",
+                                            text = actionLabel,
                                             style = MaterialTheme.typography.titleSmall,
                                             color = if (isSavedContact) glass.onlinePulse else MaterialTheme.colorScheme.onSurface,
                                             fontWeight = FontWeight.Bold,
@@ -724,11 +730,19 @@ fun ContactProfileScreen(
                         currentUserId = viewModel.currentUserId,
                         playbackState = playbackState,
                         onToggleAudio = { msg ->
-                            val b64 = msg.mediaBase64
-                            if (!b64.isNullOrBlank()) voiceManager.togglePlayback(msg.id, b64, scope)
+                            val b64 = msg.mediaBase64.orEmpty()
+                            if (!msg.mediaUrl.isNullOrBlank() || !msg.storagePath.isNullOrBlank() || b64.isNotBlank()) {
+                                voiceManager.togglePlayback(
+                                    messageId = msg.id,
+                                    base64 = b64,
+                                    scope = scope,
+                                    mediaUrl = msg.mediaUrl,
+                                    storagePath = msg.storagePath,
+                                )
+                            }
                         },
                         onOpenGroupChat = onOpenChat,
-                        onOpenImage = { b64 -> fullscreenImageBase64 = b64 },
+                        onOpenImage = { msg -> fullscreenImageMessage = msg },
                         onOpenVideo = { msg -> fullscreenVideoMessage = msg },
                     )
                 }
@@ -767,30 +781,40 @@ fun ContactProfileScreen(
     }
 
     val storyVid = fullscreenStoryVideo
-    if (storyVid != null && !storyVid.mediaBase64.isNullOrBlank()) {
+    if (storyVid != null && (!storyVid.mediaUrl.isNullOrBlank() || !storyVid.mediaBase64.isNullOrBlank())) {
         FullscreenVideoPlayerDialog(
-            videoBase64 = storyVid.mediaBase64,
+            videoBase64 = storyVid.mediaBase64.orEmpty(),
             cacheKey = "story_${storyVid.id}",
             caption = storyVid.caption.orEmpty(),
+            videoUrl = storyVid.mediaUrl,
+            storagePath = storyVid.storagePath,
             onDismiss = { fullscreenStoryVideo = null },
+            onShowSnackbar = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
         )
     }
 
     val vidMsg = fullscreenVideoMessage
-    if (vidMsg != null && !vidMsg.mediaBase64.isNullOrBlank()) {
+    if (vidMsg != null && (!vidMsg.mediaUrl.isNullOrBlank() || !vidMsg.storagePath.isNullOrBlank() || !vidMsg.mediaBase64.isNullOrBlank())) {
         FullscreenVideoPlayerDialog(
-            videoBase64 = vidMsg.mediaBase64,
-            cacheKey = "msg_${vidMsg.id}",
+            videoBase64 = vidMsg.mediaBase64.orEmpty(),
+            cacheKey = "msg_${vidMsg.effectiveMessageId()}",
             caption = vidMsg.text,
+            videoUrl = vidMsg.mediaUrl,
+            storagePath = vidMsg.storagePath,
+            fileName = vidMsg.fileName,
+            mimeType = vidMsg.mimeType,
+            fileSizeBytes = vidMsg.fileSizeBytes,
             onDismiss = { fullscreenVideoMessage = null },
+            onShowSnackbar = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
         )
     }
 
-    val fullImg = fullscreenImageBase64
+    val fullImg = fullscreenImageMessage
     if (fullImg != null) {
-        FullscreenImageViewerDialog(
-            base64 = fullImg,
-            onDismiss = { fullscreenImageBase64 = null },
+        ZoomableFullscreenImageDialog(
+            message = fullImg,
+            onDismiss = { fullscreenImageMessage = null },
+            onShowSnackbar = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
         )
     }
 
@@ -847,7 +871,7 @@ fun GroupInfoScreen(
     var showLeaveConfirm by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
     var selectedGalleryTab by remember { mutableIntStateOf(0) }
-    var fullscreenImageBase64 by remember { mutableStateOf<String?>(null) }
+    var fullscreenImageMessage by remember { mutableStateOf<Message?>(null) }
     var fullscreenVideoMessage by remember { mutableStateOf<Message?>(null) }
 
     LaunchedEffect(Unit) {
@@ -903,7 +927,7 @@ fun GroupInfoScreen(
                         FrostedGlassSurface(
                             shape = RoundedCornerShape(28.dp),
                             containerColor = glass.glassHigh,
-                            elevation = 10.dp,
+                            elevation = 6.dp,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
@@ -913,15 +937,16 @@ fun GroupInfoScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(84.dp),
+                                        .height(88.dp)
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    glass.sentBubbleStart.copy(alpha = 0.85f),
+                                                    glass.sentBubbleEnd.copy(alpha = 0.72f),
+                                                )
+                                            )
+                                        ),
                                 ) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.img_profile_cover_luxury),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        alpha = if (glass.isDark) 0.72f else 0.30f,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -929,17 +954,17 @@ fun GroupInfoScreen(
                                                 Brush.verticalGradient(
                                                     listOf(
                                                         Color.Transparent,
-                                                        glass.glassHigh.copy(alpha = 0.85f),
+                                                        glass.glassHigh.copy(alpha = 0.55f),
                                                     )
                                                 )
                                             ),
                                     )
                                 }
-                                Column(
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 22.dp, end = 22.dp, bottom = 22.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                        .offset(y = (-44).dp)
+                                        .border(3.5.dp, glass.glassHigh, CircleShape)
+                                        .clip(CircleShape),
                                 ) {
                                     if (isChannel) {
                                         GlassIconContainer(
@@ -951,11 +976,19 @@ fun GroupInfoScreen(
                                     } else {
                                         WesalAvatar(name = chat.title, size = 88.dp, isGroup = true)
                                     }
-                                    Spacer(modifier = Modifier.height(14.dp))
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .offset(y = (-30).dp)
+                                        .padding(horizontal = 22.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
                                     Text(
                                         text = chat.title,
                                         style = MaterialTheme.typography.headlineMedium,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        textAlign = TextAlign.Center,
                                     )
                                     if (isChannel && !chat.channelHandle.isNullOrBlank()) {
                                         Text(
@@ -969,6 +1002,7 @@ fun GroupInfoScreen(
                                         text = if (isChannel) "${chat.effectiveMemberCount()} مشترك" else "${chat.participantIds.size} أعضاء",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
                                     )
                                     if (!chat.description.isNullOrBlank()) {
                                         Spacer(modifier = Modifier.height(10.dp))
@@ -1201,18 +1235,25 @@ fun GroupInfoScreen(
                                                 text = if (memberId == viewModel.currentUserId) "$memberName (أنت)" else memberName,
                                                 style = MaterialTheme.typography.titleSmall,
                                             )
-                                            if (memberIsAdmin) {
+                                            val memberHandle = dirMember?.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
+                                            val roleText = if (memberIsAdmin) {
+                                                if (isChannel) "مشرف القناة" else "مشرف المجموعة"
+                                            } else null
+                                            val subtitle = listOfNotNull(roleText, memberHandle).joinToString(" • ")
+                                            if (subtitle.isNotBlank()) {
                                                 Text(
-                                                    text = if (isChannel) "مشرف القناة" else "مشرف المجموعة",
+                                                    text = subtitle,
                                                     style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.primary,
+                                                    color = if (memberIsAdmin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
                                         }
                                         if (isAdmin && memberId != viewModel.currentUserId) {
                                             IconButton(
                                                 onClick = { viewModel.toggleMemberAdmin(memberId) },
-                                                modifier = Modifier.size(42.dp),
+                                                modifier = Modifier.size(48.dp),
                                             ) {
                                                 Icon(
                                                     Icons.Rounded.AdminPanelSettings,
@@ -1223,7 +1264,7 @@ fun GroupInfoScreen(
                                             }
                                             IconButton(
                                                 onClick = { viewModel.removeGroupMember(memberId) },
-                                                modifier = Modifier.size(42.dp),
+                                                modifier = Modifier.size(48.dp),
                                             ) {
                                                 Icon(
                                                     Icons.Rounded.PersonRemove,
@@ -1252,11 +1293,19 @@ fun GroupInfoScreen(
                             currentUserId = viewModel.currentUserId,
                             playbackState = playbackState,
                             onToggleAudio = { msg ->
-                                val b64 = msg.mediaBase64
-                                if (!b64.isNullOrBlank()) voiceManager.togglePlayback(msg.id, b64, scope)
+                                val b64 = msg.mediaBase64.orEmpty()
+                                if (!msg.mediaUrl.isNullOrBlank() || !msg.storagePath.isNullOrBlank() || b64.isNotBlank()) {
+                                    voiceManager.togglePlayback(
+                                        messageId = msg.id,
+                                        base64 = b64,
+                                        scope = scope,
+                                        mediaUrl = msg.mediaUrl,
+                                        storagePath = msg.storagePath,
+                                    )
+                                }
                             },
                             onOpenGroupChat = onOpenChat,
-                            onOpenImage = { b64 -> fullscreenImageBase64 = b64 },
+                            onOpenImage = { msg -> fullscreenImageMessage = msg },
                             onOpenVideo = { msg -> fullscreenVideoMessage = msg },
                             includeMutualGroups = false,
                         )
@@ -1375,7 +1424,22 @@ fun GroupInfoScreen(
                                     photoBase64 = candidate.visiblePhotoBase64(),
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
-                                Text(candidate.displayName, style = MaterialTheme.typography.titleMedium)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(candidate.displayName, style = MaterialTheme.typography.titleMedium)
+                                    val candidateMeta = listOfNotNull(
+                                        candidate.username?.takeIf { it.isNotBlank() }?.let { "@$it" },
+                                        candidate.about.takeIf { it.isNotBlank() },
+                                    ).joinToString(" • ")
+                                    if (candidateMeta.isNotBlank()) {
+                                        Text(
+                                            text = candidateMeta,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                             HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.2f))
                         }
@@ -1421,20 +1485,27 @@ fun GroupInfoScreen(
     }
 
     val vidMsg = fullscreenVideoMessage
-    if (vidMsg != null && !vidMsg.mediaBase64.isNullOrBlank()) {
+    if (vidMsg != null && (!vidMsg.mediaUrl.isNullOrBlank() || !vidMsg.storagePath.isNullOrBlank() || !vidMsg.mediaBase64.isNullOrBlank())) {
         FullscreenVideoPlayerDialog(
-            videoBase64 = vidMsg.mediaBase64,
-            cacheKey = "msg_${vidMsg.id}",
+            videoBase64 = vidMsg.mediaBase64.orEmpty(),
+            cacheKey = "msg_${vidMsg.effectiveMessageId()}",
             caption = vidMsg.text,
+            videoUrl = vidMsg.mediaUrl,
+            storagePath = vidMsg.storagePath,
+            fileName = vidMsg.fileName,
+            mimeType = vidMsg.mimeType,
+            fileSizeBytes = vidMsg.fileSizeBytes,
             onDismiss = { fullscreenVideoMessage = null },
+            onShowSnackbar = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
         )
     }
 
-    val fullImg = fullscreenImageBase64
+    val fullImg = fullscreenImageMessage
     if (fullImg != null) {
-        FullscreenImageViewerDialog(
-            base64 = fullImg,
-            onDismiss = { fullscreenImageBase64 = null },
+        ZoomableFullscreenImageDialog(
+            message = fullImg,
+            onDismiss = { fullscreenImageMessage = null },
+            onShowSnackbar = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
         )
     }
 
@@ -1507,45 +1578,6 @@ private fun ReportAbuseDialog(
 }
 
 @Composable
-private fun FullscreenImageViewerDialog(
-    base64: String,
-    onDismiss: () -> Unit,
-) {
-    val bitmap = remember(base64) { MediaCompressor.decodeBase64ToBitmap(base64) }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFF0F172A))
-                .systemBarsPadding()
-                .clickable { onDismiss() },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = "عرض الصورة",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp)
-                    .size(48.dp),
-            ) {
-                Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = Color.White, modifier = Modifier.size(26.dp))
-            }
-        }
-    }
-}
-
-@Composable
 private fun ProfileQuickActionCard(
     icon: ImageVector,
     label: String,
@@ -1595,7 +1627,7 @@ private fun SharedContentSection(
     playbackState: PlaybackState,
     onToggleAudio: (Message) -> Unit,
     onOpenGroupChat: (String) -> Unit,
-    onOpenImage: (String) -> Unit,
+    onOpenImage: (Message) -> Unit,
     onOpenVideo: (Message) -> Unit,
     includeMutualGroups: Boolean = true,
 ) {
@@ -1610,16 +1642,25 @@ private fun SharedContentSection(
     }
 
     val photoMsgs = remember(messages) {
-        messages.filter { !it.deleted && it.resolvedType() == MessageType.IMAGE && !it.mediaBase64.isNullOrBlank() }
+        messages.filter {
+            !it.deleted && it.resolvedType() == MessageType.IMAGE &&
+                (!it.thumbnailUrl.isNullOrBlank() || !it.mediaUrl.isNullOrBlank() || !it.mediaBase64.isNullOrBlank() || !it.storagePath.isNullOrBlank())
+        }
     }
     val videoMsgs = remember(messages) {
-        messages.filter { !it.deleted && it.resolvedType() == MessageType.VIDEO && !it.mediaBase64.isNullOrBlank() }
+        messages.filter {
+            !it.deleted && it.resolvedType() == MessageType.VIDEO &&
+                (!it.mediaUrl.isNullOrBlank() || !it.mediaBase64.isNullOrBlank() || !it.storagePath.isNullOrBlank())
+        }
     }
     val fileMsgs = remember(messages) {
         messages.filter { !it.deleted && it.resolvedType() == MessageType.FILE }
     }
     val audioMsgs = remember(messages) {
-        messages.filter { !it.deleted && it.resolvedType() == MessageType.AUDIO && !it.mediaBase64.isNullOrBlank() }
+        messages.filter {
+            !it.deleted && it.resolvedType() == MessageType.AUDIO &&
+                (!it.mediaUrl.isNullOrBlank() || !it.mediaBase64.isNullOrBlank() || !it.storagePath.isNullOrBlank())
+        }
     }
     val linkMsgs = remember(messages) {
         val urlRegex = Regex("https?://\\S+")
@@ -1671,20 +1712,48 @@ private fun SharedContentSection(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     rowMsgs.forEach { msg ->
-                                        val bmp = remember(msg.mediaBase64) {
-                                            MediaCompressor.decodeBase64ToBitmap(msg.mediaBase64)
+                                        val remoteThumb = msg.thumbnailUrl?.takeIf { it.isNotBlank() }
+                                            ?: msg.mediaUrl?.takeIf { it.isNotBlank() }
+                                        val bmp = remember(msg.mediaBase64, remoteThumb) {
+                                            if (remoteThumb == null) MediaCompressor.decodeBase64ToBitmap(msg.mediaBase64) else null
                                         }
-                                        if (bmp != null) {
-                                            Image(
-                                                bitmap = bmp.asImageBitmap(),
-                                                contentDescription = "صورة مشتركة",
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .aspectRatio(1f)
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .clickable { msg.mediaBase64?.let(onOpenImage) },
-                                            )
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .aspectRatio(1f)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(glass.glassLow)
+                                                .clickable { onOpenImage(msg) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (remoteThumb != null) {
+                                                SubcomposeAsyncImage(
+                                                    model = ImageRequest.Builder(context)
+                                                        .data(remoteThumb)
+                                                        .crossfade(true)
+                                                        .build(),
+                                                    contentDescription = "صورة مشتركة",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    loading = {
+                                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                                        }
+                                                    },
+                                                    error = {
+                                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                            Icon(Icons.Rounded.BrokenImage, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        }
+                                                    },
+                                                )
+                                            } else if (bmp != null) {
+                                                Image(
+                                                    bitmap = bmp.asImageBitmap(),
+                                                    contentDescription = "صورة مشتركة",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
                                         }
                                     }
                                     repeat(3 - rowMsgs.size) { Spacer(modifier = Modifier.weight(1f)) }
@@ -1705,6 +1774,7 @@ private fun SharedContentSection(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     rowMsgs.forEach { vid ->
+                                        val remoteThumb = vid.thumbnailUrl?.takeIf { it.isNotBlank() }
                                         val thumb = remember(vid.thumbnailBase64) {
                                             MediaCompressor.decodeBase64ToBitmap(vid.thumbnailBase64)
                                         }
@@ -1720,6 +1790,16 @@ private fun SharedContentSection(
                                             if (thumb != null) {
                                                 Image(
                                                     bitmap = thumb.asImageBitmap(),
+                                                    contentDescription = "فيديو مشترك",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else if (remoteThumb != null) {
+                                                SubcomposeAsyncImage(
+                                                    model = ImageRequest.Builder(context)
+                                                        .data(remoteThumb)
+                                                        .crossfade(true)
+                                                        .build(),
                                                     contentDescription = "فيديو مشترك",
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),
@@ -1745,15 +1825,10 @@ private fun SharedContentSection(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable {
-                                            val b64 = file.mediaBase64
-                                            if (!b64.isNullOrBlank()) {
-                                                scope.launch {
-                                                    MediaCompressor.openBase64File(
-                                                        context,
-                                                        b64,
-                                                        file.fileName ?: "file",
-                                                        file.mimeType ?: "*/*",
-                                                    )
+                                            scope.launch {
+                                                val intentRes = ChatMediaManager.resolveAndBuildOpenFileIntent(context, file)
+                                                intentRes.onSuccess { openIntent ->
+                                                    runCatching { context.startActivity(openIntent) }
                                                 }
                                             }
                                         }

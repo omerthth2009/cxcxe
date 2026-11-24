@@ -200,7 +200,7 @@ fun GuestAppShell(
     )
 
     val guestName = "ضيف وصال"
-    val guestAbout = "تجربة زجاجية محلية بدون حساب"
+    val guestAbout = "وضع محلي بدون حساب"
 
     val localChats = remember {
         mutableStateListOf(
@@ -228,7 +228,7 @@ fun GuestAppShell(
                 senderName = "وصال",
                 participantIds = listOf(GUEST_UID),
                 type = MessageType.TEXT.name,
-                text = "مرحباً بك في تصميم وصال الزجاجي الجديد! جرّب السحب للرد، الضغط المطول للتفاعل والتعديل والتثبيت، أو إرسال الصور والملفات والرسائل الصوتية.",
+                text = "مرحباً بك في وصال! جرّب السحب للرد، الضغط المطول للتفاعل والتعديل والتثبيت، أو إرسال الصور والملفات والرسائل الصوتية.",
                 readBy = listOf(GUEST_UID),
                 createdAt = Timestamp.now(),
             )
@@ -382,13 +382,8 @@ fun GuestAppShell(
             val useRail = maxWidth >= 600.dp
             Row(modifier = Modifier.fillMaxSize()) {
                 if (useRail) {
-                    FrostedGlassSurface(
-                        shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
-                        containerColor = glass.glassHigh,
-                        elevation = 8.dp,
-                        modifier = Modifier.fillMaxHeight(),
-                    ) {
-                        NavigationRail(containerColor = Color.Transparent) {
+                    Row(modifier = Modifier.fillMaxHeight()) {
+                        NavigationRail(containerColor = glass.canvasSecondary) {
                             Spacer(modifier = Modifier.weight(0.1f))
                             tabs.forEachIndexed { idx, (titleRes, sel, unsel) ->
                                 val selected = selectedTab == idx
@@ -405,6 +400,12 @@ fun GuestAppShell(
                             }
                             Spacer(modifier = Modifier.weight(1f))
                         }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .width(0.8.dp)
+                                .background(glass.glassBorderSubtle.copy(alpha = 0.4f)),
+                        )
                     }
                 }
 
@@ -439,8 +440,6 @@ fun GuestAppShell(
                             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
                             label = "guestFab",
                         ) { tab ->
-                            val fabShape = RoundedCornerShape(20.dp)
-                            val fabGradient = Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
                             when (tab) {
                                 0, 1, 2 -> {
                                     val fabIcon = when (tab) {
@@ -453,25 +452,16 @@ fun GuestAppShell(
                                         1 -> "إضافة قصة صورة أو فيديو"
                                         else -> "مجموعة محلية جديدة"
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(58.dp)
-                                            .shadow(
-                                                elevation = 14.dp,
-                                                shape = fabShape,
-                                                ambientColor = glass.emeraldGlow.copy(alpha = 0.55f),
-                                                spotColor = glass.emeraldGlow.copy(alpha = 0.55f),
-                                            )
-                                            .clip(fabShape)
-                                            .background(fabGradient)
-                                            .border(1.1.dp, Color.White.copy(alpha = 0.30f), fabShape)
-                                            .clickable {
-                                                if (tab == 1) showMediaStoryChooser = true
-                                                else showNewLocalChatDialog = true
-                                            },
-                                        contentAlignment = Alignment.Center,
+                                    FloatingActionButton(
+                                        onClick = {
+                                            if (tab == 1) showMediaStoryChooser = true
+                                            else showNewLocalChatDialog = true
+                                        },
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        shape = RoundedCornerShape(16.dp),
                                     ) {
-                                        Icon(fabIcon, contentDescription = fabDesc, tint = Color.White, modifier = Modifier.size(25.dp))
+                                        Icon(fabIcon, contentDescription = fabDesc, modifier = Modifier.size(24.dp))
                                     }
                                 }
                                 else -> Spacer(modifier = Modifier.size(0.dp))
@@ -1053,7 +1043,7 @@ fun GuestAppShell(
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
                                         GlassIconContainer(icon = Icons.Rounded.Palette, containerSize = 42.dp, iconSize = 22.dp)
-                                        Text("خلفية الدردشة الزجاجية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        Text("خلفية المحادثة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     }
 
                                     Box(
@@ -1078,7 +1068,7 @@ fun GuestAppShell(
                                                     .border(0.8.dp, glass.glassBorderHighlight, RoundedCornerShape(14.dp))
                                                     .padding(horizontal = 10.dp, vertical = 5.dp),
                                             ) {
-                                                Text("معاينة الخلفية الزجاجية ✨", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                                Text("معاينة خلفية المحادثة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                                             }
                                             Box(
                                                 modifier = Modifier

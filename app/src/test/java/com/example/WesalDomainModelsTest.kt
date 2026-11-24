@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.model.CallRecord
 import com.example.data.model.CustomFolder
+import com.example.data.model.EmailPolicy
 import com.example.data.model.GroupActivity
 import com.example.data.model.GroupActivityType
 import com.example.data.model.InChatSearchFilter
@@ -151,8 +152,15 @@ class WesalDomainModelsTest {
 
         assertTrue(UsernamePolicy.looksLikeUsernameQuery("@ali"))
         assertTrue(UsernamePolicy.looksLikeUsernameQuery("ali"))
-        assertFalse(UsernamePolicy.looksLikeUsernameQuery("ab"))
+        assertTrue(UsernamePolicy.looksLikeUsernameQuery("@a"))
+        assertTrue(UsernamePolicy.looksLikeUsernameQuery("ab"))
+        assertFalse(UsernamePolicy.looksLikeUsernameQuery("a"))
         assertFalse(UsernamePolicy.looksLikeUsernameQuery("مرحبا"))
+
+        assertTrue(UsernamePolicy.looksLikePrefixSearchable("@s"))
+        assertTrue(UsernamePolicy.looksLikePrefixSearchable("sa"))
+        assertFalse(UsernamePolicy.looksLikePrefixSearchable("s"))
+        assertFalse(UsernamePolicy.looksLikePrefixSearchable("سارة"))
     }
 
     @Test
@@ -204,5 +212,92 @@ class WesalDomainModelsTest {
         assertTrue(ScheduleTimeValidator.validateFutureTime(now + 120_000L, nowMillis = now) is ScheduleValidationResult.Valid)
         assertTrue(ScheduleTimeValidator.validateFutureTime(now - 5_000L, nowMillis = now) is ScheduleValidationResult.Invalid)
         assertTrue(ScheduleTimeValidator.validateFutureTime(now + 10_000L, nowMillis = now) is ScheduleValidationResult.Invalid)
+    }
+
+    @Test
+    fun `username policy blocks reserved handles and builds deterministic direct chat ids`() {
+        assertTrue(UsernamePolicy.isReserved("admin"))
+        assertTrue(UsernamePolicy.isReserved("WESAL"))
+        assertTrue(UsernamePolicy.validate("admin") is UsernameValidationResult.Invalid)
+        assertTrue(UsernamePolicy.validate("support") is UsernameValidationResult.Invalid)
+
+        assertEquals("alice_bob", UsernamePolicy.directChatId("bob", "alice"))
+        assertEquals("alice_bob", UsernamePolicy.directChatId("  alice ", "bob"))
+        assertEquals("alice_self", UsernamePolicy.directChatId("alice", "alice"))
+    }
+
+    @Test
+    fun `statusRepository computeAudienceUids respects privacy modes, contacts, and blocked users`() {
+        val contacts = setOf("bob", "carol", "blocked_user")
+        val blocked = setOf("blocked_user")
+
+        val contactsAudience = com.example.data.repository.StatusRepository.computeAudienceUids(
+            authorUid = "alice",
+            privacyMode = StoryPrivacy.CONTACTS,
+            contactIds = contacts,
+            blockedIds = blocked,
+            allowedViewerIds = emptyList(),
+            excludedViewerIds = listOf("carol"),
+        )
+        assertEquals("alice", contactsAudience.first())
+        assertTrue("bob" in contactsAudience)
+        assertFalse("carol" in contactsAudience)
+        assertFalse("blocked_user" in contactsAudience)
+
+        val customAudience = com.example.data.repository.StatusRepository.computeAudienceUids(
+            authorUid = "alice",
+            privacyMode = StoryPrivacy.CUSTOM,
+            contactIds = contacts,
+            blockedIds = blocked,
+            allowedViewerIds = listOf("carol", "blocked_user", "vip"),
+            excludedViewerIds = emptyList(),
+        )
+        assertTrue("alice" in customAudience)
+        assertTrue("carol" in customAudience)
+        assertTrue("vip" in customAudience)
+        assertFalse("bob" in customAudience)
+        assertFalse("blocked_user" in customAudience)
+    }
+
+    @Test
+    fun `voiceNoteManager max recording duration and message delivery fields are consistent`() {
+        assertEquals(120_000L, com.example.data.media.VoiceNoteManager.MAX_RECORDING_DURATION_MS)
+        assertEquals(8L * 1024L * 1024L, com.example.data.media.VoiceNoteManager.MAX_VOICE_BYTES)
+
+        val voiceMsg = com.example.data.model.Message(
+            id = "m1",
+            chatId = "alice_bob",
+            senderId = "alice",
+            type = MessageType.AUDIO.name,
+            mediaUrl = "https://storage.example/voice_messages/alice_bob/m1.m4a",
+            storagePath = "voice_messages/alice_bob/m1.m4a",
+            uploadStatus = "UPLOADED",
+            durationMs = 95_000L,
+            deliveredTo = listOf("alice", "bob"),
+            readBy = listOf("alice"),
+        )
+        assertEquals(MessageType.AUDIO, voiceMsg.resolvedType())
+        assertTrue("bob" in voiceMsg.deliveredTo)
+        assertFalse("bob" in voiceMsg.readBy)
+    }
+
+    @Test
+    fun `email policy validates format, normalizes whitespace, and enforces max length`() {
+        assertNull(EmailPolicy.validate("  Ahmed.Ali@Gmail.Com "))
+        assertEquals("ahmed.ali@gmail.com", EmailPolicy.normalize("  Ahmed.Ali@Gmail.Com "))
+
+        assertTrue(EmailPolicy.validate("   ") != null)
+        assertTrue(EmailPolicy.validate("invalid-email") != null)
+        assertTrue(EmailPolicy.validate("user@") != null)
+        val oversized = "${"a".repeat(246)}@mail.com"
+        assertTrue(oversized.length > EmailPolicy.MAX_LENGTH)
+        assertTrue(EmailPolicy.validate(oversized) != null)
+    }
+
+    @Test
+    fun `outboxRetryClassifier detects storage bucket config and auth failures cleanly`() {
+        assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IllegalStateException("Storage bucket not found")))
+        assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IllegalStateException("HTTP 403 Permission denied")))
+        assertFalse(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IOException("Connection timed out")))
     }
 }

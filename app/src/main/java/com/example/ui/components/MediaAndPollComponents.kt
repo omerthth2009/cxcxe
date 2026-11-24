@@ -15,12 +15,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -69,13 +69,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import com.example.data.media.ChatMediaManager
 import com.example.data.media.MediaCompressor
 import com.example.data.model.Message
 import com.example.ui.theme.LocalWesalColors
-import java.io.File
 import kotlin.math.roundToInt
 
 @Composable
@@ -241,42 +242,73 @@ fun VideoMessageContent(
     isMine: Boolean,
     onPlayClick: () -> Unit,
 ) {
-    val thumbBmp = remember(message.thumbnailBase64) {
-        MediaCompressor.decodeBase64ToBitmap(message.thumbnailBase64)
+    val context = LocalContext.current
+    val thumbUrl = message.thumbnailUrl?.takeIf { it.isNotBlank() }
+    val thumbBmp = remember(thumbUrl, message.thumbnailBase64) {
+        if (thumbUrl == null) MediaCompressor.decodeBase64ToBitmap(message.thumbnailBase64) else null
     }
     val textColor = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface
+    val ratio = message.resolvedAspectRatio(defaultRatio = 16f / 10f)
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(196.dp)
+                .aspectRatio(ratio)
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF1E293B))
+                .background(Color(0xFF0F172A))
                 .clickable(onClick = onPlayClick),
             contentAlignment = Alignment.Center,
         ) {
-            if (thumbBmp != null) {
-                Image(
-                    bitmap = thumbBmp.asImageBitmap(),
-                    contentDescription = "معاينة الفيديو",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.Videocam,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.65f),
-                    modifier = Modifier.size(48.dp),
-                )
+            when {
+                thumbUrl != null -> {
+                    SubcomposeAsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(thumbUrl)
+                            .size(720)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "معاينة الفيديو",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                        loading = {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = Color.White.copy(alpha = 0.7f), strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+                            }
+                        },
+                        error = {
+                            Icon(
+                                imageVector = Icons.Rounded.Videocam,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.65f),
+                                modifier = Modifier.size(48.dp),
+                            )
+                        },
+                    )
+                }
+                thumbBmp != null -> {
+                    Image(
+                        bitmap = thumbBmp.asImageBitmap(),
+                        contentDescription = "معاينة الفيديو",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                else -> {
+                    Icon(
+                        imageVector = Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.65f),
+                        modifier = Modifier.size(48.dp),
+                    )
+                }
             }
 
             Box(
                 modifier = Modifier
                     .size(54.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.90f)),
+                    .background(Color.White.copy(alpha = 0.92f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -287,20 +319,37 @@ fun VideoMessageContent(
                 )
             }
 
-            if ((message.durationMs ?: 0L) > 0L) {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp),
-                ) {
-                    Text(
-                        text = formatDurationMillis(message.durationMs ?: 0L),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if ((message.durationMs ?: 0L) > 0L) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.62f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(
+                            text = ChatMediaManager.formatDurationLabel(message.durationMs ?: 0L),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                if ((message.fileSizeBytes ?: 0L) > 0L) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.62f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(
+                            text = ChatMediaManager.formatReadableSize(message.fileSizeBytes ?: 0L),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
                 }
             }
         }
@@ -319,126 +368,26 @@ fun FullscreenVideoPlayerDialog(
     videoBase64: String,
     cacheKey: String,
     caption: String = "",
+    videoUrl: String? = null,
+    storagePath: String? = null,
+    fileName: String? = null,
+    mimeType: String? = null,
+    fileSizeBytes: Long? = null,
     onDismiss: () -> Unit,
+    onShowSnackbar: (String) -> Unit = {},
 ) {
-    val context = LocalContext.current
-    var tempFile by remember(cacheKey) { mutableStateOf<File?>(null) }
-    var isPlaying by remember { mutableStateOf(true) }
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
-
-    LaunchedEffect(videoBase64, cacheKey) {
-        tempFile = MediaCompressor.writeBase64VideoToTempFile(context, videoBase64, cacheKey)
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            runCatching { videoViewRef?.stopPlayback() }
-        }
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFF0F172A))
-                .systemBarsPadding(),
-        ) {
-            val file = tempFile
-            if (file == null) {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            } else {
-                AndroidView(
-                    factory = { ctx ->
-                        VideoView(ctx).apply {
-                            setVideoURI(Uri.fromFile(file))
-                            setOnPreparedListener { mp ->
-                                mp.isLooping = true
-                                start()
-                                isPlaying = true
-                            }
-                            videoViewRef = this
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .align(Alignment.Center),
-                )
-            }
-
-            FrostedGlassSurface(
-                shape = CircleShape,
-                containerColor = Color.White.copy(alpha = 0.24f),
-                elevation = 0.dp,
-                onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp)
-                    .size(48.dp),
-            ) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = Color.White, modifier = Modifier.size(24.dp))
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (caption.isNotBlank()) {
-                    FrostedGlassSurface(
-                        shape = RoundedCornerShape(18.dp),
-                        containerColor = Color.White.copy(alpha = 0.22f),
-                        elevation = 0.dp,
-                    ) {
-                        Text(
-                            text = caption,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        )
-                    }
-                }
-
-                FrostedGlassSurface(
-                    shape = CircleShape,
-                    containerColor = Color.White.copy(alpha = 0.24f),
-                    elevation = 0.dp,
-                    onClick = {
-                        val vv = videoViewRef ?: return@FrostedGlassSurface
-                        if (vv.isPlaying) {
-                            vv.pause()
-                            isPlaying = false
-                        } else {
-                            vv.start()
-                            isPlaying = true
-                        }
-                    },
-                    modifier = Modifier.size(56.dp),
-                ) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "إيقاف مؤقت" else "تشغيل",
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
+    Media3VideoPlayerDialog(
+        videoBase64 = videoBase64,
+        cacheKey = cacheKey,
+        caption = caption,
+        videoUrl = videoUrl,
+        storagePath = storagePath,
+        fileName = fileName,
+        mimeType = mimeType,
+        fileSizeBytes = fileSizeBytes,
+        onDismiss = onDismiss,
+        onShowSnackbar = onShowSnackbar,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

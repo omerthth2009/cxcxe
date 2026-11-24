@@ -22,21 +22,55 @@ service firebase.storage {
       allow delete: if isSignedIn() && request.auth.uid == userId;
     }
 
-    match /stories/{userId}/{fileName} {
+    match /voice_messages/{chatId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() &&
+                      isUnderSize(10 * 1024 * 1024) &&
+                      (request.resource.contentType.matches('audio/.*') ||
+                       request.resource.contentType == 'application/octet-stream');
+      allow delete: if isSignedIn();
+    }
+
+    match /statuses/{userId}/{fileName} {
       allow read: if isSignedIn();
       allow write: if isSignedIn() &&
                       request.auth.uid == userId &&
-                      isUnderSize(25 * 1024 * 1024) &&
+                      isUnderSize(26 * 1024 * 1024) &&
                       (request.resource.contentType.matches('image/.*') ||
                        request.resource.contentType.matches('video/.*'));
       allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    match /statuses/{userId}/items/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() &&
+                      request.auth.uid == userId &&
+                      isUnderSize(26 * 1024 * 1024) &&
+                      (request.resource.contentType.matches('image/.*') ||
+                       request.resource.contentType.matches('video/.*'));
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    match /chat_media/{conversationId}/{messageId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+                               isUnderSize(30 * 1024 * 1024) &&
+                               request.resource.metadata['senderUid'] == request.auth.uid &&
+                               request.resource.metadata['conversationId'] == conversationId &&
+                               (request.resource.contentType.matches('image/.*') ||
+                                request.resource.contentType.matches('video/.*') ||
+                                request.resource.contentType.matches('audio/.*') ||
+                                request.resource.contentType.matches('application/.*') ||
+                                request.resource.contentType.matches('text/.*'));
+      allow delete: if isSignedIn() &&
+                       (resource.metadata['senderUid'] == request.auth.uid);
     }
 
     match /chats/{chatId}/{userId}/{fileName} {
       allow read: if isSignedIn();
       allow write: if isSignedIn() &&
                       request.auth.uid == userId &&
-                      isUnderSize(25 * 1024 * 1024);
+                      isUnderSize(30 * 1024 * 1024);
       allow delete: if isSignedIn() && request.auth.uid == userId;
     }
   }

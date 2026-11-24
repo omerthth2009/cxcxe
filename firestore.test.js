@@ -1372,3 +1372,814 @@ test("Persistent Outbox Queue: create, query pending, retry backoff updates, del
   // Alice deletes delivered outbox item cleanly
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("outboxMessages").doc(outboxId).delete());
 });
+
+test("Voice messages (<= 120s), delivery & read receipts, soft-delete media clearing, and audio outbox", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+  const chatId = "dm_voice_1";
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).set({
+      type: "DIRECT",
+      title: "",
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "سارة" },
+      adminIds: [ALICE_UID, BOB_UID],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Voice message up to 120s (120000 ms) with Storage URL & UPLOADED status succeeds
+  const voiceMsgRef = aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_voice_1");
+  await assertSucceeds(
+    voiceMsgRef.set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "AUDIO",
+      text: "",
+      mediaUrl: "https://storage.googleapis.com/example/voice_messages/dm_voice_1/msg_voice_1.m4a",
+      storagePath: "voice_messages/dm_voice_1/msg_voice_1.m4a",
+      uploadStatus: "UPLOADED",
+      mimeType: "audio/mp4",
+      fileSizeBytes: 24576,
+      durationMs: 120000,
+      waveform: [12, 34, 56, 22, 48],
+      deliveredTo: [ALICE_UID],
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Voice message exceeding 120s (120001 ms) is rejected by rules
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_voice_too_long").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "AUDIO",
+      text: "",
+      mediaUrl: "https://storage.googleapis.com/example/voice_messages/dm_voice_1/msg_voice_too_long.m4a",
+      storagePath: "voice_messages/dm_voice_1/msg_voice_too_long.m4a",
+      uploadStatus: "UPLOADED",
+      durationMs: 120001,
+      deliveredTo: [ALICE_UID],
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Bob marks deliveredTo only, then updates both deliveredTo & readBy
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc("msg_voice_1").update({
+      deliveredTo: [ALICE_UID, BOB_UID],
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc("msg_voice_1").update({
+      deliveredTo: [ALICE_UID, BOB_UID],
+      readBy: [ALICE_UID, BOB_UID],
+    })
+  );
+
+  // Outsider Charlie cannot mutate delivery/read receipts
+  await assertFails(
+    charlieDb.collection("chats").doc(chatId).collection("messages").doc("msg_voice_1").update({
+      deliveredTo: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    })
+  );
+
+  // Alice soft-deletes voice message clearing mediaUrl & storagePath
+  await assertSucceeds(
+    voiceMsgRef.update({
+      deleted: true,
+      text: "تم حذف هذه الرسالة",
+      mediaBase64: "",
+      mediaUrl: "",
+      storagePath: "",
+      thumbnailBase64: "",
+    })
+  );
+
+  // Audio outbox item supports localFilePath, mediaUrl, and storagePath updates
+  const outVoiceRef = aliceDb.collection("users").doc(ALICE_UID).collection("outboxMessages").doc("out_voice_1");
+  await assertSucceeds(
+    outVoiceRef.set({
+      chatId,
+      chatTitle: "سارة",
+      type: "AUDIO",
+      text: "",
+      localFilePath: "/data/user/0/com.aistudio.wesal.kqmztx/cache/voice_1.m4a",
+      mimeType: "audio/mp4",
+      fileSizeBytes: 18000,
+      durationMs: 45000,
+      waveform: [10, 20, 30],
+      status: "QUEUED",
+      retryCount: 0,
+      maxRetries: 6,
+      lastError: "",
+      nextRetryAtMillis: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    outVoiceRef.update({
+      mediaUrl: "https://storage.googleapis.com/example/voice_messages/dm_voice_1/out_voice_1.m4a",
+      storagePath: "voice_messages/dm_voice_1/out_voice_1.m4a",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+test("Storage-backed Status stories enforce audienceUids and EVERYONE privacy", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+  const future = new Date(Date.now() + 86400000);
+
+  // Alice posts a CONTACTS story backed by Firebase Storage URL (no mediaBase64)
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("story_contacts_url").set({
+      authorId: ALICE_UID,
+      authorName: "أحمد",
+      authorColorIndex: 3,
+      type: "IMAGE",
+      caption: "لحظة جميلة",
+      mediaUrl: "https://storage.googleapis.com/example/statuses/alice_uid_1/items/story_contacts_url.jpg",
+      storagePath: "statuses/alice_uid_1/items/story_contacts_url.jpg",
+      privacyMode: "CONTACTS",
+      audienceUids: [ALICE_UID, BOB_UID],
+      allowedViewerIds: [],
+      excludedViewerIds: [],
+      reactions: {},
+      viewerIds: [ALICE_UID],
+      active: true,
+      archived: false,
+      createdAt: past,
+      expiresAt: future,
+    })
+  );
+
+  // Authorized contact Bob can read, query audienceUids, and mark viewed
+  await assertSucceeds(bobDb.collection("statuses").doc("story_contacts_url").get());
+  const bobList = await assertSucceeds(
+    bobDb.collection("statuses")
+      .where("active", "==", true)
+      .where("audienceUids", "array-contains", BOB_UID)
+      .get()
+  );
+  assert.equal(bobList.size, 1);
+  await assertSucceeds(
+    bobDb.collection("statuses").doc("story_contacts_url").update({
+      viewerIds: [ALICE_UID, BOB_UID],
+      reactions: { [BOB_UID]: "❤️" },
+    })
+  );
+
+  // Outsider Charlie cannot get or react to CONTACTS story
+  await assertFails(charlieDb.collection("statuses").doc("story_contacts_url").get());
+  await assertFails(
+    charlieDb.collection("statuses").doc("story_contacts_url").update({
+      viewerIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    })
+  );
+
+  // Alice posts an EVERYONE video story backed by Storage URL
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("story_public_vid").set({
+      authorId: ALICE_UID,
+      authorName: "أحمد",
+      authorColorIndex: 3,
+      type: "VIDEO",
+      caption: "فيديو عام",
+      mediaUrl: "https://storage.googleapis.com/example/statuses/alice_uid_1/items/story_public_vid.mp4",
+      storagePath: "statuses/alice_uid_1/items/story_public_vid.mp4",
+      privacyMode: "EVERYONE",
+      audienceUids: [ALICE_UID, BOB_UID],
+      viewerIds: [ALICE_UID],
+      active: true,
+      archived: false,
+      createdAt: past,
+      expiresAt: future,
+    })
+  );
+
+  // Charlie can get and query EVERYONE stories
+  await assertSucceeds(charlieDb.collection("statuses").doc("story_public_vid").get());
+  const publicList = await assertSucceeds(
+    charlieDb.collection("statuses")
+      .where("active", "==", true)
+      .where("privacyMode", "==", "EVERYONE")
+      .get()
+  );
+  assert.equal(publicList.size, 1);
+});
+
+test("Contact requests and mutual /users/{uid}/contacts subcollection lifecycle", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+  const pairId = `${ALICE_UID}_${BOB_UID}`;
+
+  // Alice sends a contact request to Bob
+  await assertSucceeds(
+    aliceDb.collection("contact_requests").doc(pairId).set({
+      fromUid: ALICE_UID,
+      fromName: "أحمد",
+      fromUsername: "Ahmed_Iraq",
+      toUid: BOB_UID,
+      toName: "سارة",
+      toUsername: "Sara_Baghdad",
+      participantIds: [ALICE_UID, BOB_UID],
+      status: "PENDING",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Outsider Charlie cannot inspect Alice<->Bob request or inject himself into Alice's contacts
+  await assertFails(charlieDb.collection("contact_requests").doc(pairId).get());
+  await assertFails(
+    charlieDb.collection("users").doc(ALICE_UID).collection("contacts").doc(CHARLIE_UID).set({
+      uid: CHARLIE_UID,
+      displayName: "تشارلي",
+      addedAt: past,
+    })
+  );
+
+  // Alice (sender) cannot self-accept her own outgoing request
+  await assertFails(
+    aliceDb.collection("contact_requests").doc(pairId).update({
+      status: "ACCEPTED",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Bob accepts via atomic batch: updates contact_requests to ACCEPTED and creates mutual contacts docs
+  const acceptTime = new Date(Date.now() - 1500);
+  const acceptBatch = bobDb.batch();
+  acceptBatch.update(bobDb.collection("contact_requests").doc(pairId), {
+    status: "ACCEPTED",
+    updatedAt: acceptTime,
+  });
+  acceptBatch.set(bobDb.collection("users").doc(BOB_UID).collection("contacts").doc(ALICE_UID), {
+    uid: ALICE_UID,
+    displayName: "أحمد",
+    username: "Ahmed_Iraq",
+    normalizedUsername: "ahmed_iraq",
+    requestId: pairId,
+    addedAt: acceptTime,
+  });
+  acceptBatch.set(bobDb.collection("users").doc(ALICE_UID).collection("contacts").doc(BOB_UID), {
+    uid: BOB_UID,
+    displayName: "سارة",
+    username: "Sara_Baghdad",
+    normalizedUsername: "sara_baghdad",
+    requestId: pairId,
+    addedAt: acceptTime,
+  });
+  await assertSucceeds(acceptBatch.commit());
+
+  // Both users can list their own contacts, but cannot read each other's contacts list
+  const aliceContacts = await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("contacts").get());
+  const bobContacts = await assertSucceeds(bobDb.collection("users").doc(BOB_UID).collection("contacts").get());
+  assert.equal(aliceContacts.size, 1);
+  assert.equal(bobContacts.size, 1);
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("contacts").get());
+
+  // Alice un-friends Bob cleanly (bilateral contacts delete + request CANCELLED)
+  const unfriendBatch = aliceDb.batch();
+  unfriendBatch.delete(aliceDb.collection("users").doc(ALICE_UID).collection("contacts").doc(BOB_UID));
+  unfriendBatch.delete(aliceDb.collection("users").doc(BOB_UID).collection("contacts").doc(ALICE_UID));
+  unfriendBatch.update(aliceDb.collection("contact_requests").doc(pairId), {
+    status: "CANCELLED",
+    updatedAt: new Date(Date.now() - 1000),
+  });
+  await assertSucceeds(unfriendBatch.commit());
+
+  // Alice can re-send a contact request after CANCELLED
+  await assertSucceeds(
+    aliceDb.collection("contact_requests").doc(pairId).update({
+      fromUid: ALICE_UID,
+      fromName: "أحمد",
+      toUid: BOB_UID,
+      toName: "سارة",
+      status: "PENDING",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Storage-backed IMAGE and VIDEO protocol enforces 30 MB limit, paths, thumbnails, and soft-delete cleanup", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+  const chatId = "dm_media_30mb";
+  const EXACT_30_MB = 31457280;
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).set({
+      type: "DIRECT",
+      title: "أحمد وسارة",
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "سارة" },
+      adminIds: [ALICE_UID, BOB_UID],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Valid exact-30MB VIDEO message with Storage thumbnail & dimensions succeeds
+  const vidMsgRef = aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_vid_30mb");
+  await assertSucceeds(
+    vidMsgRef.set({
+      messageId: "msg_vid_30mb",
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "VIDEO",
+      text: "فيديو بدقة عالية",
+      mediaUrl: "https://storage.googleapis.com/example/chat_media/dm_media_30mb/msg_vid_30mb/clip.mp4",
+      storagePath: `chat_media/${chatId}/msg_vid_30mb/clip.mp4`,
+      thumbnailUrl: "https://storage.googleapis.com/example/chat_media/dm_media_30mb/msg_vid_30mb/thumb_clip.jpg",
+      thumbnailStoragePath: `chat_media/${chatId}/msg_vid_30mb/thumb_clip.jpg`,
+      uploadStatus: "UPLOADED",
+      deliveryStatus: "SENT",
+      width: 1920,
+      height: 1080,
+      fileName: "clip.mp4",
+      mimeType: "video/mp4",
+      fileSizeBytes: EXACT_30_MB,
+      durationMs: 95000,
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Oversized (30 MB + 1 byte) IMAGE message fails rules validation
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_img_over").set({
+      messageId: "msg_img_over",
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "IMAGE",
+      text: "",
+      mediaUrl: "https://storage.googleapis.com/example/chat_media/dm_media_30mb/msg_img_over/huge.jpg",
+      storagePath: `chat_media/${chatId}/msg_img_over/huge.jpg`,
+      fileName: "huge.jpg",
+      mimeType: "image/jpeg",
+      fileSizeBytes: EXACT_30_MB + 1,
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Non-forwarded IMAGE pointing at another conversation's storagePath is rejected
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_img_forged_path").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "IMAGE",
+      text: "",
+      mediaUrl: "https://storage.googleapis.com/example/chat_media/other_chat/m1/pic.jpg",
+      storagePath: "chat_media/other_chat/m1/pic.jpg",
+      fileName: "pic.jpg",
+      mimeType: "image/jpeg",
+      fileSizeBytes: 120000,
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Forwarded IMAGE referencing original conversation's chat_media path succeeds
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc("msg_img_fwd").set({
+      messageId: "msg_img_fwd",
+      chatId,
+      senderId: BOB_UID,
+      senderName: "سارة",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "IMAGE",
+      text: "",
+      mediaUrl: "https://storage.googleapis.com/example/chat_media/other_chat/m1/pic.jpg",
+      storagePath: "chat_media/other_chat/m1/pic.jpg",
+      forwardedFrom: "عمر",
+      deliveryStatus: "SENT",
+      width: 1080,
+      height: 1350,
+      fileName: "pic.jpg",
+      mimeType: "image/jpeg",
+      fileSizeBytes: 120000,
+      readBy: [BOB_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Alice soft-deletes video message clearing both main and thumbnail Storage references
+  await assertSucceeds(
+    vidMsgRef.update({
+      deleted: true,
+      text: "تم حذف هذه الرسالة",
+      mediaBase64: "",
+      mediaUrl: "",
+      storagePath: "",
+      thumbnailBase64: "",
+      thumbnailUrl: "",
+      thumbnailStoragePath: "",
+    })
+  );
+
+  // Non-sender Charlie cannot soft-delete Bob's forwarded image
+  await assertFails(
+    charlieDb.collection("chats").doc(chatId).collection("messages").doc("msg_img_fwd").update({
+      deleted: true,
+      text: "تم حذف هذه الرسالة",
+      mediaUrl: "",
+      storagePath: "",
+    })
+  );
+
+  // Outbox IMAGE with exact 30 MB + thumbnail metadata succeeds; 30 MB + 1 byte fails
+  const outImgRef = aliceDb.collection("users").doc(ALICE_UID).collection("outboxMessages").doc("out_img_30mb");
+  await assertSucceeds(
+    outImgRef.set({
+      chatId,
+      chatTitle: "سارة",
+      type: "IMAGE",
+      text: "صورة أصلية",
+      localFilePath: "/cache/staged_media/photo.jpg",
+      localThumbnailPath: "/cache/staged_media/thumb_photo.jpg",
+      width: 1200,
+      height: 1600,
+      fileName: "photo.jpg",
+      mimeType: "image/jpeg",
+      fileSizeBytes: EXACT_30_MB,
+      status: "QUEUED",
+      retryCount: 0,
+      maxRetries: 6,
+      lastError: "",
+      nextRetryAtMillis: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    outImgRef.update({
+      mediaUrl: "https://storage.googleapis.com/example/chat_media/dm_media_30mb/out_img_30mb/photo.jpg",
+      storagePath: `chat_media/${chatId}/out_img_30mb/photo.jpg`,
+      thumbnailUrl: "https://storage.googleapis.com/example/chat_media/dm_media_30mb/out_img_30mb/thumb_photo.jpg",
+      thumbnailStoragePath: `chat_media/${chatId}/out_img_30mb/thumb_photo.jpg`,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("outboxMessages").doc("out_img_over").set({
+      chatId,
+      chatTitle: "سارة",
+      type: "IMAGE",
+      text: "",
+      localFilePath: "/cache/staged_media/too_big.jpg",
+      fileName: "too_big.jpg",
+      mimeType: "image/jpeg",
+      fileSizeBytes: EXACT_30_MB + 1,
+      status: "QUEUED",
+      retryCount: 0,
+      maxRetries: 6,
+      lastError: "",
+      nextRetryAtMillis: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+});
+
+test("Real-time typingUsers updates allow own UID timestamps and deletions while blocking spoofing, tampering, and outsiders", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+  const chatId = "dm_typing_1";
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).set({
+      type: "DIRECT",
+      title: "",
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "سارة" },
+      adminIds: [ALICE_UID, BOB_UID],
+      lastMessageText: "مرحباً",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      typingUsers: {},
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Alice marks herself as typing
+  const t1 = new Date(Date.now() - 1000);
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).update({
+      [`typingUsers.${ALICE_UID}`]: t1,
+    })
+  );
+
+  // Bob concurrently marks himself as typing without disturbing Alice's entry
+  const t2 = new Date(Date.now() - 500);
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).update({
+      [`typingUsers.${BOB_UID}`]: t2,
+    })
+  );
+
+  const chatSnap = await assertSucceeds(bobDb.collection("chats").doc(chatId).get());
+  assert.ok(chatSnap.data().typingUsers[ALICE_UID]);
+  assert.ok(chatSnap.data().typingUsers[BOB_UID]);
+
+  // Alice clears her own typing entry while keeping Bob's entry intact
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).update({
+      typingUsers: { [BOB_UID]: t2 },
+    })
+  );
+
+  // Bob cannot spoof or overwrite Alice's typing entry
+  await assertFails(
+    bobDb.collection("chats").doc(chatId).update({
+      [`typingUsers.${ALICE_UID}`]: new Date(Date.now() - 200),
+    })
+  );
+
+  // Bob cannot bundle immutable/other field modifications with typingUsers
+  await assertFails(
+    bobDb.collection("chats").doc(chatId).update({
+      [`typingUsers.${BOB_UID}`]: new Date(Date.now() - 200),
+      title: "عنوان معدل",
+    })
+  );
+
+  // Future typing timestamp is rejected
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).update({
+      [`typingUsers.${ALICE_UID}`]: new Date(Date.now() + 60_000),
+    })
+  );
+
+  // Non-participant Charlie cannot set typingUsers
+  await assertFails(
+    charlieDb.collection("chats").doc(chatId).update({
+      [`typingUsers.${CHARLIE_UID}`]: new Date(Date.now() - 200),
+    })
+  );
+});
+
+test("Voice note durationMs <= 120000, Storage FILE uploads/forwards, outbox fileSizeBytes update, email saving, and directory prefix search", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+  const chatId = "dm_fixes_verify";
+  const EXACT_30_MB = 30 * 1024 * 1024;
+
+  // Seed user and discoverable directory entries for Alice & Bob
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await adminDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "أحمد",
+      email: "old@example.com",
+      about: "متاح على وصال",
+      createdAt: past,
+      updatedAt: past,
+    });
+    await adminDb.collection("directory").doc(BOB_UID).set({
+      uid: BOB_UID,
+      displayName: "سارة العلي",
+      searchName: "سارة العلي",
+      username: "Sara_2026",
+      normalizedUsername: "sara_2026",
+      searchUsername: "sara_2026",
+      about: "متاح على وصال",
+      avatarColorIndex: 2,
+      online: true,
+      discoverable: true,
+      lastSeenAt: past,
+      updatedAt: past,
+    });
+  });
+
+  // Owner updates saved email cleanly; >254 char email fails; Bob cannot update Alice's email
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      email: "ahmed.iq@gmail.com",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      email: `${"a".repeat(250)}@b.com`,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      email: "hijack@evil.com",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Real Firestore prefix search on discoverable directory handles
+  const prefixSnap = await assertSucceeds(
+    aliceDb
+      .collection("directory")
+      .where("discoverable", "==", true)
+      .orderBy("searchUsername")
+      .startAt("sa")
+      .endAt("sa\uf8ff")
+      .limit(10)
+      .get()
+  );
+  assert.equal(prefixSnap.docs.length, 1);
+  assert.equal(prefixSnap.docs[0].id, BOB_UID);
+
+  // Create chat
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).set({
+      type: "DIRECT",
+      title: "",
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "سارة العلي" },
+      adminIds: [ALICE_UID, BOB_UID],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Voice note at exact 120,000 ms boundary succeeds; 120,001 ms is rejected
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_audio_120s").set({
+      messageId: "msg_audio_120s",
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "AUDIO",
+      text: "",
+      mediaUrl: `https://storage.googleapis.com/example/voice_messages/${chatId}/msg_audio_120s.m4a`,
+      storagePath: `voice_messages/${chatId}/msg_audio_120s.m4a`,
+      durationMs: 120000,
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_audio_121s").set({
+      messageId: "msg_audio_121s",
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "AUDIO",
+      text: "",
+      mediaUrl: `https://storage.googleapis.com/example/voice_messages/${chatId}/msg_audio_121s.m4a`,
+      storagePath: `voice_messages/${chatId}/msg_audio_121s.m4a`,
+      durationMs: 120001,
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Storage-backed FILE up to 30 MB succeeds under chats/{chatId}/{uid}/...
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_file_30mb").set({
+      messageId: "msg_file_30mb",
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "FILE",
+      text: "specification.pdf",
+      mediaUrl: `https://storage.googleapis.com/example/chats/${chatId}/${ALICE_UID}/msg_file_30mb_spec.pdf`,
+      storagePath: `chats/${chatId}/${ALICE_UID}/msg_file_30mb_spec.pdf`,
+      fileName: "specification.pdf",
+      mimeType: "application/pdf",
+      fileSizeBytes: EXACT_30_MB,
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Non-forwarded FILE pointing to another chat's Storage path is denied
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_file_forged").set({
+      messageId: "msg_file_forged",
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "FILE",
+      text: "forged.pdf",
+      mediaUrl: "https://storage.googleapis.com/example/chats/other_chat/uid/forged.pdf",
+      storagePath: "chats/other_chat/uid/forged.pdf",
+      fileName: "forged.pdf",
+      mimeType: "application/pdf",
+      fileSizeBytes: 2048,
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Forwarded FILE referencing original conversation's chats/ path succeeds
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc("msg_file_fwd").set({
+      messageId: "msg_file_fwd",
+      chatId,
+      senderId: BOB_UID,
+      senderName: "سارة العلي",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "FILE",
+      text: "shared.pdf",
+      mediaUrl: "https://storage.googleapis.com/example/chats/other_chat/uid/shared.pdf",
+      storagePath: "chats/other_chat/uid/shared.pdf",
+      forwardedFrom: "عمر",
+      fileName: "shared.pdf",
+      mimeType: "application/pdf",
+      fileSizeBytes: 4096,
+      readBy: [BOB_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Outbox FILE partial update of fileSizeBytes + Storage URL succeeds
+  const outFileRef = aliceDb.collection("users").doc(ALICE_UID).collection("outboxMessages").doc("out_file_1");
+  await assertSucceeds(
+    outFileRef.set({
+      chatId,
+      chatTitle: "سارة العلي",
+      type: "FILE",
+      text: "report.pdf",
+      localFilePath: "/cache/staged_files/report.pdf",
+      fileName: "report.pdf",
+      mimeType: "application/pdf",
+      fileSizeBytes: 512000,
+      status: "QUEUED",
+      retryCount: 0,
+      maxRetries: 6,
+      lastError: "",
+      nextRetryAtMillis: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    outFileRef.update({
+      mediaUrl: `https://storage.googleapis.com/example/chats/${chatId}/${ALICE_UID}/out_file_1_report.pdf`,
+      storagePath: `chats/${chatId}/${ALICE_UID}/out_file_1_report.pdf`,
+      fileSizeBytes: 512000,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+

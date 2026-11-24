@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">وصال</string>
-    <string name="app_tagline">تجربة مراسلة زجاجية فائقة السلاسة والصفاء</string>
+    <string name="app_tagline">مراسلة ومكالمات فورية وآمنة</string>
     <string name="sign_in_with_google">تسجيل الدخول بحساب Google</string>
     <string name="signing_in">جارٍ تسجيل الدخول…</string>
     <string name="continue_as_guest">الدخول كضيف (وضع محلي)</string>
@@ -14,7 +14,7 @@
     <string name="filter_all">الكل</string>
     <string name="filter_personal">شخصي</string>
     <string name="filter_unread">غير مقروءة</string>
-    <string name="filter_pinned">المثبتة</string>
+    <string name="filter_pinned">المفضلة</string>
     <string name="filter_groups">المجموعات</string>
     <string name="filter_channels">القنوات</string>
     <string name="filter_archived">المؤرشفة</string>

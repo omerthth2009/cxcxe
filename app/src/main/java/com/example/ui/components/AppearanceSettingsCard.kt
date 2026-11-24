@@ -135,7 +135,7 @@ fun AppearanceSettingsCard(
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                     ) {
                         Text(
-                            text = "أهلاً! الفخامة الليلية الزجاجية مريحة ✨",
+                            text = "أهلاً! تبدو ألوان المحادثة واضحة ومريحة.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -294,7 +294,7 @@ fun AppearanceSettingsCard(
 
             // Wallpaper Presets
             Text(
-                text = "خلفية الدردشة الزجاجية",
+                text = "خلفية المحادثة",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
             )

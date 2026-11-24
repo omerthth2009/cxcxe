@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DoneAll
@@ -41,18 +42,22 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.MarkChatUnread
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +68,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -147,6 +153,8 @@ fun ChatsTabScreen(
     val customFolders by viewModel.customFolders.collectAsStateWithLifecycle()
     val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
     val usernameLookupState by viewModel.usernameLookupState.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val pendingSyncChatCount = remember(allChats) { allChats.count { it.pendingSync } }
     val glass = LocalWesalColors.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -167,7 +175,8 @@ fun ChatsTabScreen(
 
     LaunchedEffect(isSearchExpanded, searchQuery) {
         val q = searchQuery.trim()
-        if (!isSearchExpanded || q.isEmpty() || !UsernamePolicy.looksLikeUsernameQuery(q)) {
+        val searchable = UsernamePolicy.looksLikeUsernameQuery(q) || UsernamePolicy.looksLikePrefixSearchable(q)
+        if (!isSearchExpanded || q.isEmpty() || !searchable) {
             viewModel.clearUsernameLookup()
         } else {
             delay(350L)
@@ -249,8 +258,20 @@ fun ChatsTabScreen(
                 }
             },
             overflowActions = listOf(
-                TopBarOverflowAction("جهات الاتصال", Icons.Rounded.Contacts, onClick = onOpenContacts),
+                TopBarOverflowAction("محادثة جديدة", Icons.Rounded.AddComment) {
+                    showNewChatSheet = true
+                },
                 TopBarOverflowAction("مجموعة جديدة", Icons.Rounded.GroupAdd, onClick = onCreateGroupClick),
+                TopBarOverflowAction("جهات الاتصال", Icons.Rounded.Contacts, onClick = onOpenContacts),
+                TopBarOverflowAction(
+                    label = if (selectedFilter == ChatFilter.UNREAD) "عرض كل المحادثات" else "غير المقروءة فقط",
+                    icon = Icons.Rounded.MarkChatUnread,
+                ) {
+                    viewModel.selectFilter(if (selectedFilter == ChatFilter.UNREAD) ChatFilter.ALL else ChatFilter.UNREAD)
+                },
+                TopBarOverflowAction("المحادثات المؤرشفة", Icons.Rounded.Archive) {
+                    viewModel.selectFilter(ChatFilter.ARCHIVED)
+                },
                 TopBarOverflowAction("إدارة المجلدات", Icons.Rounded.FolderSpecial) {
                     showFoldersManager = true
                 },
@@ -264,15 +285,15 @@ fun ChatsTabScreen(
             ),
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-        // Horizontal Folder Pills (Built-in + Custom Telegram-style Folders + Manage button)
+        // Compact M3 FilterChips (Built-in + Custom Folders + Sort & Manage)
         val filters = listOf(
             ChatFilter.ALL to stringResource(id = R.string.filter_all),
-            ChatFilter.PERSONAL to "خاصة",
             ChatFilter.UNREAD to stringResource(id = R.string.filter_unread),
             ChatFilter.PINNED to stringResource(id = R.string.filter_pinned),
             ChatFilter.GROUPS to stringResource(id = R.string.filter_groups),
+            ChatFilter.PERSONAL to "خاصة",
             ChatFilter.CHANNELS to "القنوات",
             ChatFilter.ARCHIVED to stringResource(id = R.string.filter_archived),
         )
@@ -283,82 +304,75 @@ fun ChatsTabScreen(
         ) {
             items(filters) { (filter, label) ->
                 val selected = selectedCustomFolderId == null && selectedFilter == filter
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(20.dp),
-                    containerColor = if (selected) MaterialTheme.colorScheme.primary else glass.glassLow,
-                    borderHighlight = selected,
-                    elevation = if (selected) 6.dp else 0.dp,
+                FilterChip(
+                    selected = selected,
                     onClick = { viewModel.selectFilter(filter) },
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
-                    )
-                }
+                    label = {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                )
             }
 
             items(customFolders, key = { "folder_${it.id}" }) { folder ->
                 val selected = selectedCustomFolderId == folder.id
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(20.dp),
-                    containerColor = if (selected) MaterialTheme.colorScheme.primary else glass.glassMedium,
-                    borderHighlight = !selected,
-                    elevation = 0.dp,
+                FilterChip(
+                    selected = selected,
                     onClick = { viewModel.selectCustomFolder(folder.id) },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
+                    leadingIcon = {
                         Icon(
                             imageVector = folderIconForKey(folder.iconKey),
                             contentDescription = null,
-                            tint = if (selected) Color.White else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp),
                         )
+                    },
+                    label = {
                         Text(
                             text = folder.name,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         )
-                    }
-                }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                )
             }
 
             item {
                 Box {
-                    FrostedGlassSurface(
-                        shape = RoundedCornerShape(20.dp),
-                        containerColor = glass.glassMedium,
-                        borderHighlight = true,
-                        elevation = 0.dp,
+                    FilterChip(
+                        selected = sortOrder != ChatSortOrder.RECENT,
                         onClick = { showSortMenu = true },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
+                        leadingIcon = {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Sort,
                                 contentDescription = "فرز المحادثات",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(17.dp),
+                                modifier = Modifier.size(16.dp),
                             )
+                        },
+                        label = {
                             Text(
                                 text = sortOrder.labelAr,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.labelMedium,
                             )
-                        }
-                    }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                    )
                     DropdownMenu(
                         expanded = showSortMenu,
                         onDismissRequest = { showSortMenu = false },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
                         ChatSortOrder.entries.forEach { order ->
                             DropdownMenuItem(
@@ -379,34 +393,80 @@ fun ChatsTabScreen(
             }
 
             item {
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(20.dp),
-                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                    elevation = 0.dp,
+                FilterChip(
+                    selected = false,
                     onClick = { showFoldersManager = true },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
+                    leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.CreateNewFolder,
                             contentDescription = "إدارة المجلدات",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(17.dp),
+                            modifier = Modifier.size(16.dp),
                         )
+                    },
+                    label = {
                         Text(
                             text = "المجلدات",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelMedium,
                         )
-                    }
-                }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                )
             }
         }
 
         Spacer(modifier = Modifier.height(6.dp))
+
+        AnimatedVisibility(visible = !isOnline || pendingSyncChatCount > 0) {
+            val containerColor = if (!isOnline) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                MaterialTheme.colorScheme.primaryContainer
+            }
+            val contentColor = if (!isOnline) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            }
+            val bannerText = when {
+                !isOnline && pendingSyncChatCount > 0 ->
+                    "وضع عدم الاتصال • $pendingSyncChatCount محادثات في انتظار المزامنة"
+                !isOnline ->
+                    "وضع عدم الاتصال • عرض السجل المحفوظ وإرسال الرسائل فور عودة الشبكة"
+                else ->
+                    "جارٍ مزامنة $pendingSyncChatCount محادثات…"
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = containerColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .testTag("chats_connectivity_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = if (!isOnline) Icons.Rounded.CloudOff else Icons.Rounded.Sync,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = bannerText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = contentColor,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
 
         when (val state = chatsState) {
             is UiState.Loading -> {
@@ -434,15 +494,27 @@ fun ChatsTabScreen(
             is UiState.Success -> {
                 val query = searchQuery.trim()
                 val cleanUserQuery = query.removePrefix("@").trim()
-                val matchingContacts = remember(directoryState, cleanUserQuery) {
+                val lookupShownUids = remember(usernameLookupState) {
+                    when (val lookup = usernameLookupState) {
+                        is UsernameLookupState.Found -> buildSet {
+                            add(lookup.user.uid)
+                            lookup.suggestions.forEach { add(it.uid) }
+                        }
+                        is UsernameLookupState.Suggestions -> lookup.users.map { it.uid }.toSet()
+                        else -> emptySet()
+                    }
+                }
+                val matchingContacts = remember(directoryState, cleanUserQuery, lookupShownUids) {
                     if (cleanUserQuery.isBlank()) emptyList()
-                    else ((directoryState as? UiState.Success)?.data ?: emptyList()).filter {
-                        it.displayName.contains(cleanUserQuery, ignoreCase = true) ||
-                            it.searchName.contains(cleanUserQuery, ignoreCase = true) ||
-                            it.about.contains(cleanUserQuery, ignoreCase = true) ||
-                            (it.username?.contains(cleanUserQuery, ignoreCase = true) == true) ||
-                            (it.normalizedUsername?.contains(cleanUserQuery, ignoreCase = true) == true) ||
-                            (it.searchUsername?.contains(cleanUserQuery, ignoreCase = true) == true)
+                    else ((directoryState as? UiState.Success)?.data ?: emptyList()).filter { user ->
+                        user.uid !in lookupShownUids && (
+                            user.displayName.contains(cleanUserQuery, ignoreCase = true) ||
+                                user.searchName.contains(cleanUserQuery, ignoreCase = true) ||
+                                user.about.contains(cleanUserQuery, ignoreCase = true) ||
+                                (user.username?.contains(cleanUserQuery, ignoreCase = true) == true) ||
+                                (user.normalizedUsername?.contains(cleanUserQuery, ignoreCase = true) == true) ||
+                                (user.searchUsername?.contains(cleanUserQuery, ignoreCase = true) == true)
+                            )
                     }
                 }
                 val showLookupCard = isSearchExpanded && query.isNotBlank() && usernameLookupState !is UsernameLookupState.Idle
@@ -503,20 +575,22 @@ fun ChatsTabScreen(
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
-                                start = 14.dp,
-                                end = 14.dp,
-                                top = 6.dp,
-                                bottom = bottomPadding + 88.dp,
+                                start = 0.dp,
+                                end = 0.dp,
+                                top = 4.dp,
+                                bottom = bottomPadding + 92.dp,
                             ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             if (state.data.isNotEmpty()) {
-                                items(state.data, key = { it.id }) { chat ->
+                                items(state.data.size, key = { idx -> state.data[idx].id }) { index ->
+                                    val chat = state.data[index]
                                     val peerId = chat.peerId(viewModel.currentUserId)
                                     val peer = peerId?.let { directoryMap[it] }
                                     val isSaved = peerId == null && chat.resolvedType() == ChatType.DIRECT
                                     val isChatPinned = chat.id in pinnedIds
                                     val isChatArchived = chat.id in archivedIds
+                                    val showDivider = !isChatPinned && index < state.data.lastIndex && (state.data[index + 1].id !in pinnedIds)
                                     val dismissState = rememberSwipeToDismissBoxState(
                                         confirmValueChange = { value ->
                                             when (value) {
@@ -552,67 +626,79 @@ fun ChatsTabScreen(
                                             }
                                         }
                                     )
-                                    SwipeToDismissBox(
-                                        state = dismissState,
-                                        backgroundContent = {
-                                            val dir = dismissState.dismissDirection
-                                            val bgColor = when (dir) {
-                                                SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
-                                                SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-                                                SwipeToDismissBoxValue.Settled -> Color.Transparent
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .clip(RoundedCornerShape(24.dp))
-                                                    .background(bgColor)
-                                                    .padding(horizontal = 20.dp),
-                                                contentAlignment = if (dir == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
-                                            ) {
-                                                if (dir == SwipeToDismissBoxValue.StartToEnd) {
-                                                    Icon(Icons.Rounded.PushPin, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                                } else if (dir == SwipeToDismissBoxValue.EndToStart) {
-                                                    Icon(
-                                                        if (isChatArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.secondary,
-                                                    )
+                                    Column(modifier = Modifier.animateItem()) {
+                                        SwipeToDismissBox(
+                                            state = dismissState,
+                                            backgroundContent = {
+                                                val dir = dismissState.dismissDirection
+                                                val bgColor = when (dir) {
+                                                    SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
+                                                    SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                                    SwipeToDismissBoxValue.Settled -> Color.Transparent
                                                 }
-                                            }
-                                        },
-                                    ) {
-                                        GlassChatRowCard(
-                                            chat = chat,
-                                            currentUserId = viewModel.currentUserId,
-                                            directoryMap = directoryMap,
-                                            draftText = draftsMap[chat.id].orEmpty(),
-                                            scheduledCount = scheduledCounts[chat.id] ?: 0,
-                                            photoBase64 = peer?.visiblePhotoBase64(),
-                                            isOnline = peer?.online == true && peer.showOnlineStatus,
-                                            isPinned = isChatPinned,
-                                            isMuted = chat.id in mutedIds,
-                                            isSavedMessages = isSaved,
-                                            onAvatarClick = if (peerId != null && !isSaved) {
-                                                { onOpenContactInfo(peerId) }
-                                            } else null,
-                                            onClick = { onOpenChat(chat.id) },
-                                            onLongClick = { actionTargetChat = chat },
-                                        )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .padding(horizontal = if (isChatPinned) 12.dp else 0.dp)
+                                                        .clip(RoundedCornerShape(if (isChatPinned) 20.dp else 0.dp))
+                                                        .background(bgColor)
+                                                        .padding(horizontal = 20.dp),
+                                                    contentAlignment = if (dir == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
+                                                ) {
+                                                    if (dir == SwipeToDismissBoxValue.StartToEnd) {
+                                                        Icon(Icons.Rounded.PushPin, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                    } else if (dir == SwipeToDismissBoxValue.EndToStart) {
+                                                        Icon(
+                                                            if (isChatArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.secondary,
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                        ) {
+                                            GlassChatRowCard(
+                                                chat = chat,
+                                                currentUserId = viewModel.currentUserId,
+                                                directoryMap = directoryMap,
+                                                draftText = draftsMap[chat.id].orEmpty(),
+                                                scheduledCount = scheduledCounts[chat.id] ?: 0,
+                                                photoBase64 = peer?.visiblePhotoBase64(),
+                                                isOnline = peer?.online == true && peer.showOnlineStatus,
+                                                isPinned = isChatPinned,
+                                                isMuted = chat.id in mutedIds,
+                                                isSavedMessages = isSaved,
+                                                onAvatarClick = if (peerId != null && !isSaved) {
+                                                    { onOpenContactInfo(peerId) }
+                                                } else null,
+                                                onClick = { onOpenChat(chat.id) },
+                                                onLongClick = { actionTargetChat = chat },
+                                            )
+                                        }
+                                        if (showDivider) {
+                                            HorizontalDivider(
+                                                thickness = 0.6.dp,
+                                                color = glass.glassBorderSubtle.copy(alpha = 0.28f),
+                                                modifier = Modifier.padding(start = 84.dp, end = 16.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
 
                         if (showLookupCard) {
                             item(key = "chats_username_lookup_card") {
-                                UsernameLookupResultPanel(
-                                    state = usernameLookupState,
-                                    currentUserId = viewModel.currentUserId,
-                                    savedIds = profile?.savedContactIds?.toSet() ?: emptySet(),
-                                    onOpenProfile = { peer -> onOpenContactInfo(peer.uid) },
-                                    onStartChat = { peer -> viewModel.startDirectChat(peer, onOpenChat) },
-                                    onToggleSave = { peer -> viewModel.toggleSavedContact(peer.uid) },
-                                    onRetry = { viewModel.lookupUserByUsername(query, forceRetry = true) },
-                                )
+                                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                                    UsernameLookupResultPanel(
+                                        state = usernameLookupState,
+                                        currentUserId = viewModel.currentUserId,
+                                        savedIds = profile?.savedContactIds?.toSet() ?: emptySet(),
+                                        onOpenProfile = { peer -> onOpenContactInfo(peer.uid) },
+                                        onStartChat = { peer -> viewModel.startDirectChat(peer, onOpenChat) },
+                                        onToggleSave = { peer -> viewModel.toggleSavedContact(peer.uid) },
+                                        onRetry = { viewModel.lookupUserByUsername(query, forceRetry = true) },
+                                    )
+                                }
                             }
                         }
 
@@ -623,16 +709,18 @@ fun ChatsTabScreen(
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
                                 )
                             }
                             items(matchingContacts, key = { "contact_${it.uid}" }) { contact ->
                                 FrostedGlassSurface(
-                                    shape = RoundedCornerShape(22.dp),
+                                    shape = RoundedCornerShape(20.dp),
                                     containerColor = glass.glassMedium,
-                                    elevation = 3.dp,
+                                    elevation = 2.dp,
                                     onClick = { viewModel.startDirectChat(contact, onOpenChat) },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 4.dp),
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -885,20 +973,42 @@ private fun GlassChatRowCard(
     val isGroup = chatType == ChatType.GROUP
     val isChannel = chatType == ChatType.CHANNEL
     val isSentByMe = chat.lastMessageSenderId == currentUserId
-    val typingNames = chat.activeTypingNames(currentUserId, directoryMap = directoryMap)
+    var typingTick by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    val typingNames = androidx.compose.runtime.remember(chat.typingUsers, directoryMap, typingTick) {
+        chat.activeTypingNames(currentUserId, directoryMap = directoryMap)
+    }
+    androidx.compose.runtime.LaunchedEffect(chat.typingUsers, typingTick) {
+        val nextDelay = chat.nextTypingExpiryDelayMillis(currentUserId)
+        if (nextDelay != null) {
+            kotlinx.coroutines.delay(nextDelay)
+            typingTick = System.currentTimeMillis()
+        }
+    }
     val peerDir = if (chatType == ChatType.DIRECT && !isSavedMessages) {
         chat.peerId(currentUserId)?.let { directoryMap[it] }
     } else null
     val peerPresence = peerDir?.visiblePresenceStatus()
 
-    val hasPriorityHighlight = isPinned || unread > 0
-    FrostedGlassSurface(
-        shape = RoundedCornerShape(24.dp),
-        containerColor = if (hasPriorityHighlight) glass.glassHigh else glass.glassMedium,
-        borderHighlight = hasPriorityHighlight,
-        elevation = if (hasPriorityHighlight) 7.dp else 3.dp,
-        modifier = Modifier
+    val pinnedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(
+        alpha = if (glass.isDark) 0.34f else 0.42f
+    )
+    val rowBgModifier = if (isPinned) {
+        Modifier
             .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(pinnedContainerColor)
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .background(
+                if (unread > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.04f)
+                else Color.Transparent
+            )
+    }
+
+    Box(
+        modifier = rowBgModifier
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -908,37 +1018,20 @@ private fun GlassChatRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 13.dp),
+                .padding(horizontal = if (isPinned) 12.dp else 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (isPinned || unread > 0) {
-                Box(
-                    modifier = Modifier
-                        .width(3.5.dp)
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.primary,
-                                    MaterialTheme.colorScheme.secondary,
-                                )
-                            )
-                        )
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-            }
             if (isChannel) {
                 GlassIconContainer(
                     icon = Icons.Rounded.Campaign,
-                    containerSize = 54.dp,
+                    containerSize = 56.dp,
                     iconSize = 27.dp,
                     shape = CircleShape,
                 )
             } else {
                 WesalAvatar(
                     name = title,
-                    size = 54.dp,
+                    size = 56.dp,
                     online = isOnline && !isGroup && !isSavedMessages,
                     isGroup = isGroup,
                     isSavedMessages = isSavedMessages,
@@ -951,7 +1044,7 @@ private fun GlassChatRowCard(
                 )
             }
 
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(13.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -969,21 +1062,21 @@ private fun GlassChatRowCard(
                                 imageVector = Icons.Rounded.Group,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(17.dp),
+                                modifier = Modifier.size(16.dp),
                             )
                         } else if (isChannel) {
                             Icon(
                                 imageVector = Icons.Rounded.Campaign,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(17.dp),
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                         Text(
                             text = title,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = if (unread > 0) FontWeight.ExtraBold else FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1034,7 +1127,7 @@ private fun GlassChatRowCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(5.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1049,10 +1142,12 @@ private fun GlassChatRowCard(
                         ) {
                             AnimatedTypingDots(color = MaterialTheme.colorScheme.primary)
                             Text(
-                                text = if (isGroup) "${typingNames.first()} يكتب…" else "يكتب الآن…",
+                                text = Chat.formatTypingSummary(typingNames, isGroup),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     } else if (draftText.isNotBlank()) {
@@ -1073,9 +1168,9 @@ private fun GlassChatRowCard(
                         ) {
                             if (isSentByMe && chat.lastMessageText.isNotBlank() && !isChannel) {
                                 Icon(
-                                    imageVector = Icons.Rounded.DoneAll,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary,
+                                    imageVector = if (chat.pendingSync) Icons.Rounded.Schedule else Icons.Rounded.DoneAll,
+                                    contentDescription = if (chat.pendingSync) "في انتظار المزامنة" else null,
+                                    tint = if (chat.pendingSync) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
@@ -1088,7 +1183,8 @@ private fun GlassChatRowCard(
                                     }
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (unread > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (unread > 0) FontWeight.Medium else FontWeight.Normal,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1099,19 +1195,20 @@ private fun GlassChatRowCard(
                         Spacer(modifier = Modifier.width(8.dp))
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 25.dp)
-                                .height(25.dp)
-                                .clip(RoundedCornerShape(13.dp))
+                                .widthIn(min = 23.dp)
+                                .height(23.dp)
+                                .clip(CircleShape)
                                 .background(
-                                    Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
+                                    if (isMuted) MaterialTheme.colorScheme.surfaceVariant
+                                    else MaterialTheme.colorScheme.primary
                                 )
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = 7.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = if (unread > 99) "99+" else unread.toString(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
+                                color = if (isMuted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimary,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
@@ -1279,10 +1376,14 @@ private fun NewChatOrGroupSheetContent(
                 )
             }
             is UiState.Success -> {
+                val cleanContactQuery = contactSearch.trim().removePrefix("@").trim()
                 val filtered = directoryState.data.filter {
-                    contactSearch.isBlank() ||
-                        it.displayName.contains(contactSearch, ignoreCase = true) ||
-                        (it.username?.contains(contactSearch, ignoreCase = true) == true)
+                    cleanContactQuery.isBlank() ||
+                        it.displayName.contains(cleanContactQuery, ignoreCase = true) ||
+                        it.searchName.contains(cleanContactQuery, ignoreCase = true) ||
+                        (it.username?.contains(cleanContactQuery, ignoreCase = true) == true) ||
+                        (it.normalizedUsername?.contains(cleanContactQuery, ignoreCase = true) == true) ||
+                        (it.searchUsername?.contains(cleanContactQuery, ignoreCase = true) == true)
                 }
                 if (filtered.isEmpty()) {
                     EmptyStatePanel(

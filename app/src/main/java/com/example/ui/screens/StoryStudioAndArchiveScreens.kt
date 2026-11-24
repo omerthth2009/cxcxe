@@ -86,6 +86,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -128,6 +129,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.data.media.MediaCompressor
 import com.example.data.media.StoryCropAspect
 import com.example.data.model.DirectoryUser
@@ -167,6 +169,8 @@ fun StoryStudioDialog(
     val glass = LocalWesalColors.current
     val directoryUsers by viewModel.directoryUsers.collectAsStateWithLifecycle()
     val profile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
+    val isUploadingStory by viewModel.isUploadingStory.collectAsStateWithLifecycle()
+    val storyUploadProgress by viewModel.storyUploadProgress.collectAsStateWithLifecycle()
 
     var videoMode by remember(initialEntry) {
         mutableStateOf(initialEntry == StoryStudioEntry.CAMERA_VIDEO)
@@ -175,6 +179,7 @@ fun StoryStudioDialog(
     var selectedVideoUri by remember { mutableStateOf<Uri?>(null) }
     var videoDurationMs by remember { mutableLongStateOf(0L) }
     var isProcessing by remember { mutableStateOf(false) }
+    val busy = isProcessing || isUploadingStory
 
     // Crop controls for photo
     var cropAspect by remember { mutableStateOf(StoryCropAspect.ORIGINAL) }
@@ -188,7 +193,7 @@ fun StoryStudioDialog(
 
     var mediaCaption by remember { mutableStateOf("") }
     var privacyMode by remember(profile?.storyPrivacyDefault) {
-        mutableStateOf(profile?.resolvedStoryPrivacy() ?: StoryPrivacy.EVERYONE)
+        mutableStateOf(profile?.resolvedStoryPrivacy() ?: StoryPrivacy.CONTACTS)
     }
     var selectedExpiryHours by remember { mutableIntStateOf(24) }
     val selectedAudienceIds = remember { mutableStateListOf<String>() }
@@ -404,28 +409,29 @@ fun StoryStudioDialog(
                                     modifier = Modifier.weight(1f),
                                 )
                                 GlassGradientButton(
-                                    text = if (isProcessing) "جاري…" else "نشر",
+                                    text = if (busy) "جاري النشر…" else "نشر",
                                     icon = Icons.AutoMirrored.Rounded.Send,
-                                    enabled = !isProcessing,
+                                    enabled = !busy,
                                     onClick = {
                                         scope.launch {
                                             isProcessing = true
-                                            MediaCompressor.cropBitmapAndEncode(
+                                            MediaCompressor.cropBitmapToFile(
+                                                context = context,
                                                 sourceBitmap = bmp,
                                                 aspect = cropAspect,
                                                 panXFraction = panX,
                                                 panYFraction = panY,
-                                            ).onSuccess { b64 ->
+                                            ).onSuccess { imageFile ->
                                                 val (allowed, excluded) = resolveAudienceLists(privacyMode, selectedAudienceIds)
-                                                viewModel.postImageStatus(
-                                                    base64 = b64,
+                                                isProcessing = false
+                                                viewModel.postImageStatusFile(
+                                                    imageFile = imageFile,
                                                     caption = mediaCaption.trim(),
                                                     privacyMode = privacyMode,
                                                     allowedViewerIds = allowed,
                                                     excludedViewerIds = excluded,
                                                     durationHours = selectedExpiryHours,
                                                 ) {
-                                                    isProcessing = false
                                                     onDismiss()
                                                 }
                                             }.onFailure { err ->
@@ -610,21 +616,22 @@ fun StoryStudioDialog(
                                     modifier = Modifier.weight(1f),
                                 )
                                 GlassGradientButton(
-                                    text = if (isProcessing) "جاري…" else "نشر",
+                                    text = if (busy) "جاري النشر…" else "نشر",
                                     icon = Icons.AutoMirrored.Rounded.Send,
-                                    enabled = !isProcessing,
+                                    enabled = !busy,
                                     onClick = {
                                         scope.launch {
                                             isProcessing = true
-                                            MediaCompressor.trimVideoToClipAndEncode(
+                                            MediaCompressor.trimVideoToFileWithThumb(
                                                 context = context,
                                                 uri = vUri,
                                                 startMs = trimStartMs,
                                                 endMs = trimEndMs,
                                             ).onSuccess { vid ->
                                                 val (allowed, excluded) = resolveAudienceLists(privacyMode, selectedAudienceIds)
-                                                viewModel.postVideoStatus(
-                                                    videoBase64 = vid.videoBase64,
+                                                isProcessing = false
+                                                viewModel.postVideoStatusFile(
+                                                    videoFile = vid.file,
                                                     thumbnailBase64 = vid.thumbnailBase64,
                                                     caption = mediaCaption.trim(),
                                                     privacyMode = privacyMode,
@@ -632,7 +639,6 @@ fun StoryStudioDialog(
                                                     excludedViewerIds = excluded,
                                                     durationHours = selectedExpiryHours,
                                                 ) {
-                                                    isProcessing = false
                                                     onDismiss()
                                                 }
                                             }.onFailure { err ->
@@ -678,14 +684,44 @@ fun StoryStudioDialog(
                 }
             }
 
-            if (isProcessing) {
+            if (busy) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f)),
+                        .background(Color.Black.copy(alpha = 0.52f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(22.dp),
+                        containerColor = Color(0xFF13221D),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .padding(horizontal = 24.dp, vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                            if (isUploadingStory) {
+                                val pct = (storyUploadProgress * 100f).toInt().coerceIn(1, 100)
+                                Text(
+                                    text = "جاري رفع القصة… $pct%",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                LinearProgressIndicator(
+                                    progress = { storyUploadProgress.coerceIn(0f, 1f) },
+                                    modifier = Modifier.width(180.dp),
+                                )
+                            } else {
+                                Text(
+                                    text = "جاري تجهيز الوسائط…",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -999,7 +1035,7 @@ private fun CameraXStoryCapturePane(
                                     val vc = videoCaptureRef ?: return@clickable
                                     val file = File(context.cacheDir, "story_vid_${System.currentTimeMillis()}.mp4")
                                     val outOpts = FileOutputOptions.Builder(file)
-                                        .setFileSizeLimit(370_000L)
+                                        .setFileSizeLimit(12_000_000L)
                                         .setDurationLimitMillis(12_000L)
                                         .build()
                                     val pending = vc.output.prepareRecording(context, outOpts)
@@ -1243,9 +1279,10 @@ fun StoryArchiveScreen(
                                     containerColor = glass.glassHigh,
                                     elevation = 4.dp,
                                     onClick = {
-                                        if (story.resolvedType() == StatusType.VIDEO && !story.mediaBase64.isNullOrBlank()) {
+                                        val hasMedia = !story.mediaUrl.isNullOrBlank() || !story.mediaBase64.isNullOrBlank()
+                                        if (story.resolvedType() == StatusType.VIDEO && hasMedia) {
                                             playingVideoStory = story
-                                        } else if (!story.mediaBase64.isNullOrBlank()) {
+                                        } else if (hasMedia) {
                                             viewingImageStory = story
                                         }
                                     },
@@ -1265,11 +1302,20 @@ fun StoryArchiveScreen(
                                         ) {
                                             when (story.resolvedType()) {
                                                 StatusType.IMAGE -> {
-                                                    val bmp = remember(story.mediaBase64) {
-                                                        MediaCompressor.decodeBase64ToBitmap(story.mediaBase64)
-                                                    }
-                                                    if (bmp != null) {
-                                                        Image(bmp.asImageBitmap(), contentDescription = "صورة القصة", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                    if (!story.mediaUrl.isNullOrBlank()) {
+                                                        AsyncImage(
+                                                            model = story.mediaUrl,
+                                                            contentDescription = "صورة القصة",
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                        )
+                                                    } else {
+                                                        val bmp = remember(story.mediaBase64) {
+                                                            MediaCompressor.decodeBase64ToBitmap(story.mediaBase64)
+                                                        }
+                                                        if (bmp != null) {
+                                                            Image(bmp.asImageBitmap(), contentDescription = "صورة القصة", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                        }
                                                     }
                                                 }
                                                 StatusType.VIDEO -> {
@@ -1350,8 +1396,10 @@ fun StoryArchiveScreen(
                                                     leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
                                                     onClick = {
                                                         menuExpanded = false
-                                                        MediaCompressor.shareStatusMedia(context, story).onFailure {
-                                                            scope.launch { snackbarHostState.showSnackbar("تعذرت مشاركة القصة") }
+                                                        scope.launch {
+                                                            MediaCompressor.shareStatusMediaAsync(context, story).onFailure {
+                                                                snackbarHostState.showSnackbar("تعذرت مشاركة القصة")
+                                                            }
                                                         }
                                                     },
                                                 )
@@ -1502,7 +1550,14 @@ fun StoryArchiveScreen(
                     .clickable { viewingImageStory = null },
                 contentAlignment = Alignment.Center,
             ) {
-                if (bmp != null) {
+                if (!imgStory.mediaUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = imgStory.mediaUrl,
+                        contentDescription = "صورة القصة",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else if (bmp != null) {
                     Image(bmp.asImageBitmap(), contentDescription = "صورة القصة", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                 }
                 IconButton(onClick = { viewingImageStory = null }, modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
@@ -1513,9 +1568,10 @@ fun StoryArchiveScreen(
     }
 
     val videoStory = playingVideoStory
-    if (videoStory != null && !videoStory.mediaBase64.isNullOrBlank()) {
+    if (videoStory != null && (!videoStory.mediaUrl.isNullOrBlank() || !videoStory.mediaBase64.isNullOrBlank())) {
         FullscreenVideoPlayerDialog(
-            videoBase64 = videoStory.mediaBase64,
+            videoBase64 = videoStory.mediaBase64.orEmpty(),
+            videoUrl = videoStory.mediaUrl,
             cacheKey = "story_${videoStory.id}",
             caption = videoStory.caption.orEmpty(),
             onDismiss = { playingVideoStory = null },

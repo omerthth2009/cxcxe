@@ -3,6 +3,7 @@ package com.example.data.model
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.Exclude
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
@@ -34,7 +35,15 @@ sealed interface UsernameAvailability {
 sealed interface UsernameLookupState {
     data object Idle : UsernameLookupState
     data class Searching(val normalizedQuery: String) : UsernameLookupState
-    data class Found(val user: DirectoryUser, val normalizedQuery: String) : UsernameLookupState
+    data class Found(
+        val user: DirectoryUser,
+        val normalizedQuery: String,
+        val suggestions: List<DirectoryUser> = emptyList(),
+    ) : UsernameLookupState
+    data class Suggestions(
+        val users: List<DirectoryUser>,
+        val normalizedQuery: String,
+    ) : UsernameLookupState
     data class NotFound(val normalizedQuery: String) : UsernameLookupState
     data class InvalidFormat(val message: String) : UsernameLookupState
     data class Error(val message: String, val lastQuery: String) : UsernameLookupState
@@ -45,12 +54,48 @@ object UsernamePolicy {
     const val MAX_LENGTH = 30
     private val ALLOWED_CHARS_REGEX = Regex("^[a-zA-Z0-9_]+$")
     private val HAS_LETTER_REGEX = Regex(".*[a-zA-Z].*")
+    val RESERVED_USERNAMES = setOf(
+        "admin",
+        "administrator",
+        "root",
+        "system",
+        "support",
+        "help",
+        "wesal",
+        "wesalapp",
+        "official",
+        "staff",
+        "moderator",
+        "mod",
+        "security",
+        "info",
+        "contact",
+        "privacy",
+        "terms",
+        "null",
+        "undefined",
+        "api",
+        "app",
+        "bot",
+        "owner",
+        "team",
+        "service",
+        "noreply",
+        "anonymous",
+        "guest",
+        "status",
+        "statuses",
+        "settings",
+    )
 
     fun normalizeInput(raw: String): String =
         raw.trim().removePrefix("@").trim()
 
     fun normalizeKey(raw: String): String =
         normalizeInput(raw).lowercase()
+
+    fun isReserved(normalized: String): Boolean =
+        normalized.lowercase() in RESERVED_USERNAMES
 
     fun validate(raw: String): UsernameValidationResult {
         val clean = normalizeInput(raw)
@@ -72,24 +117,51 @@ object UsernamePolicy {
         if (!HAS_LETTER_REGEX.matches(clean)) {
             return UsernameValidationResult.Invalid("يجب أن يحتوي اسم المستخدم على حرف إنجليزي واحد على الأقل")
         }
+        val normalized = clean.lowercase()
+        if (isReserved(normalized)) {
+            return UsernameValidationResult.Invalid("اسم المستخدم محجوز للنظام، اختر معرّفاً آخر")
+        }
         return UsernameValidationResult.Valid(
             username = clean,
-            normalizedUsername = clean.lowercase(),
+            normalizedUsername = normalized,
         )
     }
 
     fun looksLikeUsernameQuery(raw: String): Boolean {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return false
-        if (trimmed.startsWith("@")) return trimmed.length > 1
-        return trimmed.length in MIN_LENGTH..MAX_LENGTH &&
+        if (trimmed.startsWith("@")) {
+            val clean = trimmed.removePrefix("@").trim()
+            return clean.length in 1..MAX_LENGTH && ALLOWED_CHARS_REGEX.matches(clean)
+        }
+        return trimmed.length in 2..MAX_LENGTH &&
             ALLOWED_CHARS_REGEX.matches(trimmed) &&
             HAS_LETTER_REGEX.matches(trimmed)
+    }
+
+    fun looksLikePrefixSearchable(raw: String): Boolean {
+        val clean = normalizeKey(raw)
+        return clean.length in 2..MAX_LENGTH && ALLOWED_CHARS_REGEX.matches(clean)
     }
 
     fun directChatId(uid1: String, uid2: String): String {
         val sorted = listOf(uid1.trim(), uid2.trim()).filter { it.isNotEmpty() }.distinct().sorted()
         return if (sorted.size <= 1) "${sorted.firstOrNull().orEmpty()}_self" else sorted.joinToString("_")
+    }
+}
+
+object EmailPolicy {
+    const val MAX_LENGTH = 254
+    private val EMAIL_REGEX = Regex("^[A-Za-z0-9+_.\\-%]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$")
+
+    fun normalize(raw: String): String = raw.trim().lowercase().take(MAX_LENGTH)
+
+    fun validate(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return "يرجى إدخال البريد الإلكتروني"
+        if (trimmed.length > MAX_LENGTH) return "البريد الإلكتروني طويل جداً"
+        if (!EMAIL_REGEX.matches(trimmed)) return "صيغة البريد الإلكتروني غير صحيحة"
+        return null
     }
 }
 
@@ -198,7 +270,7 @@ enum class StoryPrivacy(val labelAr: String, val descriptionAr: String) {
 
     companion object {
         fun fromRaw(raw: String?): StoryPrivacy =
-            entries.firstOrNull { it.name == raw } ?: EVERYONE
+            entries.firstOrNull { it.name == raw } ?: CONTACTS
     }
 }
 
@@ -284,7 +356,7 @@ data class PrivateUser(
     val customFolders: List<String> = emptyList(),
     val lastSeenPrivacy: String = "EVERYONE",
     val profilePhotoPrivacy: String = "EVERYONE",
-    val storyPrivacyDefault: String = "EVERYONE",
+    val storyPrivacyDefault: String = "CONTACTS",
     val storyExcludedIds: List<String> = emptyList(),
     val readReceiptsEnabled: Boolean = true,
     val wallpaperPreset: String = "AURORA_LAVENDER",
@@ -371,6 +443,50 @@ data class DirectoryUser(
         if (!showOnlineStatus) null else resolvedPresenceStatus().takeIf { it != PresenceStatus.INVISIBLE }
     fun visibleCustomStatusText(): String =
         if (!showOnlineStatus || resolvedPresenceStatus() == PresenceStatus.INVISIBLE) "" else customStatusText.trim()
+}
+
+enum class ContactRequestStatus(val labelAr: String) {
+    PENDING("قيد الانتظار"),
+    ACCEPTED("مقبول"),
+    REJECTED("مرفوض"),
+    CANCELLED("ملغى");
+
+    companion object {
+        fun fromRaw(raw: String?): ContactRequestStatus =
+            entries.firstOrNull { it.name == raw } ?: PENDING
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ContactRequest(
+    @DocumentId val id: String = "",
+    val fromUid: String = "",
+    val fromName: String = "",
+    val fromUsername: String? = null,
+    val toUid: String = "",
+    val toName: String = "",
+    val toUsername: String? = null,
+    val participantIds: List<String> = emptyList(),
+    val status: String = ContactRequestStatus.PENDING.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    fun resolvedStatus(): ContactRequestStatus = ContactRequestStatus.fromRaw(status)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ContactRecord(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val displayName: String = "",
+    val username: String? = null,
+    val normalizedUsername: String? = null,
+    val requestId: String? = null,
+    @ServerTimestamp val addedAt: Timestamp? = null,
+) {
+    fun formattedUsername(): String? = username?.takeIf { it.isNotBlank() }?.let { "@$it" }
 }
 
 enum class ChatNotifMode(val labelAr: String) {
@@ -496,7 +612,15 @@ data class OutboxMessage(
     val type: String = "TEXT",
     val text: String = "",
     val mediaBase64: String? = null,
+    val mediaUrl: String? = null,
+    val storagePath: String? = null,
+    val localFilePath: String? = null,
     val thumbnailBase64: String? = null,
+    val thumbnailUrl: String? = null,
+    val thumbnailStoragePath: String? = null,
+    val localThumbnailPath: String? = null,
+    val width: Long? = null,
+    val height: Long? = null,
     val fileName: String? = null,
     val mimeType: String? = null,
     val fileSizeBytes: Long? = null,
@@ -586,6 +710,7 @@ data class Chat(
     val typingUsers: Map<String, Timestamp> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
+    @get:Exclude val pendingSync: Boolean = false,
 ) {
     fun resolvedType(): ChatType = ChatType.fromRaw(type)
 
@@ -642,16 +767,47 @@ data class Chat(
         currentUserId: String,
         nowMillis: Long = System.currentTimeMillis(),
         directoryMap: Map<String, DirectoryUser> = emptyMap(),
+        ttlMillis: Long = TYPING_TTL_MS,
     ): List<String> {
         return typingUsers.entries
             .filter { (uid, ts) ->
-                uid != currentUserId && (nowMillis - ts.toDate().time) in -5_000L..6_500L
+                uid != currentUserId && (nowMillis - ts.toDate().time) in -TYPING_FUTURE_SKEW_MS..ttlMillis
             }
+            .sortedByDescending { it.value.toDate().time }
             .map { (uid, _) ->
                 directoryMap[uid]?.displayName?.takeIf { it.isNotBlank() }
                     ?: participantNames[uid]?.takeIf { it.isNotBlank() }
                     ?: "مستخدم"
             }
+    }
+
+    fun nextTypingExpiryDelayMillis(
+        currentUserId: String,
+        nowMillis: Long = System.currentTimeMillis(),
+        ttlMillis: Long = TYPING_TTL_MS,
+    ): Long? {
+        return typingUsers.entries
+            .filter { (uid, ts) ->
+                uid != currentUserId && (nowMillis - ts.toDate().time) in -TYPING_FUTURE_SKEW_MS..ttlMillis
+            }
+            .minOfOrNull { (_, ts) ->
+                (ts.toDate().time + ttlMillis - nowMillis + 50L).coerceAtLeast(100L)
+            }
+    }
+
+    companion object {
+        const val TYPING_TTL_MS: Long = 7_500L
+        const val TYPING_FUTURE_SKEW_MS: Long = 10_000L
+
+        fun formatTypingSummary(typingNames: List<String>, isGroup: Boolean): String {
+            if (typingNames.isEmpty()) return ""
+            if (!isGroup) return "يكتب الآن…"
+            return when (typingNames.size) {
+                1 -> "${typingNames[0]} يكتب…"
+                2 -> "${typingNames[0]} و${typingNames[1]} يكتبان…"
+                else -> "${typingNames[0]} و${typingNames.size - 1} آخرين يكتبون…"
+            }
+        }
     }
 }
 
@@ -659,6 +815,7 @@ data class Chat(
 @IgnoreExtraProperties
 data class Message(
     @DocumentId val id: String = "",
+    val messageId: String? = null,
     val chatId: String = "",
     val senderId: String = "",
     val senderName: String = "",
@@ -666,7 +823,15 @@ data class Message(
     val type: String = "TEXT",
     val text: String = "",
     val mediaBase64: String? = null,
+    val mediaUrl: String? = null,
+    val storagePath: String? = null,
+    val uploadStatus: String? = null,
+    val deliveryStatus: String? = null,
     val thumbnailBase64: String? = null,
+    val thumbnailUrl: String? = null,
+    val thumbnailStoragePath: String? = null,
+    val width: Long? = null,
+    val height: Long? = null,
     val fileName: String? = null,
     val mimeType: String? = null,
     val fileSizeBytes: Long? = null,
@@ -694,9 +859,11 @@ data class Message(
     val expiresAt: Timestamp? = null,
     val edited: Boolean = false,
     val editedAt: Timestamp? = null,
+    val deliveredTo: List<String> = emptyList(),
     val readBy: List<String> = emptyList(),
     val deleted: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
+    @get:Exclude val pendingSync: Boolean = false,
 ) {
     fun resolvedType(): MessageType = MessageType.fromRaw(type)
 
@@ -729,6 +896,28 @@ data class Message(
     fun totalPollVoters(): Int = pollVotes.count { it.value.isNotBlank() }
 
     fun effectiveViewCount(): Int = maxOf(viewCount.toInt(), viewedBy.size)
+
+    fun effectiveMessageId(): String = messageId?.takeIf { it.isNotBlank() } ?: id
+
+    fun resolvedAspectRatio(defaultRatio: Float = 4f / 3f): Float {
+        val w = width ?: return defaultRatio
+        val h = height ?: return defaultRatio
+        if (w <= 0L || h <= 0L) return defaultRatio
+        return (w.toFloat() / h.toFloat()).coerceIn(0.68f, 1.85f)
+    }
+
+    fun hasRenderableMedia(): Boolean =
+        !mediaUrl.isNullOrBlank() ||
+            !thumbnailUrl.isNullOrBlank() ||
+            !mediaBase64.isNullOrBlank() ||
+            !thumbnailBase64.isNullOrBlank()
+
+    fun resolvedDeliveryStatus(currentUserId: String): String {
+        val peers = participantIds.filter { it != senderId && it != currentUserId }
+        if (peers.isNotEmpty() && peers.any { it in readBy }) return "READ"
+        if (peers.isNotEmpty() && peers.any { it in deliveredTo }) return "DELIVERED"
+        return deliveryStatus?.takeIf { it.isNotBlank() } ?: "SENT"
+    }
 }
 
 @Keep
@@ -741,8 +930,12 @@ data class StatusItem(
     val type: String = "IMAGE",
     val caption: String? = null,
     val mediaBase64: String? = null,
+    val mediaUrl: String? = null,
+    val storagePath: String? = null,
     val thumbnailBase64: String? = null,
-    val privacyMode: String = "EVERYONE",
+    val thumbnailUrl: String? = null,
+    val privacyMode: String = "CONTACTS",
+    val audienceUids: List<String> = emptyList(),
     val allowedViewerIds: List<String> = emptyList(),
     val excludedViewerIds: List<String> = emptyList(),
     val reactions: Map<String, String> = emptyMap(),
@@ -760,10 +953,14 @@ data class StatusItem(
         if (authorId == viewerUid) return true
         if (!active || archived) return false
         return when (resolvedPrivacy()) {
-            StoryPrivacy.EVERYONE -> true
-            StoryPrivacy.CONTACTS -> authorId in contactIds
-            StoryPrivacy.EXCLUDE -> viewerUid !in excludedViewerIds
-            StoryPrivacy.CUSTOM -> viewerUid in allowedViewerIds
+            StoryPrivacy.EVERYONE -> viewerUid !in excludedViewerIds
+            StoryPrivacy.CONTACTS -> (authorId in contactIds || viewerUid in audienceUids) && viewerUid !in excludedViewerIds
+            StoryPrivacy.EXCLUDE -> if (audienceUids.isNotEmpty()) {
+                viewerUid in audienceUids && viewerUid !in excludedViewerIds
+            } else {
+                viewerUid !in excludedViewerIds
+            }
+            StoryPrivacy.CUSTOM -> viewerUid in allowedViewerIds || viewerUid in audienceUids
         }
     }
 }

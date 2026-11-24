@@ -49,6 +49,9 @@ fun GlassRecordingBar(
     onCancel: () -> Unit,
     onSend: () -> Unit,
     onPreview: (() -> Unit)? = null,
+    isPaused: Boolean = false,
+    maxDurationMs: Long = 120_000L,
+    onTogglePauseResume: (() -> Unit)? = null,
 ) {
     val glass = LocalWesalColors.current
     FrostedGlassSurface(
@@ -64,7 +67,7 @@ fun GlassRecordingBar(
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             IconButton(
                 onClick = onCancel,
@@ -76,23 +79,49 @@ fun GlassRecordingBar(
                     imageVector = Icons.Rounded.Delete,
                     contentDescription = "إلغاء التسجيل",
                     tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
-            Text(
-                text = formatDurationMillis(durationMs),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.error,
-                fontWeight = FontWeight.Bold,
-            )
+            Column(
+                horizontalAlignment = Alignment.Start,
+            ) {
+                Text(
+                    text = formatDurationMillis(durationMs),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (isPaused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "/ ${formatDurationMillis(maxDurationMs)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             WaveformBars(
                 amplitudes = amplitudes,
-                progress = 1f,
+                progress = (durationMs.toFloat() / maxDurationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f),
                 activeColor = MaterialTheme.colorScheme.primary,
                 inactiveColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
-                isPlaying = true,
+                isPlaying = !isPaused,
                 modifier = Modifier.weight(1f),
             )
+            if (onTogglePauseResume != null) {
+                IconButton(
+                    onClick = onTogglePauseResume,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f))
+                        .testTag("pause_resume_recording_button"),
+                ) {
+                    Icon(
+                        imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                        contentDescription = if (isPaused) "استئناف التسجيل" else "إيقاف مؤقت للتسجيل",
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
             if (onPreview != null) {
                 IconButton(
                     onClick = onPreview,

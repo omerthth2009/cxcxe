@@ -104,6 +104,10 @@ class SmartAiRepository {
         val bytes = runCatching { Base64.decode(clean, Base64.DEFAULT) }.getOrElse {
             throw IllegalArgumentException("تعذر قراءة بيانات الصوت.")
         }
+        return transcribeAudioBytes(bytes, "audio/mp4")
+    }
+
+    suspend fun transcribeAudioBytes(bytes: ByteArray, mimeType: String = "audio/mp4"): String {
         if (bytes.isEmpty() || bytes.size > 18 * 1024 * 1024) {
             throw IllegalArgumentException("حجم الصوت غير مدعوم للتفريغ المباشر.")
         }
@@ -111,7 +115,7 @@ class SmartAiRepository {
             val response = withTimeout(60_000L) {
                 textModel.generateContent(
                     content {
-                        inlineData(bytes, "audio/mp4")
+                        inlineData(bytes, mimeType)
                         text("فرّغ الكلام المنطوق في هذا المقطع الصوتي بدقة وبنفس لغته دون إضافات أو مقدمات. إذا لم يوجد كلام واضح اكتب: (لا يوجد كلام واضح في التسجيل).")
                     }
                 )

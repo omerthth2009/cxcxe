@@ -96,6 +96,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.R
+import com.example.data.firestore.FirestoreProvider
+import com.example.data.network.NetworkConnectivityObserver
 import com.example.data.media.VoiceNoteManager
 import com.example.data.model.CallRecord
 import com.example.data.model.CallType
@@ -172,6 +174,8 @@ private data class BottomTab(
 fun MainAppNavHost(
     currentUserId: String,
     themePreferencesRepository: ThemePreferencesRepository,
+    preloadedDb: FirebaseFirestore? = null,
+    preloadedAuthRepo: AuthRepository? = null,
     launchChatId: String = "",
     launchMessageId: String = "",
     launchCallId: String = "",
@@ -184,9 +188,8 @@ fun MainAppNavHost(
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as Application
-    val databaseId = remember(app) { app.getString(R.string.firestore_database_id) }
-    val db = remember(databaseId) { FirebaseFirestore.getInstance(databaseId) }
-    val authRepository = remember(db) { AuthRepository(db) }
+    val db = remember(app, preloadedDb) { preloadedDb ?: FirestoreProvider.getInstance(app) }
+    val authRepository = remember(db, preloadedAuthRepo) { preloadedAuthRepo ?: AuthRepository(db) }
     val chatRepository = remember(db) { ChatRepository(db) }
     val statusRepository = remember(db) { StatusRepository(db) }
     val callRepository = remember(db) { CallRepository(db) }
@@ -208,6 +211,7 @@ fun MainAppNavHost(
                     callRepository = callRepository,
                     currentUserId = currentUserId,
                     themePreferencesRepository = themePreferencesRepository,
+                    appContext = app,
                 )
             }
         },
@@ -224,7 +228,13 @@ fun MainAppNavHost(
         key = "calls_$currentUserId",
         factory = viewModelFactory {
             initializer {
-                CallsViewModel(callRepository, chatRepository, authRepository, currentUserId)
+                CallsViewModel(
+                    callRepository = callRepository,
+                    chatRepository = chatRepository,
+                    authRepository = authRepository,
+                    currentUserId = currentUserId,
+                    themePreferencesRepository = themePreferencesRepository,
+                )
             }
         },
     )
@@ -259,6 +269,7 @@ fun MainAppNavHost(
     )
 
     val notificationsEnabled by themePreferencesRepository.notificationsEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
+    val callAlertsEnabled by themePreferencesRepository.callAlertsEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
     val notificationTone by themePreferencesRepository.notificationToneFlow.collectAsStateWithLifecycle(initialValue = NotificationTonePreset.SYSTEM_DEFAULT)
     val directoryMap by homeVm.directoryMap.collectAsStateWithLifecycle()
     val allChats by homeVm.allChats.collectAsStateWithLifecycle()
@@ -303,9 +314,11 @@ fun MainAppNavHost(
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !WesalNotificationHelper.hasNotificationPermission(context)
         ) {
-            delay(900L)
-            requestedNotificationPermission = true
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            delay(1400L)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                requestedNotificationPermission = true
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
     }
 
@@ -333,6 +346,30 @@ fun MainAppNavHost(
                     Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
                 }
                 else -> Unit
+            }
+        }
+    }
+
+    val isOnline by remember(app) {
+        NetworkConnectivityObserver.observeOnlineStatus(app)
+    }.collectAsStateWithLifecycle()
+    var wasOffline by remember(currentUserId) { mutableStateOf(false) }
+
+    LaunchedEffect(isOnline, currentUserId, chatRepository, authRepository, app) {
+        if (!isOnline) {
+            wasOffline = true
+        } else if (wasOffline) {
+            wasOffline = false
+            MessageOutboxScheduler.enqueueFlush(app)
+            val senderName = currentUserProfile?.displayName?.ifBlank { "مستخدم وصال" } ?: "مستخدم وصال"
+            launch(Dispatchers.IO) {
+                runCatching { chatRepository.processPendingOutbox(senderName) }
+            }
+            launch(Dispatchers.IO) {
+                runCatching { authRepository.updateOnlinePresence(true) }
+            }
+            launch(Dispatchers.IO) {
+                runCatching { chatRepository.dispatchDueScheduledMessages(allChats, senderName) }
             }
         }
     }
@@ -383,9 +420,9 @@ fun MainAppNavHost(
     }
 
     var lastNotifiedCallId by remember { mutableStateOf("") }
-    LaunchedEffect(incomingCall?.id, notificationsEnabled) {
+    LaunchedEffect(incomingCall?.id, notificationsEnabled, callAlertsEnabled) {
         val ringing = incomingCall
-        if (ringing != null && ringing.id != lastNotifiedCallId && notificationsEnabled) {
+        if (ringing != null && ringing.id != lastNotifiedCallId && notificationsEnabled && callAlertsEnabled) {
             lastNotifiedCallId = ringing.id
             val callerName = directoryMap[ringing.callerId]?.displayName?.takeIf { it.isNotBlank() }
                 ?: ringing.callerName
@@ -650,6 +687,7 @@ fun MainAppNavHost(
                             chatId = chatId,
                             currentUserId = currentUserId,
                             themePreferencesRepository = themePreferencesRepository,
+                            appContext = app,
                         )
                     }
                 },
@@ -928,14 +966,9 @@ private fun HomeTabsShell(
 
             Row(modifier = Modifier.fillMaxSize()) {
                 if (useRail) {
-                    FrostedGlassSurface(
-                        shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
-                        containerColor = glass.glassHigh,
-                        elevation = 8.dp,
-                        modifier = Modifier.fillMaxHeight(),
-                    ) {
+                    Row(modifier = Modifier.fillMaxHeight()) {
                         NavigationRail(
-                            containerColor = Color.Transparent,
+                            containerColor = glass.canvasSecondary,
                             modifier = Modifier.fillMaxHeight(),
                         ) {
                             Spacer(modifier = Modifier.weight(0.1f))
@@ -964,6 +997,12 @@ private fun HomeTabsShell(
                             }
                             Spacer(modifier = Modifier.weight(1f))
                         }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .width(0.8.dp)
+                                .background(glass.glassBorderSubtle.copy(alpha = 0.4f)),
+                        )
                     }
                 }
 
@@ -1001,72 +1040,61 @@ private fun HomeTabsShell(
                             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
                             label = "shellFab",
                         ) { tab ->
-                            val fabShape = RoundedCornerShape(20.dp)
-                            val fabModifier = Modifier
-                                .shadow(
-                                    elevation = 12.dp,
-                                    shape = fabShape,
-                                    ambientColor = glass.emeraldGlow.copy(alpha = 0.55f),
-                                    spotColor = glass.emeraldGlow.copy(alpha = 0.55f),
-                                )
-                                .clip(fabShape)
-                                .background(Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd)))
-                                .border(1.1.dp, Color.White.copy(alpha = 0.34f), fabShape)
-
+                            val fabShape = RoundedCornerShape(16.dp)
                             when (tab) {
                                 0 -> FloatingActionButton(
                                     onClick = onOpenContacts,
-                                    containerColor = Color.Transparent,
-                                    contentColor = Color.White,
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
                                     shape = fabShape,
-                                    modifier = fabModifier.testTag("new_chat_fab"),
+                                    modifier = Modifier.testTag("new_chat_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AddComment,
                                         contentDescription = stringResource(id = R.string.new_chat),
-                                        modifier = Modifier.size(25.dp),
+                                        modifier = Modifier.size(24.dp),
                                     )
                                 }
 
                                 1 -> FloatingActionButton(
                                     onClick = { photoStatusTrigger++ },
-                                    containerColor = Color.Transparent,
-                                    contentColor = Color.White,
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
                                     shape = fabShape,
-                                    modifier = fabModifier.testTag("add_photo_status_fab"),
+                                    modifier = Modifier.testTag("add_photo_status_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.CameraAlt,
                                         contentDescription = "التقاط أو رفع قصة",
-                                        modifier = Modifier.size(25.dp),
+                                        modifier = Modifier.size(24.dp),
                                     )
                                 }
 
                                 2 -> FloatingActionButton(
                                     onClick = { createCommunityTrigger++ },
-                                    containerColor = Color.Transparent,
-                                    contentColor = Color.White,
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
                                     shape = fabShape,
-                                    modifier = fabModifier.testTag("new_community_fab"),
+                                    modifier = Modifier.testTag("new_community_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.GroupAdd,
                                         contentDescription = "مجموعة جديدة",
-                                        modifier = Modifier.size(25.dp),
+                                        modifier = Modifier.size(24.dp),
                                     )
                                 }
 
                                 3 -> FloatingActionButton(
                                     onClick = { newCallTrigger++ },
-                                    containerColor = Color.Transparent,
-                                    contentColor = Color.White,
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
                                     shape = fabShape,
-                                    modifier = fabModifier.testTag("new_call_fab"),
+                                    modifier = Modifier.testTag("new_call_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AddIcCall,
                                         contentDescription = "مكالمة جديدة",
-                                        modifier = Modifier.size(25.dp),
+                                        modifier = Modifier.size(24.dp),
                                     )
                                 }
 
@@ -1138,7 +1166,7 @@ private fun HomeTabsShell(
                                 onOpenNotifications = onOpenNotifications,
                                 onOpenQrIdentity = onOpenQrIdentity,
                                 onOpenQrScanner = onOpenQrScanner,
-                                onBack = { selectedTabIndex = 0 },
+                                onBack = null,
                             )
                         }
 

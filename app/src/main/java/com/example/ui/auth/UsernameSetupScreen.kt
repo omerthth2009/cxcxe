@@ -68,6 +68,7 @@ import com.example.data.model.UsernameValidationResult
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassIconContainer
+import com.example.ui.components.WesalAvatar
 import com.example.ui.theme.LocalWesalColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -137,22 +138,22 @@ fun UsernameSetupScreen(
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     GlassIconContainer(
                         icon = Icons.Rounded.AlternateEmail,
-                        containerSize = 76.dp,
-                        iconSize = 38.dp,
+                        containerSize = 64.dp,
+                        iconSize = 32.dp,
                         shape = CircleShape,
                     )
                     Text(
-                        text = "أنشئ معرّفك الفريد على وصال",
+                        text = "اختر اسم المستخدم",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
                     )
                     Text(
-                        text = "سيتمكن أصدقاؤك من العثور عليك ومراسلتك عبر @username مباشرة دون الحاجة إلى رقم هاتف أو كشف بريدك الإلكتروني.",
+                        text = "يُستخدم @username للتواصل والبحث عنك دون مشاركة بريدك.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -160,9 +161,9 @@ fun UsernameSetupScreen(
                 }
 
                 FrostedGlassSurface(
-                    shape = RoundedCornerShape(28.dp),
+                    shape = RoundedCornerShape(26.dp),
                     containerColor = glass.glassHigh,
-                    elevation = 10.dp,
+                    elevation = 6.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -171,6 +172,49 @@ fun UsernameSetupScreen(
                             .padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
+                        // Live Profile Identity Preview
+                        Surface(
+                            color = glass.surfaceTierInner,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                val previewName = displayNameInput.trim().ifBlank { "مستخدم وصال" }
+                                val previewHandle = UsernamePolicy.normalizeInput(usernameInput).ifBlank { "username" }
+                                WesalAvatar(
+                                    name = previewName,
+                                    size = 50.dp,
+                                    online = isUsernameReady,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = previewName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = "@$previewHandle",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    if (aboutInput.isNotBlank()) {
+                                        Text(
+                                            text = aboutInput.trim(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             OutlinedTextField(
                                 value = usernameInput,
@@ -209,34 +253,11 @@ fun UsernameSetupScreen(
                             onRetry = { recheckTrigger++ },
                         )
 
-                        Surface(
-                            color = glass.surfaceTierInner,
-                            shape = RoundedCornerShape(16.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, glass.glassBorderSubtle),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = "شروط المعرّف:",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    text = "• من 3 إلى 30 خانة (أحرف إنجليزية، أرقام، وشرطة سفلية _ فقط).",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = "• يجب أن يتضمن حرفاً إنجليزياً واحداً على الأقل، وفريد للجميع دون حساسية لحالة الأحرف.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        Text(
+                            text = "3–30 خانة: أحرف إنجليزية وأرقام و _ فقط.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
 
                         OutlinedTextField(
                             value = displayNameInput,
@@ -296,39 +317,26 @@ fun UsernameSetupScreen(
                                 }
                             },
                             enabled = canSubmit,
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.Transparent,
-                                contentColor = Color.White,
-                                disabledContainerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f),
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                disabledContainerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f),
                                 disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(54.dp)
-                                .then(
-                                    if (canSubmit) {
-                                        Modifier
-                                            .shadow(
-                                                elevation = 10.dp,
-                                                shape = RoundedCornerShape(18.dp),
-                                                ambientColor = glass.emeraldGlow.copy(alpha = 0.42f),
-                                                spotColor = glass.emeraldGlow.copy(alpha = 0.42f),
-                                            )
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .background(Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd)))
-                                    } else Modifier
-                                )
+                                .height(52.dp)
                                 .testTag("username_setup_submit_button"),
                         ) {
                             if (isSaving) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.5.dp,
-                                    color = Color.White,
+                                    strokeWidth = 2.4.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Text("جارٍ تثبيت المعرّف…")
+                                Text("جارٍ الحفظ…")
                             } else {
                                 Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Spacer(modifier = Modifier.width(8.dp))

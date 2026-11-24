@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.res.Configuration
@@ -11,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.ai.configureAppCheck
+import com.example.data.firestore.FirestoreProvider
 import com.example.data.model.PrivateUser
 import com.example.data.model.UsernamePolicy
 import com.example.data.model.UsernameValidationResult
@@ -66,6 +69,7 @@ import com.example.ui.theme.BubbleStylePreset
 import com.example.ui.theme.WallpaperPreset
 import com.example.ui.theme.WesalTheme
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
@@ -88,7 +92,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
         extractLaunchTarget(intent, nonce = 1)?.let { launchTargetState = it }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -202,17 +205,15 @@ fun WesalRootApp(
     )
 
     val activity = context as? ComponentActivity
+    var lastAppliedDark by remember { mutableStateOf(true) }
     LaunchedEffect(accentPalette.isDark, activity) {
-        activity?.let { act ->
-            val barStyle = if (accentPalette.isDark) {
-                SystemBarStyle.dark(Color.TRANSPARENT)
-            } else {
-                SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        if (accentPalette.isDark != lastAppliedDark) {
+            lastAppliedDark = accentPalette.isDark
+            activity?.window?.let { win ->
+                val controller = WindowCompat.getInsetsController(win, win.decorView)
+                controller.isAppearanceLightStatusBars = !accentPalette.isDark
+                controller.isAppearanceLightNavigationBars = !accentPalette.isDark
             }
-            act.enableEdgeToEdge(
-                statusBarStyle = barStyle,
-                navigationBarStyle = barStyle,
-            )
         }
     }
 
@@ -255,7 +256,19 @@ private fun AppAuthGate(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManagerLazy = remember(context) { lazy { CredentialManager.create(context) } }
-    val auth = remember { Firebase.auth }
+    val authState by produceState<FirebaseAuth?>(initialValue = null, context) {
+        value = withContext(Dispatchers.IO) {
+            configureAppCheck(context.applicationContext, (context as? Activity)?.intent)
+            Firebase.auth
+        }
+    }
+    val auth = authState
+    if (auth == null) {
+        AuroraGlassBackground {
+            Box(modifier = Modifier.fillMaxSize())
+        }
+        return
+    }
     val currentUser by remember(auth) {
         auth.authStateFlow()
     }.collectAsStateWithLifecycle(initialValue = auth.currentUser)
@@ -301,14 +314,20 @@ private fun AppAuthGate(
             val databaseId = remember(context) {
                 context.applicationContext.getString(R.string.firestore_database_id)
             }
-            val authRepoState by produceState<AuthRepository?>(initialValue = null, uid, databaseId) {
+            val firestoreAndRepo by produceState<Pair<FirebaseFirestore, AuthRepository>?>(
+                initialValue = null,
+                uid,
+                databaseId,
+            ) {
                 value = withContext(Dispatchers.IO) {
-                    AuthRepository(FirebaseFirestore.getInstance(databaseId), auth)
+                    val fs = FirestoreProvider.getInstance(databaseId)
+                    fs to AuthRepository(fs, auth)
                 }
             }
-            val authRepo = authRepoState
+            val firestoreDb = firestoreAndRepo?.first
+            val authRepo = firestoreAndRepo?.second
 
-            if (authRepo == null) {
+            if (firestoreDb == null || authRepo == null) {
                 AuroraGlassBackground {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(
@@ -338,7 +357,11 @@ private fun AppAuthGate(
                     val result = withContext(Dispatchers.IO) {
                         authRepo.ensureUserProfileSynced(user)
                     }
-                    result.onFailure { err ->
+                    result.onSuccess {
+                        withContext(Dispatchers.IO) {
+                            authRepo.syncFcmToken()
+                        }
+                    }.onFailure { err ->
                         syncError = err.localizedMessage ?: "تعذر مزامنة بيانات حسابك"
                     }
                     syncCompleted = true
@@ -428,6 +451,8 @@ private fun AppAuthGate(
                         MainAppNavHost(
                             currentUserId = uid,
                             themePreferencesRepository = themePreferencesRepository,
+                            preloadedDb = firestoreDb,
+                            preloadedAuthRepo = authRepo,
                             launchChatId = launchChatId,
                             launchMessageId = launchMessageId,
                             launchCallId = launchCallId,

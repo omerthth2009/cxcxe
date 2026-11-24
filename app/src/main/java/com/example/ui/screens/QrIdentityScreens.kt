@@ -360,15 +360,16 @@ fun QrIdentityScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(72.dp),
+                                .height(72.dp)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            glass.sentBubbleStart.copy(alpha = 0.85f),
+                                            glass.sentBubbleEnd.copy(alpha = 0.72f),
+                                        )
+                                    )
+                                ),
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_profile_cover_luxury),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                alpha = if (glass.isDark) 0.72f else 0.30f,
-                                modifier = Modifier.fillMaxSize(),
-                            )
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -376,7 +377,7 @@ fun QrIdentityScreen(
                                         Brush.verticalGradient(
                                             listOf(
                                                 Color.Transparent,
-                                                glass.glassHigh.copy(alpha = 0.88f),
+                                                glass.glassHigh.copy(alpha = 0.75f),
                                             )
                                         )
                                     ),
@@ -391,7 +392,7 @@ fun QrIdentityScreen(
                         ) {
                             WesalAvatar(
                                 name = displayName,
-                                size = 72.dp,
+                                size = 76.dp,
                                 photoBase64 = currentUser?.photoBase64,
                             )
                             Text(

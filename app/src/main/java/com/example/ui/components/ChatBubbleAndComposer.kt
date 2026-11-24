@@ -128,7 +128,13 @@ import com.example.ui.theme.LocalWesalColors
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.BrokenImage
+import androidx.compose.ui.platform.LocalContext
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import com.example.data.media.ChatMediaManager
 
 val QuickReactionEmojis = listOf("❤️", "👍", "😂", "😮", "😢", "🙏")
 val ExtraReactionEmojis = listOf("🔥", "👏", "🎉", "💯", "🤝", "🥰", "🤔", "🚀")
@@ -264,7 +270,8 @@ fun GlassMessageBubble(
     isHighlighted: Boolean,
     playbackState: PlaybackState,
     onToggleAudio: () -> Unit,
-    onOpenImage: (String) -> Unit,
+    onOpenImage: (String) -> Unit = {},
+    onOpenImageMessage: (Message) -> Unit = { msg -> msg.mediaBase64?.let(onOpenImage) },
     onOpenFile: () -> Unit,
     onReplySwipe: () -> Unit,
     onReplyPreviewClick: () -> Unit,
@@ -475,7 +482,7 @@ fun GlassMessageBubble(
                                         onRevealEphemeral(message)
                                     }
                                     when (resolvedMsgType) {
-                                        MessageType.IMAGE -> message.mediaBase64?.let(onOpenImage)
+                                        MessageType.IMAGE -> if (message.hasRenderableMedia()) onOpenImageMessage(message)
                                         MessageType.VIDEO -> onOpenVideo(message)
                                         MessageType.FILE -> onOpenFile()
                                         MessageType.AUDIO -> onToggleAudio()
@@ -663,19 +670,92 @@ fun GlassMessageBubble(
                             }
                             when (message.resolvedType()) {
                                 MessageType.IMAGE -> {
-                                    val bmp = remember(message.mediaBase64) {
-                                        MediaCompressor.decodeBase64ToBitmap(message.mediaBase64)
+                                    val bubbleContext = LocalContext.current
+                                    val thumbOrUrl = message.thumbnailUrl?.takeIf { it.isNotBlank() }
+                                        ?: message.mediaUrl?.takeIf { it.isNotBlank() }
+                                    val legacyBmp = remember(thumbOrUrl, message.mediaBase64) {
+                                        if (thumbOrUrl == null) MediaCompressor.decodeBase64ToBitmap(message.mediaBase64) else null
                                     }
-                                    if (bmp != null) {
-                                        Image(
-                                            bitmap = bmp.asImageBitmap(),
-                                            contentDescription = "صورة مرسلة",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(204.dp)
-                                                .clip(RoundedCornerShape(16.dp)),
-                                        )
+                                    val ratio = message.resolvedAspectRatio(defaultRatio = 4f / 3f)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(ratio)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(Color(0xFF0F172A)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        when {
+                                            thumbOrUrl != null -> {
+                                                SubcomposeAsyncImage(
+                                                    model = ImageRequest.Builder(bubbleContext)
+                                                        .data(thumbOrUrl)
+                                                        .size(720)
+                                                        .crossfade(true)
+                                                        .build(),
+                                                    contentDescription = "صورة مرسلة",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    loading = {
+                                                        Box(
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            contentAlignment = Alignment.Center,
+                                                        ) {
+                                                            CircularProgressIndicator(
+                                                                color = Color.White.copy(alpha = 0.78f),
+                                                                strokeWidth = 2.dp,
+                                                                modifier = Modifier.size(24.dp),
+                                                            )
+                                                        }
+                                                    },
+                                                    error = {
+                                                        Box(
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            contentAlignment = Alignment.Center,
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.BrokenImage,
+                                                                contentDescription = "تعذر تحميل الصورة",
+                                                                tint = Color.White.copy(alpha = 0.7f),
+                                                                modifier = Modifier.size(32.dp),
+                                                            )
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                            legacyBmp != null -> {
+                                                Image(
+                                                    bitmap = legacyBmp.asImageBitmap(),
+                                                    contentDescription = "صورة مرسلة",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
+                                            else -> {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.BrokenImage,
+                                                    contentDescription = "صورة غير متاحة",
+                                                    tint = Color.White.copy(alpha = 0.6f),
+                                                    modifier = Modifier.size(32.dp),
+                                                )
+                                            }
+                                        }
+                                        if ((message.fileSizeBytes ?: 0L) > 0L) {
+                                            Surface(
+                                                color = Color.Black.copy(alpha = 0.58f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(8.dp),
+                                            ) {
+                                                Text(
+                                                    text = ChatMediaManager.formatReadableSize(message.fileSizeBytes ?: 0L),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                     if (message.text.isNotBlank()) {
                                         Spacer(modifier = Modifier.height(6.dp))
@@ -690,6 +770,8 @@ fun GlassMessageBubble(
                                 MessageType.AUDIO -> {
                                     val isActiveAudio = playbackState.playingMessageId == message.id
                                     val isPlayingThis = isActiveAudio && playbackState.isPlaying
+                                    val isLoadingThis = isActiveAudio && playbackState.isLoading
+                                    val playbackError = if (isActiveAudio) playbackState.errorMessage else null
                                     val progress = if (isActiveAudio) playbackState.progress else 0f
                                     var showTranscript by remember(message.id) { mutableStateOf(false) }
                                     Column(
@@ -708,12 +790,20 @@ fun GlassMessageBubble(
                                                     .background(if (isMine) Color.White.copy(alpha = 0.24f) else MaterialTheme.colorScheme.primary)
                                                     .testTag("audio_play_button_${message.id}"),
                                             ) {
-                                                Icon(
-                                                    imageVector = if (isPlayingThis) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                    contentDescription = if (isPlayingThis) "إيقاف مؤقت" else "تشغيل الرسالة الصوتية",
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(24.dp),
-                                                )
+                                                if (isLoadingThis) {
+                                                    CircularProgressIndicator(
+                                                        color = Color.White,
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = if (isPlayingThis) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                        contentDescription = if (isPlayingThis) "إيقاف مؤقت" else "تشغيل الرسالة الصوتية",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(24.dp),
+                                                    )
+                                                }
                                             }
                                             Column(modifier = Modifier.weight(1f)) {
                                                 WaveformBars(
@@ -724,6 +814,13 @@ fun GlassMessageBubble(
                                                     isPlaying = isPlayingThis,
                                                     onSeek = if (isActiveAudio) onSeekAudio else null,
                                                 )
+                                                if (!playbackError.isNullOrBlank()) {
+                                                    Text(
+                                                        text = playbackError,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isMine) Color(0xFFFEE2E2) else MaterialTheme.colorScheme.error,
+                                                    )
+                                                }
                                                 Spacer(modifier = Modifier.height(2.dp))
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
@@ -806,7 +903,7 @@ fun GlassMessageBubble(
                                                     )
                                                 }
                                             }
-                                        } else if (aiOptInEnabled && onTranscribeAudio != null && !message.mediaBase64.isNullOrBlank()) {
+                                        } else if (aiOptInEnabled && onTranscribeAudio != null && (!message.mediaUrl.isNullOrBlank() || !message.mediaBase64.isNullOrBlank())) {
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = if (isMine) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f),
@@ -1024,16 +1121,32 @@ fun GlassMessageBubble(
                                 )
                             }
                             Text(
-                                text = formatTimeShort(message.createdAt),
+                                text = formatTimeShort(message.createdAt).ifBlank {
+                                    if (message.pendingSync) "الآن" else ""
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = subTextColor,
                             )
                             if (isMine && !message.deleted && !isChannelChat) {
-                                val readByOther = message.readBy.size > 1
+                                val readByOther = message.readBy.any { it != currentUserId }
+                                val deliveredToOther = message.deliveredTo.any { it != currentUserId }
                                 Icon(
-                                    imageVector = if (readByOther) Icons.Rounded.DoneAll else Icons.Rounded.Done,
-                                    contentDescription = if (readByOther) "تمت القراءة" else "تم الإرسال",
-                                    tint = if (readByOther) glass.readCheckSky else subTextColor,
+                                    imageVector = when {
+                                        message.pendingSync -> Icons.Rounded.Schedule
+                                        readByOther || deliveredToOther -> Icons.Rounded.DoneAll
+                                        else -> Icons.Rounded.Done
+                                    },
+                                    contentDescription = when {
+                                        message.pendingSync -> "في انتظار المزامنة"
+                                        readByOther -> "تمت القراءة"
+                                        deliveredToOther -> "تم التسليم"
+                                        else -> "تم الإرسال"
+                                    },
+                                    tint = when {
+                                        message.pendingSync -> subTextColor
+                                        readByOther -> glass.readCheckSky
+                                        else -> subTextColor
+                                    },
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
@@ -1573,9 +1686,11 @@ fun FloatingGlassComposer(
     isSpeechSupported: Boolean = false,
     isDictating: Boolean = false,
     onToggleDictation: (() -> Unit)? = null,
+    hasAttachments: Boolean = false,
 ) {
     val glass = LocalWesalColors.current
     val hasText = text.isNotBlank()
+    val canSend = hasText || hasAttachments
     val isEditing = editingMessage != null
 
     Column(
@@ -1673,7 +1788,7 @@ fun FloatingGlassComposer(
                     ) {
                         if (text.isEmpty()) {
                             Text(
-                                text = stringResource(id = R.string.type_message_hint),
+                                text = if (hasAttachments) "أضف تعليقاً… (اختياري)" else stringResource(id = R.string.type_message_hint),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                             )
@@ -1759,13 +1874,13 @@ fun FloatingGlassComposer(
                 contentAlignment = Alignment.Center,
             ) {
                 IconButton(
-                    onClick = { if (hasText || isEditing) onSendOrSaveClick() else onMicClick() },
+                    onClick = { if (canSend || isEditing) onSendOrSaveClick() else onMicClick() },
                     modifier = Modifier
                         .fillMaxSize()
-                        .testTag(if (hasText || isEditing) "send_message_button" else "record_voice_button"),
+                        .testTag(if (canSend || isEditing) "send_message_button" else "record_voice_button"),
                 ) {
                     AnimatedContent(
-                        targetState = hasText || isEditing,
+                        targetState = canSend || isEditing,
                         label = "MicOrSend",
                         transitionSpec = {
                             ContentTransform(fadeIn(spring()), fadeOut(spring()))

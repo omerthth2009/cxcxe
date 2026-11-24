@@ -1,10 +1,13 @@
 {
   "firestore": [
     {
-      "database": "ai-studio-android-cxcxe-5b535de6-cfbc-4e92-88d9-088909230f1f",
+      "database": "ai-studio-android-cxcxe-0708f77d-a042-4c00-b3c8-27d32b99faf6",
       "rules": "firestore.rules"
     }
   ],
+  "storage": {
+    "rules": "storage.rules"
+  },
   "emulators": {
     "firestore": {
       "host": "127.0.0.1",
