@@ -44,13 +44,7 @@ class WesalMessagingService : FirebaseMessagingService() {
             ?: ""
 
         if (type.equals("CALL", ignoreCase = true) || callId.isNotBlank()) {
-            val isVideo = data["callType"].equals("VIDEO", ignoreCase = true)
-            WesalNotificationHelper.showIncomingCallNotification(
-                context = applicationContext,
-                callerName = title,
-                isVideo = isVideo,
-                callId = callId.ifBlank { "call_${System.currentTimeMillis()}" },
-            )
+            // Calling features are temporarily disabled; ignore incoming call push notifications cleanly.
             return
         }
 

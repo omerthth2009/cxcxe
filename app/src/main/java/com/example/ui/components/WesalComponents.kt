@@ -742,21 +742,12 @@ fun WaveformBars(
     activeColor: Color,
     inactiveColor: Color,
     modifier: Modifier = Modifier,
+    @Suppress("UNUSED_PARAMETER")
     isPlaying: Boolean = false,
     onSeek: ((Float) -> Unit)? = null,
 ) {
-    val bars = if (amplitudes.isEmpty()) List(26) { idx -> 25L + ((idx * 19) % 55) } else amplitudes
+    val bars = if (amplitudes.isEmpty()) List(26) { 8L } else amplitudes
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val pulseTransition = rememberInfiniteTransition(label = "waveformPulse")
-    val wavePhase by pulseTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 6.2831855f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "wavePhase",
-    )
     val seekModifier = if (onSeek != null) {
         Modifier
             .pointerInput(onSeek, isRtl) {
@@ -787,14 +778,12 @@ fun WaveformBars(
         bars.forEachIndexed { index, amp ->
             val fraction = (index + 1).toFloat() / bars.size.toFloat()
             val isActive = fraction <= progress
-            val color = if (isActive) activeColor else inactiveColor
-            val baseHeight = 5f + (amp.coerceIn(10L, 100L) / 100f) * 21f
-            val animatedDelta = if (isPlaying) {
-                (kotlin.math.sin((wavePhase + index * 0.55f).toDouble()).toFloat() * 3.5f)
-            } else {
-                0f
-            }
-            val barHeight = (baseHeight + animatedDelta).coerceIn(4f, 28f).dp
+            val color by animateColorAsState(
+                targetValue = if (isActive) activeColor else inactiveColor,
+                animationSpec = tween(durationMillis = 110),
+                label = "waveBarColor",
+            )
+            val barHeight = (4f + (amp.coerceIn(8L, 100L) / 100f) * 24f).coerceIn(4f, 28f).dp
             Box(
                 modifier = Modifier
                     .weight(1f)

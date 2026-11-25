@@ -49,10 +49,7 @@ fun InChatAdvancedSearchFilterStrip(
     val glass = LocalWesalColors.current
     val mediaChips = listOf(
         null to "الكل",
-        MessageType.IMAGE to "صور",
-        MessageType.VIDEO to "فيديو",
         MessageType.AUDIO to "صوتيات",
-        MessageType.FILE to "ملفات",
         MessageType.POLL to "استطلاعات",
     )
     LazyRow(
@@ -215,9 +212,7 @@ fun SavedMessagesFilterStrip(
     val categories = listOf(
         "ALL" to "الكل",
         "LINKS" to "روابط",
-        "IMAGES" to "صور",
         "AUDIO" to "صوتيات",
-        "FILES" to "ملفات",
         "IMPORTANT" to "مهمة ★",
     )
     LazyRow(

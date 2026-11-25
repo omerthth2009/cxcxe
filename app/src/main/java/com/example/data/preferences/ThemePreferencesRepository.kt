@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.auth.SessionPreferencesStore
 import com.example.data.model.BackupAppearancePrefs
 import com.example.data.model.CachedAuthSession
 import com.example.data.model.ChatNotifMode
@@ -29,7 +30,7 @@ import java.util.UUID
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "wesal_prefs")
 
-class ThemePreferencesRepository(private val context: Context) {
+class ThemePreferencesRepository(private val context: Context) : SessionPreferencesStore {
     private val wallpaperPresetKey = stringPreferencesKey("wallpaper_preset")
     private val accentPaletteKey = stringPreferencesKey("accent_palette")
     private val bubbleStyleKey = stringPreferencesKey("bubble_style")
@@ -47,6 +48,7 @@ class ThemePreferencesRepository(private val context: Context) {
     private val callAlertsEnabledKey = booleanPreferencesKey("call_alerts_enabled")
     private val callSpeakerDefaultKey = booleanPreferencesKey("call_speaker_default")
     private val cachedSessionJsonKey = stringPreferencesKey("cached_auth_session_json")
+    private val autoSignInSuppressedKey = booleanPreferencesKey("auth_suppress_auto_signin")
     private val guestModeActiveKey = booleanPreferencesKey("guest_mode_active")
     private val guestStateJsonKey = stringPreferencesKey("guest_local_state_json")
     private val lastBackupTypeKey = stringPreferencesKey("last_backup_type")
@@ -123,12 +125,16 @@ class ThemePreferencesRepository(private val context: Context) {
         prefs[callSpeakerDefaultKey] ?: false
     }
 
-    val cachedSessionFlow: Flow<CachedAuthSession?> = context.dataStore.data.map { prefs ->
+    override val cachedSessionFlow: Flow<CachedAuthSession?> = context.dataStore.data.map { prefs ->
         decodeCachedSession(prefs[cachedSessionJsonKey].orEmpty())
     }
 
-    val guestModeActiveFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val guestModeActiveFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[guestModeActiveKey] ?: false
+    }
+
+    override val autoSignInSuppressedFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[autoSignInSuppressedKey] ?: false
     }
 
     val guestStateFlow: Flow<String> = context.dataStore.data.map { prefs ->
@@ -164,7 +170,7 @@ class ThemePreferencesRepository(private val context: Context) {
             prefs[longPreferencesKey("chat_mute_until_$chatId")] ?: 0L
         }
 
-    suspend fun getOrCreateDeviceSessionId(): String {
+    override suspend fun getOrCreateDeviceSessionId(): String {
         val existing = context.dataStore.data.first()[deviceSessionIdKey]
         if (!existing.isNullOrBlank()) return existing
         val generated = "sess_${UUID.randomUUID().toString().replace("-", "").take(18)}"
@@ -292,35 +298,56 @@ class ThemePreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun saveCachedAuthSession(user: PrivateUser) {
+    override suspend fun saveCachedAuthSession(
+        user: PrivateUser,
+        signedInAtMillis: Long?,
+        providerId: String,
+    ) {
         if (user.uid.isBlank()) return
-        val encoded = JSONObject().apply {
-            put("uid", user.uid)
-            put("displayName", user.displayName)
-            put("username", user.username ?: "")
-            put("normalizedUsername", user.normalizedUsername ?: "")
-            put("about", user.about)
-            put("email", user.email ?: "")
-            put("profileBadge", user.profileBadge)
-            put("avatarFrame", user.avatarFrame)
-            put("profileTheme", user.profileTheme)
-            put("hasClaimedUsername", user.hasClaimedUsername())
-        }.toString()
+        val now = System.currentTimeMillis()
         context.dataStore.edit { prefs ->
+            val previous = decodeCachedSession(prefs[cachedSessionJsonKey].orEmpty())
+                ?.takeIf { it.uid == user.uid }
+            val resolvedSignedInAt = signedInAtMillis
+                ?: previous?.lastSignedInAtMillis?.takeIf { it > 0L }
+                ?: now
+            val encoded = JSONObject().apply {
+                put("uid", user.uid)
+                put("displayName", user.displayName)
+                put("username", user.username ?: "")
+                put("normalizedUsername", user.normalizedUsername ?: "")
+                put("about", user.about)
+                put("email", user.email ?: "")
+                put("photoUrl", user.photoUrl ?: "")
+                put("profileBadge", user.profileBadge)
+                put("avatarFrame", user.avatarFrame)
+                put("profileTheme", user.profileTheme)
+                put("hasClaimedUsername", user.hasClaimedUsername())
+                put("providerId", providerId.ifBlank { previous?.providerId ?: "google.com" })
+                put("lastSignedInAtMillis", resolvedSignedInAt)
+                put("lastProfileSyncAtMillis", now)
+            }.toString()
             prefs[cachedSessionJsonKey] = encoded
             prefs[guestModeActiveKey] = false
+            prefs[autoSignInSuppressedKey] = false
         }
     }
 
-    suspend fun clearCachedAuthSession() {
+    override suspend fun clearCachedAuthSession() {
         context.dataStore.edit { prefs ->
             prefs.remove(cachedSessionJsonKey)
         }
     }
 
-    suspend fun setGuestModeActive(active: Boolean) {
+    override suspend fun setGuestModeActive(active: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[guestModeActiveKey] = active
+        }
+    }
+
+    override suspend fun setAutoSignInSuppressed(suppressed: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[autoSignInSuppressedKey] = suppressed
         }
     }
 
@@ -481,10 +508,14 @@ class ThemePreferencesRepository(private val context: Context) {
                 normalizedUsername = obj.optString("normalizedUsername"),
                 about = obj.optString("about"),
                 email = obj.optString("email"),
+                photoUrl = obj.optString("photoUrl"),
                 profileBadge = obj.optString("profileBadge", "NONE"),
                 avatarFrame = obj.optString("avatarFrame", "CLASSIC"),
                 profileTheme = obj.optString("profileTheme", "DEFAULT"),
                 hasClaimedUsername = obj.optBoolean("hasClaimedUsername", false),
+                providerId = obj.optString("providerId", "google.com"),
+                lastSignedInAtMillis = obj.optLong("lastSignedInAtMillis", 0L),
+                lastProfileSyncAtMillis = obj.optLong("lastProfileSyncAtMillis", 0L),
             )
         }.getOrNull()
     }

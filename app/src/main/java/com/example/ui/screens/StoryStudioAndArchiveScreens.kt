@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
@@ -76,6 +77,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
@@ -115,14 +117,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -133,6 +138,7 @@ import coil.compose.AsyncImage
 import com.example.data.media.MediaCompressor
 import com.example.data.media.StoryCropAspect
 import com.example.data.model.DirectoryUser
+import com.example.data.model.StatusBackgroundPreset
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
 import com.example.data.model.StoryPrivacy
@@ -1246,10 +1252,12 @@ fun StoryArchiveScreen(
                     }
                 }
                 is UiState.Success -> {
-                    val mediaOnlyStories = remember(state.data) {
-                        state.data.filter { it.resolvedType() == StatusType.IMAGE || it.resolvedType() == StatusType.VIDEO }
+                    val archivedStories = remember(state.data) {
+                        state.data.filter {
+                            it.resolvedType() in setOf(StatusType.TEXT, StatusType.IMAGE, StatusType.VIDEO)
+                        }
                     }
-                    if (mediaOnlyStories.isEmpty()) {
+                    if (archivedStories.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1259,7 +1267,7 @@ fun StoryArchiveScreen(
                             EmptyStatePanel(
                                 icon = Icons.Rounded.Archive,
                                 title = "الأرشيف فارغ",
-                                subtitle = "ستظهر هنا قصص الصور والفيديو النشطة والمؤرشفة لإعادة نشرها أو حفظها.",
+                                subtitle = "ستظهر هنا حالاتك النصية والقصص النشطة والمؤرشفة لإعادة نشرها أو إدارتها.",
                             )
                         }
                     } else {
@@ -1271,7 +1279,7 @@ fun StoryArchiveScreen(
                             contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            items(mediaOnlyStories, key = { it.id }) { story ->
+                            items(archivedStories, key = { it.id }) { story ->
                                 var menuExpanded by remember(story.id) { mutableStateOf(false) }
 
                                 FrostedGlassSurface(
@@ -1280,10 +1288,10 @@ fun StoryArchiveScreen(
                                     elevation = 4.dp,
                                     onClick = {
                                         val hasMedia = !story.mediaUrl.isNullOrBlank() || !story.mediaBase64.isNullOrBlank()
-                                        if (story.resolvedType() == StatusType.VIDEO && hasMedia) {
-                                            playingVideoStory = story
-                                        } else if (hasMedia) {
-                                            viewingImageStory = story
+                                        when {
+                                            story.resolvedType() == StatusType.TEXT -> viewingImageStory = story
+                                            story.resolvedType() == StatusType.VIDEO && hasMedia -> playingVideoStory = story
+                                            hasMedia -> viewingImageStory = story
                                         }
                                     },
                                 ) {
@@ -1297,10 +1305,24 @@ fun StoryArchiveScreen(
                                             modifier = Modifier
                                                 .size(60.dp)
                                                 .clip(RoundedCornerShape(16.dp))
-                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                                .background(
+                                                    if (story.resolvedType() == StatusType.TEXT) {
+                                                        Brush.linearGradient(statusPresetGradientColors(StatusBackgroundPreset.fromId(story.backgroundPreset)))
+                                                    } else {
+                                                        Brush.linearGradient(
+                                                            listOf(
+                                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                                            )
+                                                        )
+                                                    }
+                                                ),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             when (story.resolvedType()) {
+                                                StatusType.TEXT -> {
+                                                    Icon(Icons.Rounded.TextFields, contentDescription = "حالة نصية", tint = Color.White, modifier = Modifier.size(26.dp))
+                                                }
                                                 StatusType.IMAGE -> {
                                                     if (!story.mediaUrl.isNullOrBlank()) {
                                                         AsyncImage(
@@ -1334,7 +1356,11 @@ fun StoryArchiveScreen(
 
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = story.caption?.ifBlank { null } ?: if (story.resolvedType() == StatusType.VIDEO) "قصة فيديو" else "قصة صورة",
+                                                text = story.caption?.ifBlank { null } ?: when (story.resolvedType()) {
+                                                    StatusType.TEXT -> "حالة نصية"
+                                                    StatusType.VIDEO -> "قصة فيديو"
+                                                    StatusType.IMAGE -> "قصة صورة"
+                                                },
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
@@ -1396,25 +1422,31 @@ fun StoryArchiveScreen(
                                                     leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
                                                     onClick = {
                                                         menuExpanded = false
-                                                        scope.launch {
-                                                            MediaCompressor.shareStatusMediaAsync(context, story).onFailure {
-                                                                snackbarHostState.showSnackbar("تعذرت مشاركة القصة")
+                                                        if (story.resolvedType() == StatusType.TEXT) {
+                                                            shareTextStatus(context, story.caption.orEmpty())
+                                                        } else {
+                                                            scope.launch {
+                                                                MediaCompressor.shareStatusMediaAsync(context, story).onFailure {
+                                                                    snackbarHostState.showSnackbar("تعذرت مشاركة القصة")
+                                                                }
                                                             }
                                                         }
                                                     },
                                                 )
-                                                DropdownMenuItem(
-                                                    text = { Text("حفظ في الجهاز") },
-                                                    leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                                                    onClick = {
-                                                        menuExpanded = false
-                                                        scope.launch {
-                                                            MediaCompressor.saveStatusMediaToDevice(context, story)
-                                                                .onSuccess { msg -> snackbarHostState.showSnackbar(msg) }
-                                                                .onFailure { snackbarHostState.showSnackbar("تعذر الحفظ في الجهاز") }
-                                                        }
-                                                    },
-                                                )
+                                                if (story.resolvedType() != StatusType.TEXT) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("حفظ في الجهاز") },
+                                                        leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                                        onClick = {
+                                                            menuExpanded = false
+                                                            scope.launch {
+                                                                MediaCompressor.saveStatusMediaToDevice(context, story)
+                                                                    .onSuccess { msg -> snackbarHostState.showSnackbar(msg) }
+                                                                    .onFailure { snackbarHostState.showSnackbar("تعذر الحفظ في الجهاز") }
+                                                            }
+                                                        },
+                                                    )
+                                                }
                                                 DropdownMenuItem(
                                                     text = { Text("تعديل الوصف والخصوصية") },
                                                     leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
@@ -1546,11 +1578,28 @@ fun StoryArchiveScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black)
+                    .then(
+                        if (imgStory.resolvedType() == StatusType.TEXT) {
+                            Modifier
+                                .background(Brush.linearGradient(statusPresetGradientColors(StatusBackgroundPreset.fromId(imgStory.backgroundPreset))))
+                                .padding(32.dp)
+                        } else {
+                            Modifier.background(Color.Black)
+                        }
+                    )
                     .clickable { viewingImageStory = null },
                 contentAlignment = Alignment.Center,
             ) {
-                if (!imgStory.mediaUrl.isNullOrBlank()) {
+                if (imgStory.resolvedType() == StatusType.TEXT) {
+                    Text(
+                        text = imgStory.caption.orEmpty(),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 36.sp,
+                    )
+                } else if (!imgStory.mediaUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = imgStory.mediaUrl,
                         contentDescription = "صورة القصة",

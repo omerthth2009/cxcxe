@@ -24,6 +24,7 @@ import com.example.data.model.ProfileThemePreset
 import com.example.data.model.RsvpResponse
 import com.example.data.model.ScheduleTimeValidator
 import com.example.data.model.ScheduleValidationResult
+import com.example.data.model.StatusBackgroundPreset
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
 import com.example.data.model.StoryPrivacy
@@ -275,7 +276,7 @@ class WesalDomainModelsTest {
     @Test
     fun `voiceNoteManager max recording duration and message delivery fields are consistent`() {
         assertEquals(120_000L, com.example.data.media.VoiceNoteManager.MAX_RECORDING_DURATION_MS)
-        assertEquals(8L * 1024L * 1024L, com.example.data.media.VoiceNoteManager.MAX_VOICE_BYTES)
+        assertEquals(10L * 1024L * 1024L, com.example.data.media.VoiceNoteManager.MAX_VOICE_BYTES)
 
         val voiceMsg = com.example.data.model.Message(
             id = "m1",
@@ -292,6 +293,47 @@ class WesalDomainModelsTest {
         assertEquals(MessageType.AUDIO, voiceMsg.resolvedType())
         assertTrue("bob" in voiceMsg.deliveredTo)
         assertFalse("bob" in voiceMsg.readBy)
+    }
+
+    @Test
+    fun `voiceNoteManager downsampleWaveform preserves genuine amplitudes without synthetic wave generation`() {
+        val emptyWave = com.example.data.media.VoiceNoteManager.downsampleWaveform(emptyList(), targetBars = 28)
+        assertEquals(28, emptyWave.size)
+        assertTrue(emptyWave.all { it == 8L })
+
+        val singleWave = com.example.data.media.VoiceNoteManager.downsampleWaveform(listOf(64L), targetBars = 12)
+        assertEquals(12, singleWave.size)
+        assertTrue(singleWave.all { it == 64L })
+
+        val rawSamples = listOf(2L, 35L, 88L, 140L, 18L)
+        val sampled = com.example.data.media.VoiceNoteManager.downsampleWaveform(rawSamples, targetBars = 5)
+        assertEquals(listOf(8L, 35L, 88L, 100L, 18L), sampled)
+
+        val downsampled = com.example.data.media.VoiceNoteManager.downsampleWaveform((1L..60L).toList(), targetBars = 10)
+        assertEquals(10, downsampled.size)
+        assertTrue(downsampled.all { it in 8L..100L })
+        assertTrue(downsampled.first() < downsampled.last())
+    }
+
+    @Test
+    fun `statusType TEXT and StatusBackgroundPreset resolve cleanly with contacts visibility`() {
+        assertEquals(StatusType.TEXT, StatusType.fromRaw("TEXT"))
+        assertEquals(StatusBackgroundPreset.ROYAL_BLUE, StatusBackgroundPreset.fromId("ROYAL_BLUE"))
+        assertEquals(StatusBackgroundPreset.EMERALD, StatusBackgroundPreset.fromId("NON_EXISTENT"))
+
+        val textStatus = StatusItem(
+            id = "st_txt_1",
+            authorId = "alice",
+            type = StatusType.TEXT.name,
+            caption = "مساء النور",
+            backgroundPreset = StatusBackgroundPreset.AMETHYST.id,
+            privacyMode = StoryPrivacy.CONTACTS.name,
+            active = true,
+            archived = false,
+        )
+        assertEquals(StatusType.TEXT, textStatus.resolvedType())
+        assertTrue(textStatus.isVisibleTo("bob", setOf("alice")))
+        assertFalse(textStatus.isVisibleTo("stranger", emptySet()))
     }
 
     @Test

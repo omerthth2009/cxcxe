@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DonutLarge
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Image
@@ -73,6 +74,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -131,6 +133,8 @@ import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.auth.AuthenticationManager
+import com.example.data.auth.GoogleSignInOutcome
 import com.example.data.backup.BackupPayloadCodec
 import com.example.data.media.MediaCompressor
 import com.example.data.media.VoiceNoteManager
@@ -141,6 +145,7 @@ import com.example.data.model.ChatType
 import com.example.data.model.Message
 import com.example.data.model.MessageType
 import com.example.data.model.NotificationTonePreset
+import com.example.data.model.StatusBackgroundPreset
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
 import com.example.data.preferences.ThemePreferencesRepository
@@ -280,18 +285,25 @@ fun GuestAppShell(
     var guestChatSearch by remember { mutableStateOf("") }
     var isGuestChatSearchExpanded by rememberSaveable { mutableStateOf(false) }
     var showNewLocalChatDialog by remember { mutableStateOf(false) }
+    var showTextStatusDialog by remember { mutableStateOf(false) }
     var showMediaStoryChooser by remember { mutableStateOf(false) }
     var storyPendingDelete by remember { mutableStateOf<StatusItem?>(null) }
     var viewingGuestStory by remember { mutableStateOf(false) }
 
+    val authManager = remember(context) { AuthenticationManager.getInstance(context.applicationContext) }
     val triggerGoogleUpgrade: () -> Unit = {
-        onGoogleSignInClicked(
-            context = context,
-            credentialManager = credentialManagerLazy.value,
-            onAuthSuccess = onGoogleSignInSuccess,
-            onAuthError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-            scope = scope,
-        )
+        scope.launch {
+            when (val outcome = authManager.signInWithGoogle(context)) {
+                is GoogleSignInOutcome.Success -> onGoogleSignInSuccess()
+                GoogleSignInOutcome.Cancelled -> Unit
+                GoogleSignInOutcome.NoCredentialAvailable -> {
+                    snackbarHostState.showSnackbar("لم يتم العثور على حساب Google جاهز على هذا الجهاز")
+                }
+                is GoogleSignInOutcome.Failure -> {
+                    snackbarHostState.showSnackbar(outcome.message)
+                }
+            }
+        }
     }
 
     val currentChat = localChats.firstOrNull { it.id == activeChatId }
@@ -363,7 +375,6 @@ fun GuestAppShell(
             Triple(R.string.tab_chats, Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline),
             Triple(R.string.tab_status, Icons.Rounded.DonutLarge, Icons.Outlined.DonutLarge),
             Triple(R.string.tab_communities, Icons.Rounded.Groups, Icons.Outlined.Groups),
-            Triple(R.string.tab_calls, Icons.Rounded.Call, Icons.Outlined.Call),
             Triple(R.string.tab_settings, Icons.Rounded.Settings, Icons.Outlined.Settings),
         )
     }
@@ -447,13 +458,15 @@ fun GuestAppShell(
                     }
                 }
 
-                val dockItems = listOf(
-                    DockTabItem(stringResource(tabs[0].first), tabs[0].second, tabs[0].third, 0, "tab_chats"),
-                    DockTabItem(stringResource(tabs[1].first), tabs[1].second, tabs[1].third, 0, "tab_status"),
-                    DockTabItem(stringResource(tabs[2].first), tabs[2].second, tabs[2].third, 0, "tab_communities"),
-                    DockTabItem(stringResource(tabs[3].first), tabs[3].second, tabs[3].third, 0, "tab_calls"),
-                    DockTabItem(stringResource(tabs[4].first), tabs[4].second, tabs[4].third, 0, "tab_settings"),
-                )
+                val dockItems = tabs.mapIndexed { idx, (titleRes, sel, unsel) ->
+                    val tag = when (idx) {
+                        0 -> "tab_chats"
+                        1 -> "tab_status"
+                        2 -> "tab_communities"
+                        else -> "tab_settings"
+                    }
+                    DockTabItem(stringResource(titleRes), sel, unsel, 0, tag)
+                }
 
                 Scaffold(
                     modifier = Modifier
@@ -467,7 +480,7 @@ fun GuestAppShell(
                         if (!useRail) {
                             FloatingGlassBottomDock(
                                 items = dockItems,
-                                selectedIndex = selectedTab,
+                                selectedIndex = selectedTab.coerceIn(0, dockItems.lastIndex),
                                 onSelect = { selectedTab = it },
                             )
                         }
@@ -482,17 +495,17 @@ fun GuestAppShell(
                                 0, 1, 2 -> {
                                     val fabIcon = when (tab) {
                                         0 -> Icons.Rounded.AddComment
-                                        1 -> Icons.Rounded.CameraAlt
+                                        1 -> Icons.Rounded.Edit
                                         else -> Icons.Rounded.GroupAdd
                                     }
                                     val fabDesc = when (tab) {
                                         0 -> "مفكرة جديدة"
-                                        1 -> "إضافة قصة صورة أو فيديو"
+                                        1 -> "إضافة حالة نصية"
                                         else -> "مجموعة محلية جديدة"
                                     }
                                     FloatingActionButton(
                                         onClick = {
-                                            if (tab == 1) showMediaStoryChooser = true
+                                            if (tab == 1) showTextStatusDialog = true
                                             else showNewLocalChatDialog = true
                                         },
                                         containerColor = MaterialTheme.colorScheme.primary,
@@ -668,8 +681,8 @@ fun GuestAppShell(
                                 actions = {
                                     WesalActionIconButton(
                                         icon = Icons.Rounded.AddCircleOutline,
-                                        contentDescription = "إضافة قصة",
-                                        onClick = { showMediaStoryChooser = true },
+                                        contentDescription = "إضافة حالة نصية",
+                                        onClick = { showTextStatusDialog = true },
                                     )
                                 },
                                 overflowActions = listOf(
@@ -699,7 +712,7 @@ fun GuestAppShell(
                                             verticalArrangement = Arrangement.spacedBy(6.dp),
                                             modifier = Modifier.clickable {
                                                 if (localStatuses.isNotEmpty()) viewingGuestStory = true
-                                                else showMediaStoryChooser = true
+                                                else showTextStatusDialog = true
                                             },
                                         ) {
                                             Box(modifier = Modifier.size(68.dp), contentAlignment = Alignment.Center) {
@@ -721,10 +734,10 @@ fun GuestAppShell(
                                                             )
                                                         )
                                                         .border(2.dp, glass.canvasBase, CircleShape)
-                                                        .clickable { showMediaStoryChooser = true },
+                                                        .clickable { showTextStatusDialog = true },
                                                     contentAlignment = Alignment.Center,
                                                 ) {
-                                                    Icon(Icons.Rounded.Add, contentDescription = "إضافة قصة", tint = Color.White, modifier = Modifier.size(15.dp))
+                                                    Icon(Icons.Rounded.Add, contentDescription = "إضافة حالة نصية", tint = Color.White, modifier = Modifier.size(15.dp))
                                                 }
                                             }
                                             Text("حالتي", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
@@ -738,7 +751,7 @@ fun GuestAppShell(
                                     shape = RoundedCornerShape(22.dp),
                                     containerColor = glass.glassHigh,
                                     elevation = 4.dp,
-                                    onClick = { showMediaStoryChooser = true },
+                                    onClick = { showTextStatusDialog = true },
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -746,11 +759,11 @@ fun GuestAppShell(
                                             .padding(horizontal = 16.dp, vertical = 14.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        GlassIconContainer(icon = Icons.Rounded.CameraAlt, containerSize = 44.dp, iconSize = 22.dp)
+                                        GlassIconContainer(icon = Icons.Rounded.Edit, containerSize = 44.dp, iconSize = 22.dp)
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text("نشر حالة صورة أو فيديو", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                            Text("شارك صورك ومقاطع الفيديو محلياً دون قصص نصية", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text("نشر حالة نصية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                            Text("شارك أفكارك بخلفيات متدرجة محلياً أو سجّل بحساب Google للمزامنة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                 }
@@ -759,12 +772,12 @@ fun GuestAppShell(
                             if (localStatuses.isEmpty()) {
                                 item {
                                     EmptyStatePanel(
-                                        icon = Icons.Rounded.CameraAlt,
+                                        icon = Icons.Rounded.Edit,
                                         title = stringResource(R.string.empty_status_title),
-                                        subtitle = "سجّل الدخول بحساب Google لمشاركة قصص الصور والفيديو مع جهات اتصالك.",
-                                        actionLabel = "إضافة صورة أو فيديو",
-                                        actionIcon = Icons.Rounded.CameraAlt,
-                                        onActionClick = { showMediaStoryChooser = true },
+                                        subtitle = "أنشئ حالة نصية محلية أو سجّل الدخول بحساب Google لمشاركة الحالات مع جهات اتصالك.",
+                                        actionLabel = "إضافة حالة نصية",
+                                        actionIcon = Icons.Rounded.Edit,
+                                        onActionClick = { showTextStatusDialog = true },
                                     )
                                 }
                             } else {
@@ -789,18 +802,21 @@ fun GuestAppShell(
                                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             ) {
                                                 GlassIconContainer(
-                                                    icon = if (status.resolvedType() == StatusType.VIDEO) Icons.Rounded.Videocam else Icons.Rounded.Image,
+                                                    icon = when (status.resolvedType()) {
+                                                        StatusType.TEXT -> Icons.Rounded.TextFields
+                                                        StatusType.VIDEO -> Icons.Rounded.Videocam
+                                                        StatusType.IMAGE -> Icons.Rounded.Image
+                                                    },
                                                     containerSize = 42.dp,
                                                     iconSize = 20.dp,
                                                 )
                                                 Column {
                                                     val durMs = localVideoDurations[status.id]
                                                     Text(
-                                                        text = if (status.resolvedType() == StatusType.VIDEO) {
-                                                            if (durMs != null) "قصة فيديو محلية • ${formatDurationMillis(durMs)}"
-                                                            else "قصة فيديو محلية"
-                                                        } else {
-                                                            "قصة مصورة محلية"
+                                                        text = when (status.resolvedType()) {
+                                                            StatusType.TEXT -> "حالة نصية محلية"
+                                                            StatusType.VIDEO -> if (durMs != null) "قصة فيديو محلية • ${formatDurationMillis(durMs)}" else "قصة فيديو محلية"
+                                                            StatusType.IMAGE -> "قصة مصورة محلية"
                                                         },
                                                         style = MaterialTheme.typography.bodyMedium,
                                                         fontWeight = FontWeight.SemiBold,
@@ -921,7 +937,8 @@ fun GuestAppShell(
                             }
                         }
 
-                        3 -> Column(modifier = Modifier.fillMaxSize()) {
+                        // Tab 3 (Calls) temporarily paused; slot 3 routes to Settings.
+                        -1 -> Column(modifier = Modifier.fillMaxSize()) {
                             WesalSectionTopBar(title = stringResource(R.string.tab_calls))
                             Box(
                                 modifier = Modifier
@@ -941,7 +958,7 @@ fun GuestAppShell(
                             }
                         }
 
-                        4 -> Column(modifier = Modifier.fillMaxSize()) {
+                        3 -> Column(modifier = Modifier.fillMaxSize()) {
                             WesalSectionTopBar(
                                 title = stringResource(R.string.tab_settings),
                                 onBack = { selectedTab = 0 },
@@ -1219,7 +1236,90 @@ fun GuestAppShell(
         )
     }
 
-    if (showMediaStoryChooser) {
+    if (showTextStatusDialog) {
+        var textInput by remember { mutableStateOf("") }
+        var selectedPreset by remember { mutableStateOf(StatusBackgroundPreset.EMERALD) }
+        AlertDialog(
+            onDismissRequest = { showTextStatusDialog = false },
+            containerColor = glass.glassHigh,
+            title = { Text("حالة نصية محلية جديدة") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Brush.linearGradient(statusPresetGradientColors(selectedPreset)))
+                            .padding(14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = textInput.ifBlank { "معاينة نص الحالة" },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    OutlinedTextField(
+                        value = textInput,
+                        onValueChange = { if (it.length <= 280) textInput = it },
+                        label = { Text("اكتب نص الحالة") },
+                        maxLines = 4,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(StatusBackgroundPreset.entries) { preset ->
+                            val isSelected = selectedPreset == preset
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(statusPresetGradientColors(preset)))
+                                    .border(
+                                        width = if (isSelected) 2.5.dp else 1.dp,
+                                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.3f),
+                                        shape = CircleShape,
+                                    )
+                                    .clickable { selectedPreset = preset },
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val clean = textInput.trim()
+                        if (clean.isNotEmpty()) {
+                            localStatuses.add(
+                                StatusItem(
+                                    id = UUID.randomUUID().toString(),
+                                    authorId = GUEST_UID,
+                                    authorName = guestName,
+                                    type = StatusType.TEXT.name,
+                                    caption = clean,
+                                    backgroundPreset = selectedPreset.id,
+                                    createdAt = Timestamp.now(),
+                                )
+                            )
+                            showTextStatusDialog = false
+                            scope.launch { snackbarHostState.showSnackbar("تمت إضافة حالة نصية محلية") }
+                        }
+                    },
+                    enabled = textInput.isNotBlank(),
+                ) { Text("نشر") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTextStatusDialog = false }) { Text("إلغاء") }
+            },
+        )
+    }
+
+    if (false && showMediaStoryChooser) {
         ModalBottomSheet(
             onDismissRequest = { showMediaStoryChooser = false },
             containerColor = glass.glassHigh,
@@ -1628,13 +1728,14 @@ private fun GuestChatRoom(
                             val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                             if (granted) voiceManager.startRecording(scope) else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         },
+                        showAttachButton = false,
                     )
                 }
             }
         }
     }
 
-    if (showAttachSheet) {
+    if (false && showAttachSheet) {
         ModalBottomSheet(onDismissRequest = { showAttachSheet = false }, containerColor = glass.glassHigh) {
             Column(
                 modifier = Modifier

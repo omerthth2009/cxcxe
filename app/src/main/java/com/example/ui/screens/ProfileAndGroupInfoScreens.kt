@@ -554,18 +554,20 @@ fun ContactProfileScreen(
                                 .weight(1f)
                                 .testTag("profile_message_button"),
                         )
-                        ProfileQuickActionCard(
-                            icon = Icons.Rounded.Call,
-                            label = "صوتية",
-                            onClick = { viewModel.startCall(CallType.AUDIO, onStartCall) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        ProfileQuickActionCard(
-                            icon = Icons.Rounded.Videocam,
-                            label = "مرئية",
-                            onClick = { viewModel.startCall(CallType.VIDEO, onStartCall) },
-                            modifier = Modifier.weight(1f),
-                        )
+                        if (false) {
+                            ProfileQuickActionCard(
+                                icon = Icons.Rounded.Call,
+                                label = "صوتية",
+                                onClick = { viewModel.startCall(CallType.AUDIO, onStartCall) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ProfileQuickActionCard(
+                                icon = Icons.Rounded.Videocam,
+                                label = "مرئية",
+                                onClick = { viewModel.startCall(CallType.VIDEO, onStartCall) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
 
@@ -1733,9 +1735,9 @@ private fun SharedContentSection(
     val glass = LocalWesalColors.current
 
     val tabs = if (includeMutualGroups) {
-        listOf("الصور", "الفيديو", "الملفات", "الصوتيات", "الروابط", "المجموعات")
+        listOf("الصوتيات", "الروابط", "المجموعات")
     } else {
-        listOf("الصور", "الفيديو", "الملفات", "الصوتيات", "الروابط")
+        listOf("الصوتيات", "الروابط")
     }
 
     val photoMsgs = remember(messages) {
@@ -1796,7 +1798,12 @@ private fun SharedContentSection(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            when (selectedTab) {
+            val mappedTab = when (selectedTab.coerceIn(0, tabs.lastIndex)) {
+                0 -> 3
+                1 -> 4
+                else -> 5
+            }
+            when (mappedTab) {
                 0 -> {
                     if (photoMsgs.isEmpty()) {
                         EmptySharedLabel("لا توجد صور مشتركة في هذه المحادثة بعد.")

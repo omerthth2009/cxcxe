@@ -295,12 +295,31 @@ enum class RsvpResponse(val labelAr: String) {
 }
 
 enum class StatusType {
+    TEXT,
     IMAGE,
     VIDEO;
 
     companion object {
         fun fromRaw(raw: String?): StatusType =
             entries.firstOrNull { it.name == raw } ?: IMAGE
+    }
+}
+
+enum class StatusBackgroundPreset(
+    val id: String,
+    val labelAr: String,
+    val startHex: Long,
+    val endHex: Long,
+) {
+    EMERALD("EMERALD", "زمردي", 0xFF047857, 0xFF0F766E),
+    ROYAL_BLUE("ROYAL_BLUE", "أزرق ملكي", 0xFF1D4ED8, 0xFF0369A1),
+    AMETHYST("AMETHYST", "بنفسجي", 0xFF6D28D9, 0xFF9333EA),
+    SUNSET("SUNSET", "غروب دافئ", 0xFFC2410C, 0xFFBE185D),
+    OBSIDIAN("OBSIDIAN", "داكن فاخر", 0xFF1E293B, 0xFF0F172A);
+
+    companion object {
+        fun fromId(raw: String?): StatusBackgroundPreset =
+            entries.firstOrNull { it.id == raw } ?: EMERALD
     }
 }
 
@@ -434,10 +453,14 @@ data class CachedAuthSession(
     val normalizedUsername: String = "",
     val about: String = "",
     val email: String = "",
+    val photoUrl: String = "",
     val profileBadge: String = "NONE",
     val avatarFrame: String = "CLASSIC",
     val profileTheme: String = "DEFAULT",
     val hasClaimedUsername: Boolean = false,
+    val providerId: String = "google.com",
+    val lastSignedInAtMillis: Long = 0L,
+    val lastProfileSyncAtMillis: Long = 0L,
 ) {
     fun toPrivateUserFallback(): PrivateUser = PrivateUser(
         id = uid,
@@ -446,6 +469,7 @@ data class CachedAuthSession(
         username = username.takeIf { it.isNotBlank() },
         normalizedUsername = normalizedUsername.takeIf { it.isNotBlank() },
         email = email.takeIf { it.isNotBlank() },
+        photoUrl = photoUrl.takeIf { it.isNotBlank() },
         about = about.ifBlank { "متاح على وصال" },
         profileBadge = profileBadge.ifBlank { "NONE" },
         avatarFrame = avatarFrame.ifBlank { "CLASSIC" },
@@ -1071,6 +1095,7 @@ data class StatusItem(
     val authorColorIndex: Long = 0L,
     val type: String = "IMAGE",
     val caption: String? = null,
+    val backgroundPreset: String? = null,
     val mediaBase64: String? = null,
     val mediaUrl: String? = null,
     val storagePath: String? = null,

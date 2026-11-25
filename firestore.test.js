@@ -508,22 +508,42 @@ test("Chats, Polls, Reactions, Editing, Pinning & Channels subscription", async 
   );
 });
 
-test("Stories: photo/video-only enforcement, caption/privacy/archive/reactions & Reports", async () => {
+test("Stories: TEXT with caption/backgroundPreset & photo/video validation, privacy/archive/reactions & Reports", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const past = new Date(Date.now() - 2000);
   const future = new Date(Date.now() + 86400000);
 
-  // Text-only stories are strictly rejected
+  // Text-only stories without caption are rejected
   await assertFails(
     aliceDb.collection("statuses").doc("text_story_rejected").set({
       authorId: ALICE_UID,
       authorName: "أحمد",
       authorColorIndex: 1,
       type: "TEXT",
-      mediaBase64: "dGVzdA==",
+      caption: "",
       viewerIds: [],
       active: true,
+      createdAt: past,
+      expiresAt: future,
+    })
+  );
+
+  // Valid TEXT status with caption and backgroundPreset succeeds
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("text_story_valid").set({
+      authorId: ALICE_UID,
+      authorName: "أحمد",
+      authorColorIndex: 1,
+      type: "TEXT",
+      caption: "صباح الخير للجميع",
+      backgroundPreset: "EMERALD",
+      privacyMode: "CONTACTS",
+      audienceUids: [ALICE_UID, BOB_UID],
+      reactions: {},
+      viewerIds: [],
+      active: true,
+      archived: false,
       createdAt: past,
       expiresAt: future,
     })
@@ -1470,6 +1490,43 @@ test("Voice messages (<= 120s), delivery & read receipts, soft-delete media clea
       mediaUrl: "",
       storagePath: "",
       thumbnailBase64: "",
+    })
+  );
+
+  // Inline Base64 AUDIO message directly in Firestore is strictly rejected
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_voice_inline_b64").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "AUDIO",
+      text: "",
+      mediaBase64: "AAAAFGZ0eXBtcDQyAAAAAG1wNDJpc29t",
+      durationMs: 12000,
+      deliveredTo: [ALICE_UID],
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Inline Base64 AUDIO outbox item is also rejected (Storage file only)
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("outboxMessages").doc("out_voice_b64_rejected").set({
+      chatId,
+      chatTitle: "سارة",
+      type: "AUDIO",
+      text: "",
+      mediaBase64: "AAAAFGZ0eXBtcDQyAAAAAG1wNDJpc29t",
+      durationMs: 12000,
+      status: "QUEUED",
+      retryCount: 0,
+      maxRetries: 6,
+      lastError: "",
+      nextRetryAtMillis: 0,
+      createdAt: past,
+      updatedAt: past,
     })
   );
 

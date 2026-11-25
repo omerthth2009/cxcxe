@@ -414,8 +414,9 @@ class BookmarksAndNotificationsViewModel(
             }
         }
 
-        // 2. Missed or incoming calls
-        inputs.calls.take(20).forEach { call ->
+        // 2. Missed or incoming calls (temporarily paused while calling features are disabled)
+        if (false) {
+            inputs.calls.take(20).forEach { call ->
             val isIncoming = call.calleeId == currentUserId
             val peerId = if (isIncoming) call.callerId else call.calleeId
             val st = call.resolvedStatus()
@@ -442,6 +443,7 @@ class BookmarksAndNotificationsViewModel(
                         timestampMillis = call.createdAt?.toDate()?.time ?: 0L,
                     )
                 )
+            }
             }
         }
 

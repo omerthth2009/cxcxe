@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
@@ -71,6 +72,8 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
+import com.example.data.auth.AuthenticationManager
+import com.example.data.auth.GoogleSignInOutcome
 import com.example.data.model.CachedAuthSession
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.FrostedGlassSurface
@@ -182,6 +185,7 @@ fun AuthScreen(
     onGuestSignIn: () -> Unit = {},
     allowAutoSignIn: Boolean = true,
     cachedSessionHint: CachedAuthSession? = null,
+    authManager: AuthenticationManager? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -190,7 +194,7 @@ fun AuthScreen(
     var isAutoChecking by remember { mutableStateOf(allowAutoSignIn) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(allowAutoSignIn, cachedSessionHint?.uid) {
+    LaunchedEffect(allowAutoSignIn, cachedSessionHint?.uid, authManager) {
         if (!allowAutoSignIn) {
             isAutoChecking = false
             return@LaunchedEffect
@@ -199,18 +203,26 @@ fun AuthScreen(
         if (cachedSessionHint == null) {
             kotlinx.coroutines.delay(250L)
         }
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManagerLazy.value,
-            onAuthSuccess = {
-                isAutoChecking = false
+        if (authManager != null) {
+            val outcome = authManager.attemptSilentSignIn(context)
+            isAutoChecking = false
+            if (outcome is GoogleSignInOutcome.Success) {
                 onAuthSuccess()
-            },
-            onUnauthenticated = {
-                isAutoChecking = false
-            },
-            scope = scope,
-        )
+            }
+        } else {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManagerLazy.value,
+                onAuthSuccess = {
+                    isAutoChecking = false
+                    onAuthSuccess()
+                },
+                onUnauthenticated = {
+                    isAutoChecking = false
+                },
+                scope = scope,
+            )
+        }
     }
 
     val glass = LocalWesalColors.current
@@ -298,7 +310,7 @@ fun AuthScreen(
                         modifier = Modifier.padding(top = 2.dp),
                     ) {
                         AuthCapabilityPill(Icons.Rounded.Bolt, "مراسلة فورية")
-                        AuthCapabilityPill(Icons.Rounded.Videocam, "مكالمات HD")
+                        AuthCapabilityPill(Icons.Rounded.Mic, "رسائل صوتية نقية")
                         AuthCapabilityPill(Icons.Rounded.AlternateEmail, "معرّف @username")
                     }
                 }
@@ -420,22 +432,44 @@ fun AuthScreen(
                             onClick = {
                                 errorMessage = null
                                 isLoading = true
-                                onGoogleSignInClicked(
-                                    context = context,
-                                    credentialManager = credentialManagerLazy.value,
-                                    onAuthSuccess = {
-                                        isLoading = false
-                                        onAuthSuccess()
-                                    },
-                                    onAuthError = { msg ->
-                                        isLoading = false
-                                        errorMessage = msg
-                                    },
-                                    scope = scope,
-                                    onAuthCancelled = {
-                                        isLoading = false
-                                    },
-                                )
+                                if (authManager != null) {
+                                    scope.launch {
+                                        when (val outcome = authManager.signInWithGoogle(context)) {
+                                            is GoogleSignInOutcome.Success -> {
+                                                isLoading = false
+                                                onAuthSuccess()
+                                            }
+                                            GoogleSignInOutcome.Cancelled -> {
+                                                isLoading = false
+                                            }
+                                            GoogleSignInOutcome.NoCredentialAvailable -> {
+                                                isLoading = false
+                                                errorMessage = "لم يتم العثور على حساب Google جاهز على هذا الجهاز"
+                                            }
+                                            is GoogleSignInOutcome.Failure -> {
+                                                isLoading = false
+                                                errorMessage = outcome.message
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    onGoogleSignInClicked(
+                                        context = context,
+                                        credentialManager = credentialManagerLazy.value,
+                                        onAuthSuccess = {
+                                            isLoading = false
+                                            onAuthSuccess()
+                                        },
+                                        onAuthError = { msg ->
+                                            isLoading = false
+                                            errorMessage = msg
+                                        },
+                                        scope = scope,
+                                        onAuthCancelled = {
+                                            isLoading = false
+                                        },
+                                    )
+                                }
                             },
                             enabled = !isLoading,
                             shape = RoundedCornerShape(16.dp),

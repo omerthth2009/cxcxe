@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.DonutLarge
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Settings
@@ -432,9 +433,7 @@ fun MainAppNavHost(
     LaunchedEffect(launchRequestNonce, launchChatId, launchMessageId, launchCallId, launchQrUsername) {
         when {
             launchCallId.isNotBlank() -> {
-                navController.navigate(Routes.callRoute(launchCallId, autoAccept = false)) {
-                    launchSingleTop = true
-                }
+                // Calls temporarily disabled: consume deep link cleanly without navigating to call screen
                 onConsumeLaunchTarget()
             }
             launchChatId.isNotBlank() -> {
@@ -452,17 +451,19 @@ fun MainAppNavHost(
 
     var lastNotifiedCallId by remember { mutableStateOf("") }
     LaunchedEffect(incomingCall?.id, notificationsEnabled, callAlertsEnabled) {
-        val ringing = incomingCall
-        if (ringing != null && ringing.id != lastNotifiedCallId && notificationsEnabled && callAlertsEnabled) {
-            lastNotifiedCallId = ringing.id
-            val callerName = directoryMap[ringing.callerId]?.displayName?.takeIf { it.isNotBlank() }
-                ?: ringing.callerName
-            WesalNotificationHelper.showIncomingCallNotification(
-                context = context,
-                callerName = callerName,
-                isVideo = ringing.resolvedCallType() == CallType.VIDEO,
-                callId = ringing.id,
-            )
+        if (false) {
+            val ringing = incomingCall ?: return@LaunchedEffect
+            if (ringing.id != lastNotifiedCallId && notificationsEnabled && callAlertsEnabled) {
+                lastNotifiedCallId = ringing.id
+                val callerName = directoryMap[ringing.callerId]?.displayName?.takeIf { it.isNotBlank() }
+                    ?: ringing.callerName
+                WesalNotificationHelper.showIncomingCallNotification(
+                    context = context,
+                    callerName = callerName,
+                    isVideo = ringing.resolvedCallType() == CallType.VIDEO,
+                    callId = ringing.id,
+                )
+            }
         }
     }
 
@@ -994,7 +995,6 @@ private fun HomeTabsShell(
             BottomTab(R.string.tab_chats, Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, "tab_chats"),
             BottomTab(R.string.tab_status, Icons.Rounded.DonutLarge, Icons.Outlined.DonutLarge, "tab_status"),
             BottomTab(R.string.tab_communities, Icons.Rounded.Groups, Icons.Outlined.Groups, "tab_communities"),
-            BottomTab(R.string.tab_calls, Icons.Rounded.Call, Icons.Outlined.Call, "tab_calls"),
             BottomTab(R.string.tab_settings, Icons.Rounded.Settings, Icons.Outlined.Settings, "tab_settings"),
         )
     }
@@ -1020,8 +1020,8 @@ private fun HomeTabsShell(
             openChannelsTrigger++
             onExternalTabConsumed(0)
             onOpenChannelsTriggerConsumed()
-        } else if (externalSelectedTab != selectedTabIndex) {
-            selectedTabIndex = externalSelectedTab
+        } else if (externalSelectedTab.coerceIn(0, tabs.lastIndex) != selectedTabIndex) {
+            selectedTabIndex = externalSelectedTab.coerceIn(0, tabs.lastIndex)
         }
     }
 
@@ -1096,13 +1096,15 @@ private fun HomeTabsShell(
                     }
                 }
 
-                val dockItems = listOf(
-                    DockTabItem(stringResource(tabs[0].titleRes), tabs[0].selectedIcon, tabs[0].unselectedIcon, totalUnread, tabs[0].testTag),
-                    DockTabItem(stringResource(tabs[1].titleRes), tabs[1].selectedIcon, tabs[1].unselectedIcon, 0, tabs[1].testTag),
-                    DockTabItem(stringResource(tabs[2].titleRes), tabs[2].selectedIcon, tabs[2].unselectedIcon, 0, tabs[2].testTag),
-                    DockTabItem(stringResource(tabs[3].titleRes), tabs[3].selectedIcon, tabs[3].unselectedIcon, 0, tabs[3].testTag),
-                    DockTabItem(stringResource(tabs[4].titleRes), tabs[4].selectedIcon, tabs[4].unselectedIcon, 0, tabs[4].testTag),
-                )
+                val dockItems = tabs.mapIndexed { index, tab ->
+                    DockTabItem(
+                        title = stringResource(tab.titleRes),
+                        selectedIcon = tab.selectedIcon,
+                        unselectedIcon = tab.unselectedIcon,
+                        badgeCount = if (index == 0) totalUnread else 0,
+                        testTag = tab.testTag,
+                    )
+                }
 
                 Scaffold(
                     modifier = Modifier
@@ -1154,8 +1156,8 @@ private fun HomeTabsShell(
                                     modifier = Modifier.testTag("add_photo_status_fab"),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.CameraAlt,
-                                        contentDescription = "التقاط أو رفع قصة",
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "إضافة حالة نصية",
                                         modifier = Modifier.size(24.dp),
                                     )
                                 }
@@ -1170,20 +1172,6 @@ private fun HomeTabsShell(
                                     Icon(
                                         imageVector = Icons.Rounded.GroupAdd,
                                         contentDescription = "مجموعة جديدة",
-                                        modifier = Modifier.size(24.dp),
-                                    )
-                                }
-
-                                3 -> FloatingActionButton(
-                                    onClick = { newCallTrigger++ },
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    shape = fabShape,
-                                    modifier = Modifier.testTag("new_call_fab"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AddIcCall,
-                                        contentDescription = "مكالمة جديدة",
                                         modifier = Modifier.size(24.dp),
                                     )
                                 }
@@ -1234,16 +1222,7 @@ private fun HomeTabsShell(
                                 joinInviteTrigger = joinInviteTrigger,
                                 toggleSearchTrigger = communitiesSearchTrigger,
                             )
-                            3 -> CallsTabScreen(
-                                viewModel = callsViewModel,
-                                onStartCall = onOpenCall,
-                                bottomPadding = bottomPad,
-                                newCallTrigger = newCallTrigger,
-                                onShowMessage = showMessage,
-                                toggleSearchTrigger = callsSearchTrigger,
-                                onOpenContactInfo = onOpenContactInfo,
-                            )
-                            4 -> SettingsTabScreen(
+                            3 -> SettingsTabScreen(
                                 viewModel = settingsViewModel,
                                 authRepository = authRepository,
                                 onOpenChat = onOpenChat,
@@ -1262,13 +1241,25 @@ private fun HomeTabsShell(
                             )
                         }
 
+                        if (false) {
+                            CallsTabScreen(
+                                viewModel = callsViewModel,
+                                onStartCall = onOpenCall,
+                                bottomPadding = bottomPad,
+                                newCallTrigger = newCallTrigger,
+                                onShowMessage = showMessage,
+                                toggleSearchTrigger = callsSearchTrigger,
+                                onOpenContactInfo = onOpenContactInfo,
+                            )
+                        }
+
                         val sharedPlayback = sharedVoiceManager?.playbackState?.collectAsStateWithLifecycle()?.value
                         if (sharedPlayback != null && sharedPlayback.playingMessageId != null) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
                                     .statusBarsPadding()
-                                    .padding(top = if (incomingCall != null) 78.dp else 4.dp),
+                                    .padding(top = 4.dp),
                             ) {
                                 MiniVoicePlayerBanner(
                                     playbackState = sharedPlayback,
@@ -1288,7 +1279,7 @@ private fun HomeTabsShell(
                         }
 
                         androidx.compose.animation.AnimatedVisibility(
-                            visible = incomingCall != null,
+                            visible = false && incomingCall != null,
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .statusBarsPadding(),

@@ -938,7 +938,7 @@ fun ChatRoomScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
-                        if (chat != null && !isSavedMessages && !isChannel && (isGroup || !isPeerBlocked)) {
+                        if (false && chat != null && !isSavedMessages && !isChannel && (isGroup || !isPeerBlocked)) {
                             IconButton(
                                 onClick = {
                                     if (isGroup) groupCallPickerType = CallType.VIDEO
@@ -1519,7 +1519,9 @@ fun ChatRoomScreen(
                                             ephemeral = useEphemeral,
                                         )
                                     } else {
-                                        viewModel.sendVoice(rec.base64, rec.durationMs, rec.waveform, ephemeral = useEphemeral)
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("تعذر العثور على ملف التسجيل الصوتي؛ يرجى إعادة التسجيل")
+                                        }
                                     }
                                 }
                                 .onFailure { err ->
@@ -1551,7 +1553,9 @@ fun ChatRoomScreen(
                                         ephemeral = useEphemeral,
                                     )
                                 } else {
-                                    viewModel.sendVoice(ready.base64, ready.durationMs, ready.waveform, ephemeral = useEphemeral)
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("تعذر العثور على ملف التسجيل الصوتي؛ يرجى إعادة التسجيل")
+                                    }
                                 }
                             }
                         },
@@ -1679,7 +1683,7 @@ fun ChatRoomScreen(
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("إرفاق وسائط أو عناصر تفاعلية", style = MaterialTheme.typography.titleLarge)
+                Text("خيارات المحادثة", style = MaterialTheme.typography.titleLarge)
 
                 Surface(
                     shape = RoundedCornerShape(18.dp),
@@ -1710,7 +1714,7 @@ fun ChatRoomScreen(
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = "تنطبق على الصورة أو الفيديو أو الصوت التالي",
+                                    text = "تنطبق على الرسالة الصوتية التالية",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1724,6 +1728,8 @@ fun ChatRoomScreen(
                     }
                 }
 
+                // Temporarily disabled non-voice media attachments (preserving architecture)
+                if (false) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1795,6 +1801,7 @@ fun ChatRoomScreen(
                         },
                         modifier = Modifier.weight(1f),
                     )
+                }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),

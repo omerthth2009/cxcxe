@@ -72,6 +72,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -846,11 +847,36 @@ fun GlassMessageBubble(
                                                     onSeek = if (isActiveAudio) onSeekAudio else null,
                                                 )
                                                 if (!playbackError.isNullOrBlank()) {
-                                                    Text(
-                                                        text = playbackError,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = if (isMine) Color(0xFFFEE2E2) else MaterialTheme.colorScheme.error,
-                                                    )
+                                                    Surface(
+                                                        onClick = onToggleAudio,
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = if (isMine) {
+                                                            Color(0xFFFEE2E2).copy(alpha = 0.22f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+                                                        },
+                                                        modifier = Modifier
+                                                            .padding(top = 4.dp)
+                                                            .testTag("audio_retry_button_${message.id}"),
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Refresh,
+                                                                contentDescription = "إعادة تحميل البصمة الصوتية",
+                                                                tint = if (isMine) Color(0xFFFEE2E2) else MaterialTheme.colorScheme.onErrorContainer,
+                                                                modifier = Modifier.size(14.dp),
+                                                            )
+                                                            Text(
+                                                                text = "$playbackError • إعادة المحاولة",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (isMine) Color(0xFFFEE2E2) else MaterialTheme.colorScheme.onErrorContainer,
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                                 Spacer(modifier = Modifier.height(2.dp))
                                                 Row(
@@ -1720,6 +1746,7 @@ fun FloatingGlassComposer(
     isDictating: Boolean = false,
     onToggleDictation: (() -> Unit)? = null,
     hasAttachments: Boolean = false,
+    showAttachButton: Boolean = true,
 ) {
     val glass = LocalWesalColors.current
     val hasText = text.isNotBlank()
@@ -1871,18 +1898,20 @@ fun FloatingGlassComposer(
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = onAttachClick,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("attach_media_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AttachFile,
-                                contentDescription = "إرفاق صورة أو ملف",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(23.dp),
-                            )
+                        if (showAttachButton) {
+                            IconButton(
+                                onClick = onAttachClick,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("attach_media_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AttachFile,
+                                    contentDescription = "خيارات ومرفقات المحادثة",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(23.dp),
+                                )
+                            }
                         }
                     }
                 }

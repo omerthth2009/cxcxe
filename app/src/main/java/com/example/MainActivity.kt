@@ -50,14 +50,14 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.ai.configureAppCheck
+import com.example.data.auth.AuthSessionState
+import com.example.data.auth.AuthenticationManager
 import com.example.data.firestore.FirestoreProvider
-import com.example.data.model.PrivateUser
 import com.example.data.model.UsernamePolicy
 import com.example.data.model.UsernameValidationResult
 import com.example.data.notifications.WesalNotificationHelper
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AuthRepository
-import com.example.data.repository.authStateFlow
 import com.example.data.work.CloudBackupScheduler
 import com.example.data.work.MessageOutboxScheduler
 import com.example.ui.auth.AuthScreen
@@ -258,138 +258,79 @@ private fun AppAuthGate(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManagerLazy = remember(context) { lazy { CredentialManager.create(context) } }
-    val authState by produceState<FirebaseAuth?>(initialValue = null, context) {
+    val authManagerState by produceState<AuthenticationManager?>(initialValue = null, context) {
         value = withContext(Dispatchers.IO) {
             configureAppCheck(context.applicationContext, (context as? Activity)?.intent)
-            Firebase.auth
+            AuthenticationManager.getInstance(context.applicationContext)
         }
     }
-    val auth = authState
-    if (auth == null) {
+    val authManager = authManagerState
+    if (authManager == null) {
         AuroraGlassBackground {
             Box(modifier = Modifier.fillMaxSize())
         }
         return
     }
-    val currentUser by remember(auth) {
-        auth.authStateFlow()
-    }.collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    val user = currentUser
-    val isGuestMode by themePreferencesRepository.guestModeActiveFlow.collectAsStateWithLifecycle(initialValue = false)
-    val cachedSession by themePreferencesRepository.cachedSessionFlow.collectAsStateWithLifecycle(initialValue = null)
-    var previousAuthUid by remember { mutableStateOf(auth.currentUser?.uid) }
-    var suppressAutoSignIn by remember { mutableStateOf(false) }
 
-    LaunchedEffect(user?.uid) {
-        val currentUid = user?.uid
-        if (currentUid == null && previousAuthUid != null) {
-            suppressAutoSignIn = true
-        } else if (currentUid != null) {
-            suppressAutoSignIn = false
-            themePreferencesRepository.setGuestModeActive(false)
-        }
-        previousAuthUid = currentUid
-    }
+    val sessionState by authManager.authState.collectAsStateWithLifecycle()
 
-    if (user == null) {
-        if (isGuestMode) {
-            GuestAppShell(
-                themePreferencesRepository = themePreferencesRepository,
-                onExitGuest = {
-                    scope.launch { themePreferencesRepository.setGuestModeActive(false) }
-                },
-                onGoogleSignInSuccess = {
-                    suppressAutoSignIn = false
-                    scope.launch { themePreferencesRepository.setGuestModeActive(false) }
-                },
-            )
-        } else {
-            AuthScreen(
-                allowAutoSignIn = !suppressAutoSignIn,
-                cachedSessionHint = cachedSession,
-                onAuthSuccess = {
-                    suppressAutoSignIn = false
-                    scope.launch { themePreferencesRepository.setGuestModeActive(false) }
-                },
-                onGuestSignIn = {
-                    scope.launch { themePreferencesRepository.setGuestModeActive(true) }
-                },
-            )
-        }
-    } else {
-        val uid = user.uid
-        key(uid) {
-            val databaseId = remember(context) {
-                context.applicationContext.getString(R.string.firestore_database_id)
-            }
-            val firestoreAndRepo by produceState<Pair<FirebaseFirestore, AuthRepository>?>(
-                initialValue = null,
-                uid,
-                databaseId,
-            ) {
-                value = withContext(Dispatchers.IO) {
-                    val fs = FirestoreProvider.getInstance(databaseId)
-                    fs to AuthRepository(fs, auth)
+    when (val state = sessionState) {
+        AuthSessionState.Initializing -> {
+            AuroraGlassBackground {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(36.dp))
                 }
             }
-            val firestoreDb = firestoreAndRepo?.first
-            val authRepo = firestoreAndRepo?.second
+        }
 
-            if (firestoreDb == null || authRepo == null) {
-                AuroraGlassBackground {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(38.dp))
-                            Text(
-                                text = "جارٍ تجهيز حسابك على وصال…",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+        is AuthSessionState.SignedOut -> {
+            if (state.isGuestMode) {
+                GuestAppShell(
+                    themePreferencesRepository = themePreferencesRepository,
+                    onExitGuest = {
+                        scope.launch { authManager.exitGuestMode() }
+                    },
+                    onGoogleSignInSuccess = {
+                        scope.launch { authManager.exitGuestMode() }
+                    },
+                )
             } else {
-                var syncCompleted by remember(uid) { mutableStateOf(false) }
-                var syncError by remember(uid) { mutableStateOf<String?>(null) }
-                var syncAttempt by remember(uid) { mutableIntStateOf(0) }
+                AuthScreen(
+                    allowAutoSignIn = !state.autoSignInSuppressed,
+                    cachedSessionHint = state.cachedSessionHint,
+                    authManager = authManager,
+                    onAuthSuccess = {
+                        scope.launch { authManager.exitGuestMode() }
+                    },
+                    onGuestSignIn = {
+                        scope.launch { authManager.enterGuestMode() }
+                    },
+                )
+            }
+        }
 
-                val privateProfile by remember(uid, authRepo) {
-                    authRepo.observePrivateProfile(uid).catch { emit(null) }
-                }.collectAsStateWithLifecycle(initialValue = null)
-
-                val fallbackProfile = remember(cachedSession, uid) {
-                    cachedSession?.takeIf { it.uid == uid }?.toPrivateUserFallback()
+        is AuthSessionState.Authenticated -> {
+            val uid = state.account.uid
+            key(uid) {
+                val databaseId = remember(context) {
+                    context.applicationContext.getString(R.string.firestore_database_id)
                 }
-                val effectiveProfile = privateProfile ?: fallbackProfile
-
-                LaunchedEffect(privateProfile) {
-                    val live = privateProfile
-                    if (live != null) {
-                        themePreferencesRepository.saveCachedAuthSession(live)
+                val firestoreAndRepo by produceState<Pair<FirebaseFirestore, AuthRepository>?>(
+                    initialValue = null,
+                    uid,
+                    databaseId,
+                ) {
+                    value = withContext(Dispatchers.IO) {
+                        val fs = FirestoreProvider.getInstance(databaseId)
+                        fs to AuthRepository(fs, Firebase.auth)
                     }
                 }
-
-                LaunchedEffect(uid, syncAttempt, authRepo) {
-                    syncError = null
-                    val result = withContext(Dispatchers.IO) {
-                        authRepo.ensureUserProfileSynced(user)
-                    }
-                    result.onSuccess {
-                        withContext(Dispatchers.IO) {
-                            authRepo.syncFcmToken()
-                        }
-                    }.onFailure { err ->
-                        syncError = err.localizedMessage ?: "تعذر مزامنة بيانات حسابك"
-                    }
-                    syncCompleted = true
-                }
+                val firestoreDb = firestoreAndRepo?.first
+                val authRepo = firestoreAndRepo?.second
+                val effectiveProfile = state.effectiveProfile
 
                 when {
-                    effectiveProfile == null && !syncCompleted -> {
+                    firestoreDb == null || authRepo == null -> {
                         AuroraGlassBackground {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Column(
@@ -406,7 +347,26 @@ private fun AppAuthGate(
                             }
                         }
                     }
-                    effectiveProfile == null && syncError != null -> {
+
+                    effectiveProfile == null && state.isSyncingProfile -> {
+                        AuroraGlassBackground {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(38.dp))
+                                    Text(
+                                        text = "جارٍ تجهيز حسابك على وصال…",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    effectiveProfile == null && state.syncError != null -> {
                         AuroraGlassBackground {
                             Box(
                                 modifier = Modifier
@@ -421,20 +381,20 @@ private fun AppAuthGate(
                                     EmptyStatePanel(
                                         icon = Icons.Rounded.CloudOff,
                                         title = "تعذر تحميل ملفك الشخصي",
-                                        subtitle = syncError.orEmpty(),
+                                        subtitle = state.syncError.orEmpty(),
                                         isError = true,
                                     )
                                     Button(onClick = {
-                                        syncCompleted = false
-                                        syncAttempt++
+                                        scope.launch { authManager.retryProfileLink() }
                                     }) {
                                         Text("إعادة المحاولة")
                                     }
                                     OutlinedButton(onClick = {
                                         scope.launch {
-                                            CloudBackupScheduler.cancelAll(context.applicationContext)
-                                            MessageOutboxScheduler.cancelAll(context.applicationContext)
-                                            authRepo.signOut(credentialManagerLazy.value, themePreferencesRepository)
+                                            authManager.signOut(context) {
+                                                CloudBackupScheduler.cancelAll(context.applicationContext)
+                                                MessageOutboxScheduler.cancelAll(context.applicationContext)
+                                            }
                                         }
                                     }) {
                                         Text("تسجيل الخروج")
@@ -443,6 +403,7 @@ private fun AppAuthGate(
                             }
                         }
                     }
+
                     effectiveProfile == null -> {
                         AuroraGlassBackground {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -450,25 +411,20 @@ private fun AppAuthGate(
                             }
                         }
                     }
-                    privateProfile == null && !effectiveProfile.hasClaimedUsername() && !syncCompleted -> {
-                        AuroraGlassBackground {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(modifier = Modifier.size(36.dp))
-                            }
-                        }
-                    }
-                    effectiveProfile.hasClaimedUsername() != true -> {
-                        val existingUser = effectiveProfile
-                        val candidate = existingUser.username
+
+                    state.needsUsernameSetup -> {
+                        val candidate = effectiveProfile.username
                             ?.takeIf { UsernamePolicy.validate(it) is UsernameValidationResult.Valid }
                             .orEmpty()
                         UsernameSetupScreen(
-                            initialDisplayName = existingUser.displayName.ifBlank { user.displayName ?: "مستخدم وصال" },
-                            initialAbout = existingUser.about.ifBlank { "متاح على وصال" },
+                            initialDisplayName = effectiveProfile.displayName.ifBlank {
+                                state.account.displayName ?: "مستخدم وصال"
+                            },
+                            initialAbout = effectiveProfile.about.ifBlank { "متاح على وصال" },
                             initialUsername = candidate,
-                            onCheckAvailability = { raw -> authRepo.checkUsernameAvailability(raw) },
+                            onCheckAvailability = { raw -> authManager.checkUsernameAvailability(raw) },
                             onReserveProfile = { username, name, about ->
-                                authRepo.reserveOrUpdateUsername(
+                                authManager.claimUsername(
                                     rawUsername = username,
                                     displayName = name,
                                     about = about,
@@ -476,13 +432,15 @@ private fun AppAuthGate(
                             },
                             onSignOut = {
                                 scope.launch {
-                                    CloudBackupScheduler.cancelAll(context.applicationContext)
-                                    MessageOutboxScheduler.cancelAll(context.applicationContext)
-                                    authRepo.signOut(credentialManagerLazy.value, themePreferencesRepository)
+                                    authManager.signOut(context) {
+                                        CloudBackupScheduler.cancelAll(context.applicationContext)
+                                        MessageOutboxScheduler.cancelAll(context.applicationContext)
+                                    }
                                 }
                             },
                         )
                     }
+
                     else -> {
                         MainAppNavHost(
                             currentUserId = uid,

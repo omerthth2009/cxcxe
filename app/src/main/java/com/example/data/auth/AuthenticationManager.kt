@@ -1,0 +1,770 @@
+package com.example.data.auth
+
+import android.app.Activity
+import android.content.Context
+import android.util.Log
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
+import com.example.R
+import com.example.data.firestore.FirestoreProvider
+import com.example.data.model.CachedAuthSession
+import com.example.data.model.PrivateUser
+import com.example.data.model.UsernameAvailability
+import com.example.data.preferences.ThemePreferencesRepository
+import com.example.data.repository.AuthRepository
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+
+private const val AUTH_LOG_TAG = "AuthenticationManager"
+
+enum class SignInMode {
+    SILENT,
+    INTERACTIVE,
+}
+
+data class AuthenticatedAccount(
+    val uid: String,
+    val displayName: String? = null,
+    val email: String? = null,
+    val photoUrl: String? = null,
+    val providerId: String = "google.com",
+)
+
+sealed interface GoogleCredentialResult {
+    data class Token(val idToken: String) : GoogleCredentialResult
+    data object Cancelled : GoogleCredentialResult
+    data object NoCredential : GoogleCredentialResult
+    data class Failure(val message: String, val cause: Throwable? = null) : GoogleCredentialResult
+}
+
+sealed interface GoogleSignInOutcome {
+    data class Success(val account: AuthenticatedAccount) : GoogleSignInOutcome
+    data object Cancelled : GoogleSignInOutcome
+    data object NoCredentialAvailable : GoogleSignInOutcome
+    data class Failure(val message: String, val cause: Throwable? = null) : GoogleSignInOutcome
+}
+
+sealed interface AuthSessionState {
+    data object Initializing : AuthSessionState
+
+    data class SignedOut(
+        val cachedSessionHint: CachedAuthSession? = null,
+        val isGuestMode: Boolean = false,
+        val autoSignInSuppressed: Boolean = false,
+        val isAutoChecking: Boolean = false,
+        val isSigningIn: Boolean = false,
+        val errorMessage: String? = null,
+    ) : AuthSessionState
+
+    data class Authenticated(
+        val account: AuthenticatedAccount,
+        val profile: PrivateUser? = null,
+        val cachedFallback: CachedAuthSession? = null,
+        val isSyncingProfile: Boolean = false,
+        val syncError: String? = null,
+        val isProfileLinked: Boolean = false,
+        val needsUsernameSetup: Boolean = false,
+    ) : AuthSessionState {
+        val effectiveProfile: PrivateUser?
+            get() = profile ?: cachedFallback?.toPrivateUserFallback()
+    }
+}
+
+interface AuthBackendGateway {
+    val currentAccount: AuthenticatedAccount?
+    fun observeAuthAccount(): Flow<AuthenticatedAccount?>
+    suspend fun signInWithGoogleIdToken(idToken: String): Result<AuthenticatedAccount>
+    suspend fun signOutFirebase()
+}
+
+interface GoogleCredentialSource {
+    suspend fun requestGoogleIdToken(
+        activityContext: Context?,
+        mode: SignInMode,
+        webClientId: String,
+    ): GoogleCredentialResult
+
+    suspend fun clearCredentialState(context: Context?)
+}
+
+interface FirestoreProfileGateway {
+    fun observePrivateProfile(uid: String): Flow<PrivateUser?>
+    suspend fun linkGoogleAccountToProfile(account: AuthenticatedAccount): Result<Unit>
+    suspend fun checkUsernameAvailability(rawUsername: String): UsernameAvailability
+    suspend fun reserveOrUpdateUsername(
+        rawUsername: String,
+        displayName: String? = null,
+        about: String? = null,
+    ): Result<String>
+
+    suspend fun registerDeviceSession(sessionId: String): Result<Unit>
+    suspend fun syncFcmToken()
+    suspend fun prepareForSignOut(uid: String)
+}
+
+interface SessionPreferencesStore {
+    val cachedSessionFlow: Flow<CachedAuthSession?>
+    val guestModeActiveFlow: Flow<Boolean>
+    val autoSignInSuppressedFlow: Flow<Boolean>
+
+    suspend fun saveCachedAuthSession(
+        user: PrivateUser,
+        signedInAtMillis: Long? = null,
+        providerId: String = "google.com",
+    )
+
+    suspend fun clearCachedAuthSession()
+    suspend fun setGuestModeActive(active: Boolean)
+    suspend fun setAutoSignInSuppressed(suppressed: Boolean)
+    suspend fun getOrCreateDeviceSessionId(): String
+}
+
+private data class ProfileLinkStatus(
+    val uid: String? = null,
+    val isSyncing: Boolean = false,
+    val isLinked: Boolean = false,
+    val syncError: String? = null,
+)
+
+private data class UiOperationFlags(
+    val isAutoChecking: Boolean = false,
+    val isSigningIn: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+private fun FirebaseUser.toAuthenticatedAccount(): AuthenticatedAccount = AuthenticatedAccount(
+    uid = uid,
+    displayName = displayName,
+    email = email,
+    photoUrl = photoUrl?.toString(),
+    providerId = providerData
+        .firstOrNull { it.providerId == GoogleAuthProvider.PROVIDER_ID }
+        ?.providerId
+        ?: GoogleAuthProvider.PROVIDER_ID,
+)
+
+class FirebaseAuthBackendGateway(
+    private val auth: FirebaseAuth = Firebase.auth,
+) : AuthBackendGateway {
+    override val currentAccount: AuthenticatedAccount?
+        get() = auth.currentUser?.toAuthenticatedAccount()
+
+    override fun observeAuthAccount(): Flow<AuthenticatedAccount?> = callbackFlow {
+        trySend(auth.currentUser?.toAuthenticatedAccount())
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            trySend(firebaseAuth.currentUser?.toAuthenticatedAccount())
+        }
+        auth.addAuthStateListener(listener)
+        awaitClose { auth.removeAuthStateListener(listener) }
+    }.distinctUntilChanged()
+
+    override suspend fun signInWithGoogleIdToken(idToken: String): Result<AuthenticatedAccount> {
+        return try {
+            val authResult = auth
+                .signInWithCredential(GoogleAuthProvider.getCredential(idToken, null))
+                .await()
+            val firebaseUser = authResult.user ?: auth.currentUser
+                ?: return Result.failure(IllegalStateException("تعذر التحقق من حساب Google بعد تسجيل الدخول."))
+            Result.success(firebaseUser.toAuthenticatedAccount())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(AUTH_LOG_TAG, "Firebase credential exchange failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun signOutFirebase() {
+        auth.signOut()
+    }
+}
+
+class CredentialManagerGoogleSource(
+    private val credentialManagerProvider: (Context) -> CredentialManager = { ctx ->
+        CredentialManager.create(ctx)
+    },
+) : GoogleCredentialSource {
+    override suspend fun requestGoogleIdToken(
+        activityContext: Context?,
+        mode: SignInMode,
+        webClientId: String,
+    ): GoogleCredentialResult {
+        if (activityContext == null) {
+            return GoogleCredentialResult.Failure("سياق النشاط غير متاح لتسجيل الدخول.")
+        }
+        if (webClientId.isBlank()) {
+            return GoogleCredentialResult.Failure(
+                "تعذر العثور على إعدادات تسجيل الدخول بحساب Google. يمكنك المتابعة كضيف."
+            )
+        }
+        val option = when (mode) {
+            SignInMode.SILENT -> GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(true)
+                .setServerClientId(webClientId)
+                .setAutoSelectEnabled(true)
+                .build()
+            SignInMode.INTERACTIVE -> GetSignInWithGoogleOption.Builder(
+                serverClientId = webClientId
+            ).build()
+        }
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(option)
+            .build()
+
+        return try {
+            val targetContext = (activityContext as? Activity) ?: activityContext
+            val credential = credentialManagerProvider(targetContext)
+                .getCredential(targetContext, request)
+                .credential
+            if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                if (idToken.isBlank()) {
+                    GoogleCredentialResult.Failure("رمز التحقق من Google فارغ.")
+                } else {
+                    GoogleCredentialResult.Token(idToken)
+                }
+            } else {
+                GoogleCredentialResult.Failure("نوع بيانات الاعتماد غير مدعوم.")
+            }
+        } catch (e: GetCredentialCancellationException) {
+            Log.w(AUTH_LOG_TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
+            GoogleCredentialResult.Cancelled
+        } catch (e: NoCredentialException) {
+            Log.i(AUTH_LOG_TAG, "No authorized Google credentials available for $mode")
+            GoogleCredentialResult.NoCredential
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(AUTH_LOG_TAG, "Credential Manager Google Sign-In failed ($mode)", e)
+            GoogleCredentialResult.Failure(
+                message = e.localizedMessage ?: "فشل تسجيل الدخول بحساب Google",
+                cause = e,
+            )
+        }
+    }
+
+    override suspend fun clearCredentialState(context: Context?) {
+        val ctx = context ?: return
+        try {
+            credentialManagerProvider(ctx).clearCredentialState(ClearCredentialStateRequest())
+        } catch (e: Exception) {
+            Log.w(AUTH_LOG_TAG, "Failed to clear credential state: ${e.message}")
+        }
+    }
+}
+
+class AuthRepositoryProfileGateway(
+    private val authRepository: AuthRepository,
+    private val firebaseAuth: FirebaseAuth = Firebase.auth,
+) : FirestoreProfileGateway {
+    override fun observePrivateProfile(uid: String): Flow<PrivateUser?> =
+        authRepository.observePrivateProfile(uid)
+
+    override suspend fun linkGoogleAccountToProfile(account: AuthenticatedAccount): Result<Unit> {
+        val currentFirebaseUser = firebaseAuth.currentUser
+        return if (currentFirebaseUser != null && currentFirebaseUser.uid == account.uid) {
+            authRepository.ensureUserProfileSynced(currentFirebaseUser)
+        } else {
+            Result.failure(IllegalStateException("تغيرت جلسة المصادقة أثناء ربط الملف الشخصي."))
+        }
+    }
+
+    override suspend fun checkUsernameAvailability(rawUsername: String): UsernameAvailability =
+        authRepository.checkUsernameAvailability(rawUsername)
+
+    override suspend fun reserveOrUpdateUsername(
+        rawUsername: String,
+        displayName: String?,
+        about: String?,
+    ): Result<String> = authRepository.reserveOrUpdateUsername(
+        rawUsername = rawUsername,
+        displayName = displayName,
+        about = about,
+    )
+
+    override suspend fun registerDeviceSession(sessionId: String): Result<Unit> =
+        authRepository.registerDeviceSession(sessionId)
+
+    override suspend fun syncFcmToken() {
+        authRepository.syncFcmToken()
+    }
+
+    override suspend fun prepareForSignOut(uid: String) {
+        authRepository.prepareRemoteSignOut(uid)
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AuthenticationManager(
+    private val authGateway: AuthBackendGateway,
+    private val credentialSource: GoogleCredentialSource,
+    private val profileGateway: FirestoreProfileGateway,
+    private val sessionStore: SessionPreferencesStore,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val managerScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
+) {
+    private val signInMutex = Mutex()
+    private val profileLinkMutex = Mutex()
+    private val signOutMutex = Mutex()
+
+    private val operationFlags = MutableStateFlow(UiOperationFlags())
+    private val profileLinkStatus = MutableStateFlow(ProfileLinkStatus())
+    private var lastObservedUid: String? = authGateway.currentAccount?.uid
+    private var activeSignInSessionTimestampMs: Long? = null
+
+    private val _currentAccount = MutableStateFlow(authGateway.currentAccount)
+    val currentAccount: StateFlow<AuthenticatedAccount?> = _currentAccount.asStateFlow()
+
+    val cachedSession: StateFlow<CachedAuthSession?> = sessionStore.cachedSessionFlow
+        .stateIn(managerScope, SharingStarted.Eagerly, null)
+
+    private val liveAccountFlow: Flow<AuthenticatedAccount?> = authGateway.observeAuthAccount()
+        .distinctUntilChanged()
+
+    private val liveProfileFlow: Flow<PrivateUser?> = liveAccountFlow
+        .map { it?.uid }
+        .distinctUntilChanged()
+        .flatMapLatest { uid ->
+            if (uid.isNullOrBlank()) {
+                flowOf(null)
+            } else {
+                profileGateway.observePrivateProfile(uid)
+                    .catch { err ->
+                        Log.w(AUTH_LOG_TAG, "Private profile listener error for $uid: ${err.message}")
+                        emit(null)
+                    }
+            }
+        }
+
+    val authState: StateFlow<AuthSessionState> = combine(
+        liveAccountFlow,
+        liveProfileFlow,
+        sessionStore.cachedSessionFlow,
+        sessionStore.guestModeActiveFlow,
+        sessionStore.autoSignInSuppressedFlow,
+        operationFlags,
+        profileLinkStatus,
+    ) { values ->
+        val account = values[0] as AuthenticatedAccount?
+        val liveProfile = values[1] as PrivateUser?
+        val cached = values[2] as CachedAuthSession?
+        val isGuest = values[3] as Boolean
+        val suppressed = values[4] as Boolean
+        val flags = values[5] as UiOperationFlags
+        val linkStatus = values[6] as ProfileLinkStatus
+
+        if (account == null) {
+            AuthSessionState.SignedOut(
+                cachedSessionHint = cached,
+                isGuestMode = isGuest,
+                autoSignInSuppressed = suppressed,
+                isAutoChecking = flags.isAutoChecking,
+                isSigningIn = flags.isSigningIn,
+                errorMessage = flags.errorMessage,
+            )
+        } else {
+            val matchingCache = cached?.takeIf { it.uid == account.uid }
+            val effective = liveProfile ?: matchingCache?.toPrivateUserFallback()
+            val isSyncingForUid = if (linkStatus.uid == account.uid) linkStatus.isSyncing else true
+            val isLinkedForUid = linkStatus.uid == account.uid && linkStatus.isLinked
+            val syncErrForUid = if (linkStatus.uid == account.uid) linkStatus.syncError else null
+            val awaitingInitialProfile = liveProfile == null &&
+                (matchingCache == null || !matchingCache.hasClaimedUsername) &&
+                isSyncingForUid
+
+            val needsUsernameSetup = when {
+                effective == null -> false
+                awaitingInitialProfile -> false
+                else -> !effective.hasClaimedUsername()
+            }
+
+            AuthSessionState.Authenticated(
+                account = account,
+                profile = liveProfile,
+                cachedFallback = matchingCache,
+                isSyncingProfile = isSyncingForUid,
+                syncError = syncErrForUid,
+                isProfileLinked = isLinkedForUid,
+                needsUsernameSetup = needsUsernameSetup,
+            )
+        }
+    }.stateIn(managerScope, SharingStarted.Eagerly, AuthSessionState.Initializing)
+
+    init {
+        managerScope.launch {
+            liveAccountFlow.collect { account ->
+                _currentAccount.value = account
+                val newUid = account?.uid
+                val prevUid = lastObservedUid
+                lastObservedUid = newUid
+
+                if (account == null) {
+                    profileLinkStatus.value = ProfileLinkStatus()
+                    if (prevUid != null) {
+                        sessionStore.setAutoSignInSuppressed(true)
+                        sessionStore.clearCachedAuthSession()
+                    }
+                } else {
+                    operationFlags.value = UiOperationFlags()
+                    sessionStore.setGuestModeActive(false)
+                    sessionStore.setAutoSignInSuppressed(false)
+                    linkAccountInternal(account, forceRefresh = false)
+                }
+            }
+        }
+
+        managerScope.launch {
+            combine(liveAccountFlow, liveProfileFlow) { account, profile ->
+                account to profile
+            }.collect { (account, profile) ->
+                if (account != null && profile != null && profile.uid == account.uid) {
+                    val signedInTs = activeSignInSessionTimestampMs
+                    sessionStore.saveCachedAuthSession(
+                        user = profile,
+                        signedInAtMillis = signedInTs,
+                        providerId = account.providerId,
+                    )
+                }
+            }
+        }
+    }
+
+    val currentUid: String?
+        get() = authGateway.currentAccount?.uid
+
+    suspend fun attemptSilentSignIn(
+        activityContext: Context,
+        webClientId: String = resolveDefaultWebClientId(activityContext),
+    ): GoogleSignInOutcome = performSilentSignIn(activityContext, webClientId)
+
+    internal suspend fun performSilentSignIn(
+        activityContext: Context?,
+        webClientId: String,
+    ): GoogleSignInOutcome = signInMutex.withLock {
+        authGateway.currentAccount?.let { existing ->
+            linkAccountInternal(existing, forceRefresh = false)
+            return@withLock GoogleSignInOutcome.Success(existing)
+        }
+        val suppressed = runCatching { sessionStore.autoSignInSuppressedFlow.first() }.getOrDefault(false)
+        val guestActive = runCatching { sessionStore.guestModeActiveFlow.first() }.getOrDefault(false)
+        if (suppressed || guestActive || webClientId.isBlank()) {
+            return@withLock GoogleSignInOutcome.NoCredentialAvailable
+        }
+
+        operationFlags.value = operationFlags.value.copy(
+            isAutoChecking = true,
+            errorMessage = null,
+        )
+        return@withLock try {
+            when (
+                val credResult = withContext(ioDispatcher) {
+                    credentialSource.requestGoogleIdToken(
+                        activityContext = activityContext,
+                        mode = SignInMode.SILENT,
+                        webClientId = webClientId,
+                    )
+                }
+            ) {
+                is GoogleCredentialResult.Token -> completeFirebaseGoogleExchange(credResult.idToken)
+                GoogleCredentialResult.Cancelled -> GoogleSignInOutcome.Cancelled
+                GoogleCredentialResult.NoCredential -> GoogleSignInOutcome.NoCredentialAvailable
+                is GoogleCredentialResult.Failure -> GoogleSignInOutcome.NoCredentialAvailable
+            }
+        } finally {
+            operationFlags.value = operationFlags.value.copy(isAutoChecking = false)
+        }
+    }
+
+    suspend fun signInWithGoogle(
+        activityContext: Context,
+        webClientId: String = resolveDefaultWebClientId(activityContext),
+    ): GoogleSignInOutcome = performInteractiveSignIn(activityContext, webClientId)
+
+    internal suspend fun performInteractiveSignIn(
+        activityContext: Context?,
+        webClientId: String,
+    ): GoogleSignInOutcome = signInMutex.withLock {
+        if (webClientId.isBlank()) {
+            val msg = "تعذر العثور على إعدادات تسجيل الدخول بحساب Google. يمكنك المتابعة كضيف."
+            operationFlags.value = operationFlags.value.copy(
+                isSigningIn = false,
+                errorMessage = msg,
+            )
+            return@withLock GoogleSignInOutcome.Failure(msg)
+        }
+
+        operationFlags.value = operationFlags.value.copy(
+            isSigningIn = true,
+            isAutoChecking = false,
+            errorMessage = null,
+        )
+        return@withLock try {
+            when (
+                val credResult = credentialSource.requestGoogleIdToken(
+                    activityContext = activityContext,
+                    mode = SignInMode.INTERACTIVE,
+                    webClientId = webClientId,
+                )
+            ) {
+                is GoogleCredentialResult.Token -> completeFirebaseGoogleExchange(credResult.idToken)
+                GoogleCredentialResult.Cancelled -> GoogleSignInOutcome.Cancelled
+                GoogleCredentialResult.NoCredential -> {
+                    val msg = "لم يتم العثور على حساب Google جاهز على هذا الجهاز"
+                    operationFlags.value = operationFlags.value.copy(errorMessage = msg)
+                    GoogleSignInOutcome.NoCredentialAvailable
+                }
+                is GoogleCredentialResult.Failure -> {
+                    operationFlags.value = operationFlags.value.copy(errorMessage = credResult.message)
+                    GoogleSignInOutcome.Failure(credResult.message, credResult.cause)
+                }
+            }
+        } finally {
+            operationFlags.value = operationFlags.value.copy(isSigningIn = false)
+        }
+    }
+
+    private suspend fun completeFirebaseGoogleExchange(idToken: String): GoogleSignInOutcome {
+        val pendingSignInTimestamp = clockMillis()
+        activeSignInSessionTimestampMs = pendingSignInTimestamp
+        val exchangeResult = withContext(ioDispatcher) {
+            authGateway.signInWithGoogleIdToken(idToken)
+        }
+        return exchangeResult.fold(
+            onSuccess = { account ->
+                _currentAccount.value = account
+                sessionStore.setAutoSignInSuppressed(false)
+                sessionStore.setGuestModeActive(false)
+                linkAccountInternal(account, forceRefresh = false)
+                GoogleSignInOutcome.Success(account)
+            },
+            onFailure = { err ->
+                activeSignInSessionTimestampMs = null
+                val msg = err.localizedMessage ?: "فشل تسجيل الدخول بحساب Google"
+                operationFlags.value = operationFlags.value.copy(errorMessage = msg)
+                GoogleSignInOutcome.Failure(msg, err)
+            }
+        )
+    }
+
+    suspend fun retryProfileLink(): Result<Unit> {
+        val account = authGateway.currentAccount
+            ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً."))
+        return linkAccountInternal(account, forceRefresh = true)
+    }
+
+    private suspend fun linkAccountInternal(
+        account: AuthenticatedAccount,
+        forceRefresh: Boolean,
+    ): Result<Unit> = profileLinkMutex.withLock {
+        val currentStatus = profileLinkStatus.value
+        if (!forceRefresh && currentStatus.uid == account.uid) {
+            return@withLock if (currentStatus.isLinked && currentStatus.syncError == null) {
+                Result.success(Unit)
+            } else {
+                Result.failure(
+                    IllegalStateException(currentStatus.syncError ?: "تعذر مزامنة بيانات حسابك")
+                )
+            }
+        }
+        profileLinkStatus.value = ProfileLinkStatus(
+            uid = account.uid,
+            isSyncing = true,
+            isLinked = currentStatus.uid == account.uid && currentStatus.isLinked,
+            syncError = null,
+        )
+        val linkResult = withContext(ioDispatcher) {
+            profileGateway.linkGoogleAccountToProfile(account)
+        }
+        return@withLock linkResult.fold(
+            onSuccess = {
+                withContext(ioDispatcher) {
+                    val sessionId = runCatching { sessionStore.getOrCreateDeviceSessionId() }.getOrDefault("")
+                    if (sessionId.isNotBlank()) {
+                        runCatching { profileGateway.registerDeviceSession(sessionId) }
+                    }
+                    runCatching { profileGateway.syncFcmToken() }
+                }
+                profileLinkStatus.value = ProfileLinkStatus(
+                    uid = account.uid,
+                    isSyncing = false,
+                    isLinked = true,
+                    syncError = null,
+                )
+                Result.success(Unit)
+            },
+            onFailure = { err ->
+                val msg = err.localizedMessage ?: "تعذر مزامنة بيانات حسابك"
+                profileLinkStatus.value = ProfileLinkStatus(
+                    uid = account.uid,
+                    isSyncing = false,
+                    isLinked = false,
+                    syncError = msg,
+                )
+                Result.failure(err)
+            }
+        )
+    }
+
+    suspend fun checkUsernameAvailability(rawUsername: String): UsernameAvailability =
+        profileGateway.checkUsernameAvailability(rawUsername)
+
+    suspend fun claimUsername(
+        rawUsername: String,
+        displayName: String? = null,
+        about: String? = null,
+    ): Result<String> {
+        val result = withContext(ioDispatcher) {
+            profileGateway.reserveOrUpdateUsername(
+                rawUsername = rawUsername,
+                displayName = displayName,
+                about = about,
+            )
+        }
+        if (result.isSuccess) {
+            val account = authGateway.currentAccount
+            val currentState = authState.value as? AuthSessionState.Authenticated
+            val baseUser = currentState?.effectiveProfile
+                ?: account?.let {
+                    PrivateUser(
+                        id = it.uid,
+                        uid = it.uid,
+                        displayName = displayName?.trim()?.takeIf { n -> n.isNotEmpty() }
+                            ?: it.displayName
+                            ?: "مستخدم وصال",
+                        email = it.email,
+                        photoUrl = it.photoUrl,
+                    )
+                }
+            if (baseUser != null && account != null) {
+                val claimedUsername = result.getOrNull()
+                val updated = baseUser.copy(
+                    displayName = displayName?.trim()?.takeIf { it.isNotEmpty() } ?: baseUser.displayName,
+                    about = about?.trim() ?: baseUser.about,
+                    username = claimedUsername ?: baseUser.username,
+                    normalizedUsername = claimedUsername?.lowercase() ?: baseUser.normalizedUsername,
+                )
+                sessionStore.saveCachedAuthSession(
+                    user = updated,
+                    signedInAtMillis = activeSignInSessionTimestampMs,
+                    providerId = account.providerId,
+                )
+            }
+        }
+        return result
+    }
+
+    suspend fun enterGuestMode() {
+        operationFlags.value = operationFlags.value.copy(errorMessage = null)
+        sessionStore.setGuestModeActive(true)
+    }
+
+    suspend fun exitGuestMode() {
+        sessionStore.setGuestModeActive(false)
+    }
+
+    fun clearError() {
+        operationFlags.value = operationFlags.value.copy(errorMessage = null)
+    }
+
+    suspend fun signOut(
+        context: Context,
+        beforeSignOut: suspend () -> Unit = {},
+    ) = performSignOut(context, beforeSignOut)
+
+    internal suspend fun performSignOut(
+        context: Context?,
+        beforeSignOut: suspend () -> Unit = {},
+    ) {
+        signOutMutex.withLock {
+            withContext(NonCancellable) {
+                val uid = authGateway.currentAccount?.uid
+                runCatching { beforeSignOut() }
+                if (!uid.isNullOrBlank()) {
+                    runCatching { profileGateway.prepareForSignOut(uid) }
+                }
+                activeSignInSessionTimestampMs = null
+                lastObservedUid = null
+                profileLinkStatus.value = ProfileLinkStatus()
+                operationFlags.value = UiOperationFlags()
+
+                runCatching { sessionStore.setAutoSignInSuppressed(true) }
+                runCatching { sessionStore.setGuestModeActive(false) }
+                runCatching { sessionStore.clearCachedAuthSession() }
+                runCatching { credentialSource.clearCredentialState(context) }
+                runCatching { authGateway.signOutFirebase() }
+                _currentAccount.value = null
+            }
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var instance: AuthenticationManager? = null
+
+        fun getInstance(context: Context): AuthenticationManager {
+            return instance ?: synchronized(this) {
+                instance ?: createDefault(context.applicationContext).also { instance = it }
+            }
+        }
+
+        private fun createDefault(appContext: Context): AuthenticationManager {
+            val firestore = FirestoreProvider.getInstance(appContext)
+            val firebaseAuth = Firebase.auth
+            val authRepo = AuthRepository(firestore, firebaseAuth)
+            val prefsRepo = ThemePreferencesRepository(appContext)
+            return AuthenticationManager(
+                authGateway = FirebaseAuthBackendGateway(firebaseAuth),
+                credentialSource = CredentialManagerGoogleSource(),
+                profileGateway = AuthRepositoryProfileGateway(authRepo, firebaseAuth),
+                sessionStore = prefsRepo,
+            )
+        }
+
+        fun resolveDefaultWebClientId(context: Context): String {
+            return try {
+                context.getString(R.string.default_web_client_id)
+            } catch (_: Exception) {
+                ""
+            }
+        }
+    }
+}

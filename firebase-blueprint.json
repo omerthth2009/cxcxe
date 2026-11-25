@@ -252,14 +252,15 @@
     },
     "StatusItem": {
       "title": "StatusItem",
-      "description": "Photo or Video story item stored in Firebase Storage with privacy controls, audienceUids enforcement, 24h expiration, reactions, and archival.",
+      "description": "Text, Photo, or Video story item with privacy controls, audienceUids enforcement, 24h expiration, reactions, and archival.",
       "type": "object",
       "properties": {
         "authorId": { "type": "string" },
         "authorName": { "type": "string" },
         "authorColorIndex": { "type": "integer" },
-        "type": { "type": "string", "enum": ["IMAGE", "VIDEO"] },
+        "type": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO"] },
         "caption": { "type": "string" },
+        "backgroundPreset": { "type": "string" },
         "mediaBase64": { "type": "string" },
         "mediaUrl": { "type": "string" },
         "storagePath": { "type": "string" },

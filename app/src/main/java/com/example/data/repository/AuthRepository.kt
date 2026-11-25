@@ -2215,13 +2215,9 @@ class AuthRepository(
         }
     }
 
-    suspend fun signOut(
-        credentialManager: CredentialManager,
-        themePreferencesRepository: ThemePreferencesRepository? = null,
-    ) {
+    suspend fun prepareRemoteSignOut(uid: String) {
         withContext(NonCancellable) {
-            val uid = auth.currentUser?.uid
-            if (uid != null) {
+            if (uid.isNotBlank()) {
                 runCatching {
                     withTimeoutOrNull(1_500L) {
                         db.collection("users").document(uid).update("fcmToken", FieldValue.delete()).await()
@@ -2232,6 +2228,20 @@ class AuthRepository(
                 updateOnlinePresence(false)
             } catch (_: Exception) {
             }
+        }
+    }
+
+    suspend fun signOut(
+        credentialManager: CredentialManager,
+        themePreferencesRepository: ThemePreferencesRepository? = null,
+    ) {
+        withContext(NonCancellable) {
+            val uid = auth.currentUser?.uid
+            if (!uid.isNullOrBlank()) {
+                prepareRemoteSignOut(uid)
+            }
+            runCatching { themePreferencesRepository?.setAutoSignInSuppressed(true) }
+            runCatching { themePreferencesRepository?.setGuestModeActive(false) }
             runCatching { themePreferencesRepository?.clearCachedAuthSession() }
             try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())

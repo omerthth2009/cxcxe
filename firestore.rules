@@ -214,7 +214,7 @@ service cloud.firestore {
              data.chatTitle is string && data.chatTitle.size() >= 1 && data.chatTitle.size() <= 80 &&
              data.type in ['TEXT', 'IMAGE', 'VIDEO', 'AUDIO', 'FILE', 'POLL', 'LOCATION'] &&
              data.text is string && data.text.size() <= 4000 &&
-             (!('mediaBase64' in data) || (data.mediaBase64 is string && data.mediaBase64.size() <= 600000)) &&
+             (!('mediaBase64' in data) || (data.type != 'AUDIO' && data.mediaBase64 is string && data.mediaBase64.size() <= 600000)) &&
              (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 1000)) &&
              (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300)) &&
              (!('localFilePath' in data) || (data.localFilePath is string && data.localFilePath.size() <= 500)) &&
@@ -303,6 +303,20 @@ service cloud.firestore {
              (!('fileSizeBytes' in data) || (data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 31457280)) &&
              (!('durationMs' in data) || (data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 3600000 && (data.type != 'AUDIO' || data.durationMs <= 120000))) &&
              (
+               data.type != 'AUDIO' ||
+               (
+                 !('mediaBase64' in data) &&
+                 'mediaUrl' in data && data.mediaUrl is string && data.mediaUrl.size() > 0 &&
+                 'storagePath' in data && data.storagePath is string &&
+                 (
+                   data.storagePath.matches('^voice_messages/' + chatId + '/.*\\.m4a$') ||
+                   ('forwardedFrom' in data && data.storagePath.matches('^voice_messages/.*\\.m4a$'))
+                 ) &&
+                 'fileSizeBytes' in data && data.fileSizeBytes is int &&
+                 data.fileSizeBytes > 0 && data.fileSizeBytes <= 10485760
+               )
+             ) &&
+             (
                !(data.type in ['IMAGE', 'VIDEO', 'FILE']) ||
                ('mediaBase64' in data) ||
                (
@@ -366,11 +380,18 @@ service cloud.firestore {
       return data.authorId is string && isValidId(data.authorId) &&
              data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
              data.authorColorIndex is int && data.authorColorIndex >= 0 && data.authorColorIndex <= 15 &&
-             data.type in ['IMAGE', 'VIDEO'] &&
+             data.type in ['TEXT', 'IMAGE', 'VIDEO'] &&
              (!('caption' in data) || (data.caption is string && data.caption.size() <= 300)) &&
+             (!('backgroundPreset' in data) || (data.backgroundPreset is string && data.backgroundPreset.size() <= 32)) &&
              (
-               ('mediaBase64' in data && data.mediaBase64 is string && data.mediaBase64.size() >= 1 && data.mediaBase64.size() <= 600000) ||
-               ('mediaUrl' in data && data.mediaUrl is string && data.mediaUrl.size() >= 1 && data.mediaUrl.size() <= 1000)
+               (data.type == 'TEXT' && 'caption' in data && data.caption is string && data.caption.size() >= 1) ||
+               (
+                 data.type in ['IMAGE', 'VIDEO'] &&
+                 (
+                   ('mediaBase64' in data && data.mediaBase64 is string && data.mediaBase64.size() >= 1 && data.mediaBase64.size() <= 600000) ||
+                   ('mediaUrl' in data && data.mediaUrl is string && data.mediaUrl.size() >= 1 && data.mediaUrl.size() <= 1000)
+                 )
+               )
              ) &&
              (!('mediaBase64' in data) || (data.mediaBase64 is string && data.mediaBase64.size() <= 600000)) &&
              (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 1000)) &&
@@ -1043,7 +1064,7 @@ service cloud.firestore {
                        isValidId(statusId) &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorColorIndex', 'type', 'viewerIds', 'active', 'createdAt', 'expiresAt']) &&
                        incoming().keys().hasOnly([
-                         'authorId', 'authorName', 'authorColorIndex', 'type', 'caption',
+                         'authorId', 'authorName', 'authorColorIndex', 'type', 'caption', 'backgroundPreset',
                          'mediaBase64', 'mediaUrl', 'storagePath', 'thumbnailUrl', 'thumbnailBase64',
                          'privacyMode', 'audienceUids',
                          'allowedViewerIds', 'excludedViewerIds', 'reactions', 'viewerIds',
@@ -1070,7 +1091,7 @@ service cloud.firestore {
                          (
                            request.auth.uid == existing().authorId &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'caption', 'privacyMode', 'audienceUids', 'allowedViewerIds', 'excludedViewerIds',
+                             'caption', 'backgroundPreset', 'privacyMode', 'audienceUids', 'allowedViewerIds', 'excludedViewerIds',
                              'archived', 'active', 'editedAt'
                            ])
                          )

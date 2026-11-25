@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.widget.VideoView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
@@ -112,10 +114,12 @@ import com.example.data.media.MediaCompressor
 import com.example.data.model.AuthorStatusGroup
 import com.example.data.model.Chat
 import com.example.data.model.DirectoryUser
+import com.example.data.model.StatusBackgroundPreset
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
 import com.example.data.model.StoryPrivacy
 import com.example.data.model.UiState
+import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.FullscreenVideoPlayerDialog
@@ -167,6 +171,7 @@ fun StatusTabScreen(
     val directoryMap by viewModel.directoryMap.collectAsStateWithLifecycle()
 
     var showCreatePickerSheet by remember { mutableStateOf(false) }
+    var showTextStatusComposer by remember { mutableStateOf(false) }
     var studioEntry by remember { mutableStateOf<StoryStudioEntry?>(null) }
     var activeViewerGroupIndex by remember { mutableStateOf<Int?>(null) }
     var activeViewerPool by remember { mutableStateOf<List<AuthorStatusGroup>>(emptyList()) }
@@ -184,7 +189,7 @@ fun StatusTabScreen(
 
     LaunchedEffect(addPhotoTrigger) {
         if (addPhotoTrigger > 0) {
-            showCreatePickerSheet = true
+            showTextStatusComposer = true
         }
     }
 
@@ -192,8 +197,8 @@ fun StatusTabScreen(
         WesalSectionTopBar(
             title = stringResource(id = R.string.tab_status),
             overflowActions = listOf(
-                TopBarOverflowAction("إنشاء حالة", Icons.Rounded.CameraAlt) {
-                    showCreatePickerSheet = true
+                TopBarOverflowAction("إنشاء حالة نصية", Icons.Rounded.TextFields) {
+                    showTextStatusComposer = true
                 },
                 TopBarOverflowAction("خصوصية الحالة", Icons.Rounded.Security, onClick = onOpenPrivacySecurity),
                 TopBarOverflowAction("التحديثات المشاهَدة", Icons.Rounded.Visibility) {
@@ -338,7 +343,7 @@ fun StatusTabScreen(
                                                 activeViewerPool = listOf(myGroup)
                                                 activeViewerGroupIndex = 0
                                             } else {
-                                                showCreatePickerSheet = true
+                                                showTextStatusComposer = true
                                             }
                                         }
                                         .padding(vertical = 4.dp)
@@ -369,7 +374,7 @@ fun StatusTabScreen(
                                                     )
                                                 )
                                                 .border(2.dp, glass.canvasBase, CircleShape)
-                                                .clickable { showCreatePickerSheet = true },
+                                                .clickable { showTextStatusComposer = true },
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
@@ -513,41 +518,26 @@ fun StatusTabScreen(
                                             color = MaterialTheme.colorScheme.onSurface,
                                         )
                                         Text(
-                                            text = "صورة أو فيديو قصير يختفي تلقائياً بعد ٢٤ ساعة",
+                                            text = "اكتب حالة نصية تختفي تلقائياً بعد ٢٤ ساعة",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            onClick = { studioEntry = StoryStudioEntry.CAMERA_PHOTO },
-                                            modifier = Modifier.size(42.dp),
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.CameraAlt,
-                                                    contentDescription = "التقاط صورة",
-                                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            }
-                                        }
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = glass.glassHigh,
-                                            onClick = { studioEntry = StoryStudioEntry.GALLERY },
-                                            modifier = Modifier.size(42.dp),
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.PhotoLibrary,
-                                                    contentDescription = "من المعرض",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        onClick = { showTextStatusComposer = true },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("share_text_moment_button"),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Edit,
+                                                contentDescription = "إضافة حالة نصية",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
                                         }
                                     }
                                 }
@@ -555,12 +545,12 @@ fun StatusTabScreen(
                         }
                     }
 
-                    // Visual Story Preview Cards Deck (media-first Updates identity)
+                    // Visual Story Preview Cards Deck
                     if (orderedOthers.isNotEmpty() && (selectedUpdatesFilter == UpdatesFilter.ALL || selectedUpdatesFilter == UpdatesFilter.UNSEEN)) {
                         item(key = "visual_story_preview_deck") {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
-                                    text = if (selectedUpdatesFilter == UpdatesFilter.UNSEEN) "تحديثات غير مشاهدة" else "أحدث التحديثات المصورة",
+                                    text = if (selectedUpdatesFilter == UpdatesFilter.UNSEEN) "تحديثات غير مشاهدة" else "أحدث الحالات",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold,
@@ -596,7 +586,7 @@ fun StatusTabScreen(
                         item {
                             Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                                 EmptyStatePanel(
-                                    icon = Icons.Rounded.CameraAlt,
+                                    icon = Icons.Rounded.TextFields,
                                     title = when (selectedUpdatesFilter) {
                                         UpdatesFilter.ALL -> stringResource(id = R.string.empty_status_title)
                                         UpdatesFilter.UNSEEN -> "لا توجد تحديثات غير مشاهدة"
@@ -604,13 +594,13 @@ fun StatusTabScreen(
                                         UpdatesFilter.MUTED -> "لا توجد تحديثات مكتومة"
                                     },
                                     subtitle = if (selectedUpdatesFilter == UpdatesFilter.ALL) {
-                                        stringResource(id = R.string.empty_status_subtitle)
+                                        "شارك حالتك النصية مع جهات اتصالك وتابع تحديثاتهم الفورية"
                                     } else {
                                         "جرّب التبديل إلى تبويب الكل أو أضف حالة جديدة"
                                     },
-                                    actionLabel = if (selectedUpdatesFilter == UpdatesFilter.ALL) "أضف تحديثاً بالصورة أو الفيديو" else null,
-                                    actionIcon = Icons.Rounded.CameraAlt,
-                                    onActionClick = { showCreatePickerSheet = true },
+                                    actionLabel = if (selectedUpdatesFilter == UpdatesFilter.ALL) "أضف حالة نصية" else null,
+                                    actionIcon = Icons.Rounded.Edit,
+                                    onActionClick = { showTextStatusComposer = true },
                                 )
                             }
                         }
@@ -801,8 +791,111 @@ fun StatusTabScreen(
         }
     }
 
-    // Bottom Sheet: WhatsApp-style Photo / Video Story Creation Options
-    if (showCreatePickerSheet) {
+    if (showTextStatusComposer) {
+        var statusText by remember { mutableStateOf("") }
+        var selectedPreset by remember { mutableStateOf(StatusBackgroundPreset.EMERALD) }
+        var selectedPrivacy by remember { mutableStateOf(StoryPrivacy.CONTACTS) }
+        val isPublishing by viewModel.isUploadingStory.collectAsStateWithLifecycle()
+
+        ModalBottomSheet(
+            onDismissRequest = { if (!isPublishing) showTextStatusComposer = false },
+            containerColor = glass.glassHigh,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "إنشاء حالة نصية",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(148.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Brush.linearGradient(statusPresetGradientColors(selectedPreset)))
+                            .padding(18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = statusText.ifBlank { "اكتب ما تفكر به ليظهر لجهات اتصالك…" },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (statusText.isBlank()) Color.White.copy(alpha = 0.65f) else Color.White,
+                            textAlign = TextAlign.Center,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = statusText,
+                    onValueChange = { statusText = it.take(300) },
+                    label = { Text("نص الحالة") },
+                    placeholder = { Text("اكتب حالتك هنا (حتى ٣٠٠ حرف)…") },
+                    maxLines = 4,
+                    supportingText = { Text("${statusText.length} / 300") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("text_status_input"),
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(StatusBackgroundPreset.entries) { preset ->
+                        val active = selectedPreset == preset
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Brush.linearGradient(statusPresetGradientColors(preset)))
+                                .border(
+                                    width = if (active) 2.5.dp else 1.dp,
+                                    color = if (active) Color.White else glass.glassBorderSubtle,
+                                    shape = CircleShape,
+                                )
+                                .clickable { selectedPreset = preset },
+                        )
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf(StoryPrivacy.CONTACTS, StoryPrivacy.EVERYONE)) { mode ->
+                        FilterChip(
+                            selected = selectedPrivacy == mode,
+                            onClick = { selectedPrivacy = mode },
+                            label = { Text(mode.labelAr) },
+                        )
+                    }
+                }
+                GlassGradientButton(
+                    text = if (isPublishing) "جارٍ النشر…" else "نشر الحالة",
+                    icon = Icons.AutoMirrored.Rounded.Send,
+                    enabled = statusText.isNotBlank() && !isPublishing,
+                    onClick = {
+                        viewModel.postTextStatus(
+                            text = statusText,
+                            backgroundPreset = selectedPreset.id,
+                            privacyMode = selectedPrivacy,
+                            onDone = { showTextStatusComposer = false },
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("publish_text_status_button"),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+        }
+    }
+
+    // Bottom Sheet: WhatsApp-style Photo / Video Story Creation Options (temporarily unused; preserved for future re-enablement)
+    if (false && showCreatePickerSheet) {
         ModalBottomSheet(
             onDismissRequest = { showCreatePickerSheet = false },
             containerColor = glass.glassHigh,
@@ -882,7 +975,7 @@ fun StatusTabScreen(
                     Text("إدارة حالاتي", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     TextButton(onClick = {
                         showMyStoriesManageSheet = false
-                        showCreatePickerSheet = true
+                        showTextStatusComposer = true
                     }) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -914,10 +1007,23 @@ fun StatusTabScreen(
                                     modifier = Modifier
                                         .size(50.dp)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                        .background(
+                                            if (st.resolvedType() == StatusType.TEXT) {
+                                                Brush.linearGradient(statusPresetGradientColors(StatusBackgroundPreset.fromId(st.backgroundPreset)))
+                                            } else {
+                                                Brush.linearGradient(
+                                                    listOf(
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                                    )
+                                                )
+                                            }
+                                        ),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    if (st.resolvedType() == StatusType.IMAGE && !st.mediaUrl.isNullOrBlank()) {
+                                    if (st.resolvedType() == StatusType.TEXT) {
+                                        Icon(Icons.Rounded.TextFields, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                    } else if (st.resolvedType() == StatusType.IMAGE && !st.mediaUrl.isNullOrBlank()) {
                                         AsyncImage(
                                             model = st.mediaUrl,
                                             contentDescription = null,
@@ -938,7 +1044,11 @@ fun StatusTabScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = st.caption?.ifBlank { null } ?: if (st.resolvedType() == StatusType.VIDEO) "قصة فيديو" else "قصة صورة",
+                                        text = st.caption?.ifBlank { null } ?: when (st.resolvedType()) {
+                                            StatusType.TEXT -> "حالة نصية"
+                                            StatusType.VIDEO -> "قصة فيديو"
+                                            StatusType.IMAGE -> "قصة صورة"
+                                        },
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
@@ -978,24 +1088,30 @@ fun StatusTabScreen(
                                             leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
                                             onClick = {
                                                 menuOpen = false
-                                                scope.launch {
-                                                    MediaCompressor.shareStatusMediaAsync(context, st)
-                                                        .onFailure { onShowMessage("تعذرت مشاركة القصة") }
+                                                if (st.resolvedType() == StatusType.TEXT) {
+                                                    shareTextStatus(context, st.caption.orEmpty())
+                                                } else {
+                                                    scope.launch {
+                                                        MediaCompressor.shareStatusMediaAsync(context, st)
+                                                            .onFailure { onShowMessage("تعذرت مشاركة القصة") }
+                                                    }
                                                 }
                                             },
                                         )
-                                        DropdownMenuItem(
-                                            text = { Text("حفظ في الجهاز") },
-                                            leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                                            onClick = {
-                                                menuOpen = false
-                                                scope.launch {
-                                                    MediaCompressor.saveStatusMediaToDevice(context, st)
-                                                        .onSuccess(onShowMessage)
-                                                        .onFailure { onShowMessage("تعذر الحفظ في الجهاز") }
-                                                }
-                                            },
-                                        )
+                                        if (st.resolvedType() != StatusType.TEXT) {
+                                            DropdownMenuItem(
+                                                text = { Text("حفظ في الجهاز") },
+                                                leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                                onClick = {
+                                                    menuOpen = false
+                                                    scope.launch {
+                                                        MediaCompressor.saveStatusMediaToDevice(context, st)
+                                                            .onSuccess(onShowMessage)
+                                                            .onFailure { onShowMessage("تعذر الحفظ في الجهاز") }
+                                                    }
+                                                },
+                                            )
+                                        }
                                         DropdownMenuItem(
                                             text = { Text("أرشفة") },
                                             leadingIcon = { Icon(Icons.Rounded.Archive, contentDescription = null) },
@@ -1174,6 +1290,7 @@ private fun VisualStoryPreviewCard(
 ) {
     val glass = LocalWesalColors.current
     val latest = group.statuses.lastOrNull()
+    val isTextStatus = latest?.resolvedType() == StatusType.TEXT
     val isVideo = latest?.resolvedType() == StatusType.VIDEO
     val thumbBase64 = if (isVideo) latest?.thumbnailBase64 else latest?.mediaBase64
     val decodedThumb by produceState<android.graphics.Bitmap?>(initialValue = null, thumbBase64) {
@@ -1198,7 +1315,26 @@ private fun VisualStoryPreviewCard(
             ),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (!isVideo && !latest?.mediaUrl.isNullOrBlank()) {
+            if (isTextStatus) {
+                val gradientColors = statusPresetGradientColors(StatusBackgroundPreset.fromId(latest?.backgroundPreset))
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.linearGradient(gradientColors))
+                        .padding(horizontal = 12.dp, vertical = 34.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = latest?.caption.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else if (!isVideo && !latest?.mediaUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = latest?.mediaUrl,
                     contentDescription = group.authorName,
@@ -1360,7 +1496,11 @@ private fun GlassStatusGroupRow(
                 )
             }
             GlassIconContainer(
-                icon = if (latest?.resolvedType() == StatusType.VIDEO) Icons.Rounded.Videocam else Icons.Rounded.CameraAlt,
+                icon = when (latest?.resolvedType()) {
+                    StatusType.TEXT -> Icons.Rounded.TextFields
+                    StatusType.VIDEO -> Icons.Rounded.Videocam
+                    else -> Icons.Rounded.CameraAlt
+                },
                 containerSize = 38.dp,
                 iconSize = 19.dp,
             )
@@ -1393,7 +1533,9 @@ fun StatusStoryViewerDialog(
     val layoutDirection = LocalLayoutDirection.current
 
     var currentIndex by remember(group.authorId) { mutableIntStateOf(0) }
-    val statuses = group.statuses.filter { it.resolvedType() == StatusType.IMAGE || it.resolvedType() == StatusType.VIDEO }
+    val statuses = group.statuses.filter {
+        it.resolvedType() in setOf(StatusType.TEXT, StatusType.IMAGE, StatusType.VIDEO)
+    }
     val currentStatus = statuses.getOrNull(currentIndex)
 
     var segmentProgress by remember(currentStatus?.id) { mutableFloatStateOf(0f) }
@@ -1507,6 +1649,25 @@ fun StatusStoryViewerDialog(
                 label = "StoryMediaStage",
             ) { _ ->
                 when (currentStatus.resolvedType()) {
+                    StatusType.TEXT -> {
+                        val gradientColors = statusPresetGradientColors(StatusBackgroundPreset.fromId(currentStatus.backgroundPreset))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Brush.linearGradient(gradientColors))
+                                .padding(horizontal = 32.dp, vertical = 96.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = currentStatus.caption.orEmpty(),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                textAlign = TextAlign.Center,
+                                lineHeight = 36.sp,
+                            )
+                        }
+                    }
                     StatusType.IMAGE -> {
                         if (!currentStatus.mediaUrl.isNullOrBlank()) {
                             AsyncImage(
@@ -1677,24 +1838,30 @@ fun StatusStoryViewerDialog(
                                     leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
                                     onClick = {
                                         showMenu = false
-                                        scope.launch {
-                                            MediaCompressor.shareStatusMediaAsync(context, currentStatus)
-                                                .onFailure { onShowMessage("تعذرت مشاركة القصة") }
+                                        if (currentStatus.resolvedType() == StatusType.TEXT) {
+                                            shareTextStatus(context, currentStatus.caption.orEmpty())
+                                        } else {
+                                            scope.launch {
+                                                MediaCompressor.shareStatusMediaAsync(context, currentStatus)
+                                                    .onFailure { onShowMessage("تعذرت مشاركة القصة") }
+                                            }
                                         }
                                     },
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("حفظ في الجهاز") },
-                                    leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                                    onClick = {
-                                        showMenu = false
-                                        scope.launch {
-                                            MediaCompressor.saveStatusMediaToDevice(context, currentStatus)
-                                                .onSuccess(onShowMessage)
-                                                .onFailure { onShowMessage("تعذر الحفظ في الجهاز") }
-                                        }
-                                    },
-                                )
+                                if (currentStatus.resolvedType() != StatusType.TEXT) {
+                                    DropdownMenuItem(
+                                        text = { Text("حفظ في الجهاز") },
+                                        leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                        onClick = {
+                                            showMenu = false
+                                            scope.launch {
+                                                MediaCompressor.saveStatusMediaToDevice(context, currentStatus)
+                                                    .onSuccess(onShowMessage)
+                                                    .onFailure { onShowMessage("تعذر الحفظ في الجهاز") }
+                                            }
+                                        },
+                                    )
+                                }
                                 if (currentStatus.resolvedType() == StatusType.VIDEO) {
                                     DropdownMenuItem(
                                         text = { Text("فتح المشغّل الكامل") },
@@ -1760,7 +1927,7 @@ fun StatusStoryViewerDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 val cap = currentStatus.caption
-                if (!cap.isNullOrBlank()) {
+                if (currentStatus.resolvedType() != StatusType.TEXT && !cap.isNullOrBlank()) {
                     Surface(
                         color = Color.Black.copy(alpha = 0.55f),
                         shape = RoundedCornerShape(16.dp),
@@ -2076,4 +2243,24 @@ private fun formatRemainingTime(expiresAt: Timestamp?): String {
     val hours = (diffMs / (60 * 60 * 1000L)).toInt()
     val mins = ((diffMs % (60 * 60 * 1000L)) / (60 * 1000L)).toInt()
     return if (hours >= 1) "متبقي ${hours}س" else "متبقي ${mins.coerceAtLeast(1)}د"
+}
+
+internal fun statusPresetGradientColors(preset: StatusBackgroundPreset): List<Color> = when (preset) {
+    StatusBackgroundPreset.EMERALD -> listOf(Color(0xFF065F46), Color(0xFF10B981))
+    StatusBackgroundPreset.ROYAL_BLUE -> listOf(Color(0xFF1E3A8A), Color(0xFF3B82F6))
+    StatusBackgroundPreset.AMETHYST -> listOf(Color(0xFF581C87), Color(0xFFA855F7))
+    StatusBackgroundPreset.SUNSET -> listOf(Color(0xFF9A3412), Color(0xFFF59E0B))
+    StatusBackgroundPreset.OBSIDIAN -> listOf(Color(0xFF0F172A), Color(0xFF334155))
+}
+
+internal fun shareTextStatus(context: android.content.Context, text: String) {
+    val clean = text.trim()
+    if (clean.isBlank()) return
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, clean)
+    }
+    runCatching {
+        context.startActivity(Intent.createChooser(sendIntent, "مشاركة الحالة").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 }

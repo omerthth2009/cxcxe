@@ -7,6 +7,7 @@ import com.example.data.firestore.FirestoreProvider
 import com.example.data.firestore.OperationType
 import com.example.data.firestore.handleFirestoreError
 import com.example.data.media.MediaCompressor
+import com.example.data.model.StatusBackgroundPreset
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
 import com.example.data.model.StoryPrivacy
@@ -206,6 +207,64 @@ class StatusRepository(
 
             docRef.set(payload).await()
             runCatching { mediaFile.delete() }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "statuses")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun postTextStatus(
+        authorName: String,
+        text: String,
+        backgroundPreset: String = StatusBackgroundPreset.EMERALD.id,
+        privacyMode: StoryPrivacy = StoryPrivacy.CONTACTS,
+        contactIds: Set<String> = emptySet(),
+        blockedIds: Set<String> = emptySet(),
+        allowedViewerIds: List<String> = emptyList(),
+        excludedViewerIds: List<String> = emptyList(),
+        durationHours: Int = 24,
+    ): Result<Unit> {
+        val cleanText = text.trim().take(300)
+        if (cleanText.isEmpty()) {
+            return Result.failure(IllegalArgumentException("يرجى كتابة نص الحالة أولاً"))
+        }
+        return try {
+            val uid = requireUserId()
+            val colorIdx = (abs(uid.hashCode()) % 16).toLong()
+            val hours = durationHours.coerceIn(1, 72)
+            val expiresAt = Timestamp(Date(System.currentTimeMillis() + hours * 60L * 60 * 1000))
+            val docRef = db.collection("statuses").document()
+            val audienceUids = computeAudienceUids(
+                authorUid = uid,
+                privacyMode = privacyMode,
+                contactIds = contactIds,
+                blockedIds = blockedIds,
+                allowedViewerIds = allowedViewerIds,
+                excludedViewerIds = excludedViewerIds,
+            )
+            val validPreset = StatusBackgroundPreset.fromId(backgroundPreset).id
+            val payload = mapOf(
+                "authorId" to uid,
+                "authorName" to authorName.ifBlank { "مستخدم وصال" }.take(60),
+                "authorColorIndex" to colorIdx,
+                "type" to StatusType.TEXT.name,
+                "caption" to cleanText,
+                "backgroundPreset" to validPreset,
+                "privacyMode" to privacyMode.name,
+                "audienceUids" to audienceUids,
+                "allowedViewerIds" to allowedViewerIds.distinct().take(200),
+                "excludedViewerIds" to excludedViewerIds.distinct().take(200),
+                "reactions" to emptyMap<String, String>(),
+                "viewerIds" to listOf(uid),
+                "active" to true,
+                "archived" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "expiresAt" to expiresAt,
+            )
+            docRef.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

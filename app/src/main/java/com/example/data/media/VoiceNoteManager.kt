@@ -71,7 +71,23 @@ sealed interface VoiceExportResult {
 class VoiceNoteManager(private val context: Context) {
     companion object {
         const val MAX_RECORDING_DURATION_MS = 120_000L
-        const val MAX_VOICE_BYTES = 8L * 1024L * 1024L
+        const val MAX_VOICE_BYTES = 10L * 1024L * 1024L
+
+        fun downsampleWaveform(raw: List<Long>, targetBars: Int = 28): List<Long> {
+            val count = targetBars.coerceAtLeast(1)
+            if (raw.isEmpty()) {
+                return List(count) { 8L }
+            }
+            if (raw.size == 1 || count == 1) {
+                val single = raw.first().coerceIn(8L, 100L)
+                return List(count) { single }
+            }
+            return List(count) { idx ->
+                val scaled = idx.toFloat() * raw.lastIndex.toFloat() / (count - 1).toFloat()
+                val pos = kotlin.math.round(scaled).toInt().coerceIn(0, raw.lastIndex)
+                raw[pos].coerceIn(8L, 100L)
+            }
+        }
     }
 
     private var recorder: MediaRecorder? = null
@@ -242,7 +258,7 @@ class VoiceNoteManager(private val context: Context) {
                     val raw = recorder?.maxAmplitude ?: 0
                     min(100L, (raw / 327L).coerceIn(8L, 100L))
                 } catch (_: Exception) {
-                    12L
+                    8L
                 }
                 collectedAmplitudes.add(amp)
                 _liveAmplitudes.value = collectedAmplitudes.takeLast(32)
@@ -440,7 +456,7 @@ class VoiceNoteManager(private val context: Context) {
 
         downloadJob = scope.launch(Dispatchers.Main) {
             try {
-                val audioFile = resolveAudioFile(
+                val (audioFile, resolveError) = resolveAudioFileWithError(
                     messageId = messageId,
                     mediaUrl = mediaUrl,
                     base64 = base64,
@@ -454,7 +470,7 @@ class VoiceNoteManager(private val context: Context) {
                         title = title,
                         chatId = chatId,
                         isLoading = false,
-                        errorMessage = "تعذر العثور على الملف الصوتي",
+                        errorMessage = resolveError ?: "تعذر تنزيل المقطع الصوتي • انقر للمحاولة مجدداً",
                     )
                     return@launch
                 }
@@ -556,11 +572,25 @@ class VoiceNoteManager(private val context: Context) {
         base64: String?,
         storagePath: String? = null,
         localFilePath: String? = null,
-    ): File? = withContext(Dispatchers.IO) {
+    ): File? = resolveAudioFileWithError(
+        messageId = messageId,
+        mediaUrl = mediaUrl,
+        base64 = base64,
+        storagePath = storagePath,
+        localFilePath = localFilePath,
+    ).first
+
+    private suspend fun resolveAudioFileWithError(
+        messageId: String,
+        mediaUrl: String?,
+        base64: String?,
+        storagePath: String? = null,
+        localFilePath: String? = null,
+    ): Pair<File?, String?> = withContext(Dispatchers.IO) {
         if (!localFilePath.isNullOrBlank()) {
             val local = File(localFilePath)
             if (local.exists() && local.length() > 0L) {
-                return@withContext local
+                return@withContext local to null
             }
         }
 
@@ -571,11 +601,13 @@ class VoiceNoteManager(private val context: Context) {
         }
         val cached = File(cacheDir, "$safeKey.m4a")
         if (cached.exists() && cached.length() > 0L) {
-            return@withContext cached
+            return@withContext cached to null
         }
 
+        var lastError: String? = null
+
         if (!mediaUrl.isNullOrBlank()) {
-            val downloaded = runCatching {
+            val urlAttempt = runCatching {
                 val temp = File(cacheDir, "$safeKey.tmp")
                 if (mediaUrl.contains("firebasestorage.googleapis.com") || mediaUrl.startsWith("gs://")) {
                     FirebaseStorage.getInstance().getReferenceFromUrl(mediaUrl).getFile(temp).await()
@@ -592,12 +624,13 @@ class VoiceNoteManager(private val context: Context) {
                     temp.delete()
                     null
                 }
-            }.getOrNull()
-            if (downloaded != null) return@withContext downloaded
+            }
+            urlAttempt.getOrNull()?.let { return@withContext it to null }
+            lastError = urlAttempt.exceptionOrNull()?.localizedMessage
         }
 
         if (!storagePath.isNullOrBlank()) {
-            val recovered = runCatching {
+            val storageAttempt = runCatching {
                 val temp = File(cacheDir, "$safeKey.tmp")
                 FirebaseStorage.getInstance().reference.child(storagePath).getFile(temp).await()
                 if (temp.exists() && temp.length() > 0L) {
@@ -608,19 +641,21 @@ class VoiceNoteManager(private val context: Context) {
                     temp.delete()
                     null
                 }
-            }.getOrNull()
-            if (recovered != null) return@withContext recovered
+            }
+            storageAttempt.getOrNull()?.let { return@withContext it to null }
+            lastError = storageAttempt.exceptionOrNull()?.localizedMessage ?: lastError
         }
 
         if (!base64.isNullOrBlank()) {
-            return@withContext runCatching {
+            val b64Attempt = runCatching {
                 val bytes = Base64.decode(base64, Base64.DEFAULT)
                 if (bytes.isEmpty()) return@runCatching null
                 cached.writeBytes(bytes)
                 cached
-            }.getOrNull()
+            }
+            b64Attempt.getOrNull()?.let { return@withContext it to null }
         }
-        null
+        null to (lastError ?: "تعذر العثور على الملف الصوتي")
     }
 
     private fun pruneOldVoiceCache(cacheDir: File) {
@@ -868,21 +903,6 @@ class VoiceNoteManager(private val context: Context) {
         }
     }
 
-    private fun downsampleWaveform(raw: List<Long>, targetBars: Int): List<Long> {
-        if (raw.isEmpty()) {
-            return List(targetBars) { idx -> 20L + ((idx * 17) % 55) }
-        }
-        if (raw.size <= targetBars) {
-            val padded = raw.toMutableList()
-            while (padded.size < targetBars) {
-                padded.add(16L)
-            }
-            return padded
-        }
-        val step = raw.size.toFloat() / targetBars.toFloat()
-        return List(targetBars) { idx ->
-            val pos = (idx * step).toInt().coerceIn(0, raw.lastIndex)
-            raw[pos].coerceIn(10L, 100L)
-        }
-    }
+    private fun downsampleWaveform(raw: List<Long>, targetBars: Int): List<Long> =
+        VoiceNoteManager.downsampleWaveform(raw, targetBars)
 }

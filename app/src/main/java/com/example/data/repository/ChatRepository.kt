@@ -916,6 +916,9 @@ class ChatRepository(
         if (type == MessageType.LOCATION && (locationLat == null || locationLng == null)) {
             return Result.failure(IllegalArgumentException("تعذر تحديد إحداثيات الموقع"))
         }
+        if (type == MessageType.AUDIO && !mediaBase64.isNullOrBlank()) {
+            return Result.failure(IllegalArgumentException("يُمنع حفظ البصمة الصوتية داخل Firestore؛ يجب رفعها إلى Firebase Storage"))
+        }
         if (mediaBase64 != null && mediaBase64.length > 600_000) {
             return Result.failure(IllegalArgumentException("حجم المرفق يتجاوز الحد المسموح"))
         }
@@ -1128,6 +1131,7 @@ class ChatRepository(
             !original.mediaUrl.isNullOrBlank() && original.resolvedType() in setOf(
                 MessageType.IMAGE,
                 MessageType.VIDEO,
+                MessageType.AUDIO,
                 MessageType.FILE,
             ) -> 1L
             else -> original.fileSizeBytes
@@ -1142,7 +1146,7 @@ class ChatRepository(
             senderName = senderName,
             type = original.resolvedType(),
             text = original.text,
-            mediaBase64 = original.mediaBase64,
+            mediaBase64 = if (original.resolvedType() == MessageType.AUDIO) null else original.mediaBase64,
             mediaUrl = original.mediaUrl,
             storagePath = original.storagePath,
             uploadStatus = original.uploadStatus,
@@ -1977,6 +1981,12 @@ class ChatRepository(
         if (type == MessageType.LOCATION && (locationLat == null || locationLng == null)) {
             return Result.failure(IllegalArgumentException("تعذر تحديد إحداثيات الموقع"))
         }
+        if (type == MessageType.AUDIO && !mediaBase64.isNullOrBlank()) {
+            return Result.failure(IllegalArgumentException("يُمنع حفظ البصمة الصوتية داخل Firestore؛ يجب رفعها إلى Firebase Storage"))
+        }
+        if (type == MessageType.AUDIO && localFilePath.isNullOrBlank() && mediaUrl.isNullOrBlank()) {
+            return Result.failure(IllegalArgumentException("ملف الرسالة الصوتية غير متاح؛ يرجى إعادة التسجيل"))
+        }
         if (mediaBase64 != null && mediaBase64.length > 600_000) {
             return Result.failure(IllegalArgumentException("حجم المرفق يتجاوز الحد المسموح"))
         }
@@ -2215,7 +2225,12 @@ class ChatRepository(
         val localThumbPath = item.localThumbnailPath?.takeIf { it.isNotBlank() }
         val msgType = item.resolvedType()
 
-        if (msgType == MessageType.AUDIO && resolvedMediaUrl == null && resolvedMediaBase64 == null && localPath != null) {
+        if (msgType == MessageType.AUDIO && resolvedMediaUrl == null) {
+            if (localPath == null) {
+                val missingErr = IllegalStateException("ملف الصوت المؤقت غير موجود، يرجى إعادة التسجيل")
+                markOutboxFailed(outboxRef, item.retryCount + 1, missingErr.message ?: "تعذر رفع الصوت")
+                return Result.failure(missingErr)
+            }
             val localFile = File(localPath)
             if (!localFile.exists() || localFile.length() <= 0L) {
                 val missingErr = IllegalStateException("ملف الصوت المؤقت غير موجود، يرجى إعادة التسجيل")
@@ -2224,82 +2239,68 @@ class ChatRepository(
             }
             val actualBytes = localFile.length()
             authoritativeFileSize = actualBytes
-            if (actualBytes <= 420_000L && OutboxRetryClassifier.isUploadBucketUnavailable()) {
-                val encoded = runCatching { Base64.encodeToString(localFile.readBytes(), Base64.NO_WRAP) }.getOrNull()
-                if (!encoded.isNullOrBlank() && encoded.length <= 600_000) {
-                    resolvedMediaBase64 = encoded
-                    resolvedMediaUrl = null
-                    resolvedStoragePath = null
-                } else {
-                    val cfgErr = IllegalStateException("خدمة التخزين السحابي غير مفعّلة لهذا المشروع بعد")
-                    recordRetryAttempt(outboxRef, item, cfgErr)
-                    return Result.failure(cfgErr)
+            if (actualBytes > 10L * 1024L * 1024L) {
+                val sizeErr = IllegalArgumentException("حجم الرسالة الصوتية يتجاوز الحد الأقصى المسموح به (10 MB)")
+                markOutboxFailed(outboxRef, item.retryCount + 1, sizeErr.message ?: "تجاوز حد الحجم")
+                return Result.failure(sizeErr)
+            }
+            if (OutboxRetryClassifier.isUploadBucketUnavailable()) {
+                val cfgErr = IllegalStateException("خدمة التخزين السحابي غير مفعّلة لهذا المشروع بعد؛ تعذر رفع البصمة الصوتية")
+                recordRetryAttempt(outboxRef, item, cfgErr)
+                return Result.failure(cfgErr)
+            }
+            try {
+                val path = "voice_messages/${targetChat.id}/${item.id}.m4a"
+                val ref = storage.reference.child(path)
+                val metadata = StorageMetadata.Builder()
+                    .setContentType(item.mimeType?.takeIf { it.isNotBlank() } ?: "audio/mp4")
+                    .build()
+                _uploadProgressFlow.update {
+                    it + (item.id to MediaUploadProgress(item.id, 0.05f, 0L, actualBytes, "جارٍ رفع البصمة الصوتية…"))
                 }
-            } else {
-                try {
-                    val path = "voice_messages/${targetChat.id}/${item.id}.m4a"
-                    val ref = storage.reference.child(path)
-                    val metadata = StorageMetadata.Builder()
-                        .setContentType(item.mimeType?.takeIf { it.isNotBlank() } ?: "audio/mp4")
-                        .build()
+                val uploadTask = ref.putFile(Uri.fromFile(localFile), metadata)
+                uploadTask.addOnProgressListener { snap ->
+                    val total = snap.totalByteCount.takeIf { it > 0L } ?: actualBytes
+                    val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0.05f, 0.96f)
                     _uploadProgressFlow.update {
-                        it + (item.id to MediaUploadProgress(item.id, 0.05f, 0L, actualBytes, "جارٍ رفع البصمة الصوتية…"))
-                    }
-                    val uploadTask = ref.putFile(Uri.fromFile(localFile), metadata)
-                    uploadTask.addOnProgressListener { snap ->
-                        val total = snap.totalByteCount.takeIf { it > 0L } ?: actualBytes
-                        val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0.05f, 0.96f)
-                        _uploadProgressFlow.update {
-                            it + (item.id to MediaUploadProgress(item.id, fraction, snap.bytesTransferred, total, "جارٍ رفع البصمة الصوتية…"))
-                        }
-                    }
-                    activeUploadTasks[item.id] = uploadTask
-                    try {
-                        uploadTask.await()
-                    } finally {
-                        activeUploadTasks.remove(item.id)
-                    }
-                    resolvedMediaUrl = ref.downloadUrl.await().toString()
-                    resolvedStoragePath = path
-                    resolvedUploadStatus = "UPLOADED"
-                    withTimeoutOrNull(800L) {
-                        runCatching {
-                            outboxRef.update(
-                                mapOf(
-                                    "mediaUrl" to resolvedMediaUrl,
-                                    "storagePath" to resolvedStoragePath,
-                                    "fileSizeBytes" to authoritativeFileSize,
-                                    "updatedAt" to FieldValue.serverTimestamp(),
-                                )
-                            ).await()
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    _uploadProgressFlow.update { it - item.id }
-                    if (item.id !in cancelledUploadIds) {
-                        withContext(NonCancellable) {
-                            resetOutboxToQueuedAfterCancel(outboxRef)
-                        }
-                    }
-                    throw e
-                } catch (e: Exception) {
-                    _uploadProgressFlow.update { it - item.id }
-                    OutboxRetryClassifier.recordUploadFailure(e)
-                    if (actualBytes <= 420_000L && OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(e)) {
-                        val encoded = runCatching { Base64.encodeToString(localFile.readBytes(), Base64.NO_WRAP) }.getOrNull()
-                        if (!encoded.isNullOrBlank() && encoded.length <= 600_000) {
-                            resolvedMediaBase64 = encoded
-                            resolvedMediaUrl = null
-                            resolvedStoragePath = null
-                        } else {
-                            recordRetryAttempt(outboxRef, item, e)
-                            return Result.failure(e)
-                        }
-                    } else {
-                        recordRetryAttempt(outboxRef, item, e)
-                        return Result.failure(e)
+                        it + (item.id to MediaUploadProgress(item.id, fraction, snap.bytesTransferred, total, "جارٍ رفع البصمة الصوتية…"))
                     }
                 }
+                activeUploadTasks[item.id] = uploadTask
+                try {
+                    uploadTask.await()
+                } finally {
+                    activeUploadTasks.remove(item.id)
+                }
+                resolvedMediaUrl = ref.downloadUrl.await().toString()
+                resolvedStoragePath = path
+                resolvedMediaBase64 = null
+                resolvedUploadStatus = "UPLOADED"
+                withTimeoutOrNull(800L) {
+                    runCatching {
+                        outboxRef.update(
+                            mapOf(
+                                "mediaUrl" to resolvedMediaUrl,
+                                "storagePath" to resolvedStoragePath,
+                                "fileSizeBytes" to authoritativeFileSize,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        ).await()
+                    }
+                }
+            } catch (e: CancellationException) {
+                _uploadProgressFlow.update { it - item.id }
+                if (item.id !in cancelledUploadIds) {
+                    withContext(NonCancellable) {
+                        resetOutboxToQueuedAfterCancel(outboxRef)
+                    }
+                }
+                throw e
+            } catch (e: Exception) {
+                _uploadProgressFlow.update { it - item.id }
+                OutboxRetryClassifier.recordUploadFailure(e)
+                recordRetryAttempt(outboxRef, item, e)
+                return Result.failure(e)
             }
         } else if (msgType == MessageType.FILE && resolvedMediaUrl == null && resolvedMediaBase64 == null && localPath != null) {
             val localFile = File(localPath)
@@ -2594,7 +2595,7 @@ class ChatRepository(
                 senderName = senderName,
                 type = msgType,
                 text = item.text,
-                mediaBase64 = resolvedMediaBase64,
+                mediaBase64 = if (msgType == MessageType.AUDIO) null else resolvedMediaBase64,
                 mediaUrl = resolvedMediaUrl,
                 storagePath = resolvedStoragePath,
                 uploadStatus = resolvedUploadStatus,
@@ -2650,6 +2651,16 @@ class ChatRepository(
                             runCatching {
                                 val cacheDir = File(parentCacheRoot, "media_cache").apply { mkdirs() }
                                 val dest = File(cacheDir, "msg_${item.id}.$ext")
+                                f.copyTo(dest, overwrite = true)
+                            }
+                        }
+                    } else if (msgType == MessageType.AUDIO && f.exists()) {
+                        val parentCacheRoot = f.parentFile?.parentFile
+                        if (parentCacheRoot != null && f.parentFile?.name in setOf("voice_recordings", "staged_media")) {
+                            runCatching {
+                                val cacheDir = File(parentCacheRoot, "voice_cache").apply { mkdirs() }
+                                val safeKey = item.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+                                val dest = File(cacheDir, "$safeKey.m4a")
                                 f.copyTo(dest, overwrite = true)
                             }
                         }

@@ -48,6 +48,7 @@ import com.example.data.model.RestoreMergeSummary
 import com.example.data.model.RsvpResponse
 import com.example.data.model.ScheduledMessage
 import com.example.data.model.SessionRecord
+import com.example.data.model.StatusBackgroundPreset
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
 import com.example.data.model.StoryPrivacy
@@ -2170,23 +2171,31 @@ class ChatRoomViewModel(
     }
 
     fun sendVoice(base64: String, durationMs: Long, waveform: List<Long>, ephemeral: Boolean = false) {
-        val reply = _replyingTo.value
-        clearTypingNow()
         viewModelScope.launch {
-            _isSendingMedia.value = true
-            enqueueAndDispatchOutbox(
-                type = MessageType.AUDIO,
-                text = "",
-                mediaBase64 = base64,
-                mimeType = "audio/mp4",
+            val ctx = appContext
+            if (ctx == null || base64.isBlank()) {
+                _events.emit("تعذر العثور على ملف التسجيل الصوتي؛ يرجى إعادة التسجيل")
+                return@launch
+            }
+            val stagedFile = runCatching {
+                val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+                if (bytes.isEmpty()) return@runCatching null
+                val dir = java.io.File(ctx.cacheDir, "voice_recordings").apply { mkdirs() }
+                java.io.File(dir, "voice_staged_${System.currentTimeMillis()}.m4a").apply {
+                    writeBytes(bytes)
+                }
+            }.getOrNull()
+            if (stagedFile == null || !stagedFile.exists() || stagedFile.length() <= 0L) {
+                _events.emit("تعذر تجهيز ملف البصمة الصوتية للرفع السحابي")
+                return@launch
+            }
+            sendVoiceFile(
+                localFilePath = stagedFile.absolutePath,
                 durationMs = durationMs,
                 waveform = waveform,
-                replyToId = reply?.id?.takeIf { it.isNotBlank() },
-                replyPreview = reply?.let { buildReplyPreview(it) },
+                fileSizeBytes = stagedFile.length(),
                 ephemeral = ephemeral,
-                clearReplyAndDraftOnQueue = true,
             )
-            _isSendingMedia.value = false
         }
     }
 
@@ -2558,6 +2567,38 @@ class StatusViewModel(
             emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل أرشيف القصص")))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    fun postTextStatus(
+        text: String,
+        backgroundPreset: String = StatusBackgroundPreset.EMERALD.id,
+        privacyMode: StoryPrivacy = StoryPrivacy.CONTACTS,
+        allowedViewerIds: List<String> = emptyList(),
+        excludedViewerIds: List<String> = emptyList(),
+        durationHours: Int = 24,
+        onDone: () -> Unit,
+    ) {
+        val myName = currentUserProfile.value?.displayName ?: "مستخدم وصال"
+        viewModelScope.launch {
+            _isUploadingStory.value = true
+            statusRepository.postTextStatus(
+                authorName = myName,
+                text = text,
+                backgroundPreset = backgroundPreset,
+                privacyMode = privacyMode,
+                contactIds = currentContactIds(),
+                blockedIds = currentBlockedIds(),
+                allowedViewerIds = allowedViewerIds,
+                excludedViewerIds = excludedViewerIds,
+                durationHours = durationHours,
+            ).onSuccess {
+                _events.emit("تم نشر الحالة النصية بنجاح")
+                onDone()
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "تعذر نشر الحالة النصية")
+            }
+            _isUploadingStory.value = false
+        }
+    }
 
     fun postImageStatusFile(
         imageFile: File,
@@ -3819,6 +3860,7 @@ class SettingsViewModel(
             }
             authRepository.deleteAccount(credentialManager)
                 .onSuccess {
+                    themePreferencesRepository.setAutoSignInSuppressed(true)
                     themePreferencesRepository.clearCachedAuthSession()
                 }
                 .onFailure { err ->

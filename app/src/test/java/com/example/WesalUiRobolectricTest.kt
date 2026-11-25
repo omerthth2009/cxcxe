@@ -275,9 +275,10 @@ class WesalUiRobolectricTest {
     }
 
     @Test
-    fun `stories support only photo and video types with no text story option`() {
-        assertEquals(listOf(StatusType.IMAGE, StatusType.VIDEO), StatusType.entries.toList())
-        assertEquals(StatusType.IMAGE, StatusType.fromRaw("UNKNOWN_OR_TEXT"))
+    fun `stories support text, photo, and video types and render text story viewer`() {
+        assertEquals(listOf(StatusType.TEXT, StatusType.IMAGE, StatusType.VIDEO), StatusType.entries.toList())
+        assertEquals(StatusType.TEXT, StatusType.fromRaw("TEXT"))
+        assertEquals(StatusType.IMAGE, StatusType.fromRaw("UNKNOWN_TYPE"))
         assertEquals(CallType.VIDEO, CallType.fromRaw("VIDEO"))
         assertEquals(CallStatus.ACTIVE, CallStatus.fromRaw("ACTIVE"))
         assertEquals(6, CallFilter.entries.size)
@@ -291,8 +292,9 @@ class WesalUiRobolectricTest {
                     id = "s1",
                     authorId = "u1",
                     authorName = "أحمد",
-                    type = StatusType.IMAGE.name,
-                    caption = "صورة صباحية",
+                    type = StatusType.TEXT.name,
+                    caption = "صباح الخير جميعاً",
+                    backgroundPreset = "EMERALD",
                     createdAt = Timestamp.now(),
                 )
             ),
@@ -314,16 +316,11 @@ class WesalUiRobolectricTest {
         }
 
         composeRule.onNodeWithText("أحمد").assertIsDisplayed()
-        composeRule.onNodeWithText("صورة صباحية").assertIsDisplayed()
-        assertFalse(
-            composeRule.onAllNodes(androidx.compose.ui.test.hasText("قصة نصية", substring = true))
-                .fetchSemanticsNodes()
-                .isNotEmpty()
-        )
+        composeRule.onNodeWithText("صباح الخير جميعاً").assertIsDisplayed()
     }
 
     @Test
-    fun `guest shell navigates all 5 tabs and photo video story sheet has no text option`() {
+    fun `guest shell navigates all 4 active tabs and opens local text status composer`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = ThemePreferencesRepository(context)
         runBlocking { prefs.saveGuestState("") }
@@ -347,19 +344,14 @@ class WesalUiRobolectricTest {
         composeRule.onNodeWithTag("topbar_search_collapse_button").performClick()
 
         composeRule.onNodeWithTag("tab_status").performClick()
-        composeRule.onNodeWithText("نشر حالة صورة أو فيديو").assertIsDisplayed()
-        composeRule.onNodeWithText("نشر حالة صورة أو فيديو").performClick()
-        composeRule.onNodeWithText("صورة").assertIsDisplayed()
-        composeRule.onNodeWithText("فيديو").assertIsDisplayed()
-        assertFalse(
-            composeRule.onAllNodes(androidx.compose.ui.test.hasText("قصة نصية", substring = true))
-                .fetchSemanticsNodes()
-                .isNotEmpty()
-        )
+        composeRule.onNodeWithText("نشر حالة نصية").assertIsDisplayed()
+        composeRule.onNodeWithText("نشر حالة نصية").performClick()
+        composeRule.onNodeWithText("حالة نصية محلية جديدة").assertIsDisplayed()
+        composeRule.onNodeWithText("إلغاء").performClick()
 
         composeRule.onNodeWithTag("tab_communities").performClick()
         composeRule.onNodeWithText("المجتمعات والقنوات").assertIsDisplayed()
-        composeRule.onNodeWithTag("tab_calls").performClick()
+        composeRule.onNodeWithTag("tab_calls").assertDoesNotExist()
         composeRule.onNodeWithTag("tab_settings").performClick()
         composeRule.onNodeWithText("ضيف وصال").assertIsDisplayed()
     }
@@ -786,7 +778,7 @@ class WesalUiRobolectricTest {
         }
 
         composeRule.onNodeWithText("مراسلة فورية").assertIsDisplayed()
-        composeRule.onNodeWithText("مكالمات HD").assertIsDisplayed()
+        composeRule.onNodeWithText("رسائل صوتية نقية").assertIsDisplayed()
         composeRule.onNodeWithText("معرّف @username").assertIsDisplayed()
         composeRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("guest_sign_in_button").performScrollTo().assertIsDisplayed().performClick()
