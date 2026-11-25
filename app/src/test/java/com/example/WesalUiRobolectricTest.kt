@@ -55,11 +55,13 @@ import com.example.data.model.DirectoryUser
 import com.example.data.model.Message
 import com.example.data.model.MessageTranslationUiState
 import com.example.data.model.MessageType
+import com.example.data.model.PresenceStatus
 import com.example.data.model.PrivateUser
 import com.example.data.model.ProfileBadgePreset
 import com.example.data.model.ProfileThemePreset
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
+import com.example.data.model.UiState
 import com.example.data.model.UsernameAvailability
 import com.example.data.model.UsernameLookupState
 import com.example.data.model.VoiceTranscriptUiState
@@ -77,16 +79,22 @@ import com.example.ui.components.WesalConversationHeader
 import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.WesalSubScreenTopBar
+import com.example.ui.components.formatTimeShort
+import com.example.ui.screens.ChatScreenContent
 import com.example.ui.screens.CloudBackupProgressBanner
 import com.example.ui.screens.CloudBackupRecordCard
 import com.example.ui.screens.GuestAppShell
 import com.example.ui.screens.RestoreBackupConfirmDialog
 import com.example.ui.screens.ScheduleMessageDialog
 import com.example.ui.screens.StatusStoryViewerDialog
+import com.example.ui.screens.UserProfileContent
 import com.example.ui.screens.UsernameLookupResultPanel
 import com.example.ui.theme.WesalTheme
 import com.example.ui.viewmodel.CallFilter
+import com.example.ui.viewmodel.ChatSendState
+import com.example.ui.viewmodel.UserProfileSaveState
 import com.google.firebase.Timestamp
+import java.util.Date
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -992,6 +1000,261 @@ class WesalUiRobolectricTest {
         assertTrue(confirmedMerge)
         assertFalse(dismissedBanner)
     }
+
+    @Test
+    fun `userProfileContent displays avatar, display name, and status and saves edits`() {
+        var savedName = ""
+        var savedStatus = ""
+        var savedPresence: PresenceStatus? = null
+        var savedCustomStatus = ""
+        var savedClearAvatar = false
+
+        val sampleUser = PrivateUser(
+            uid = "uid_profile_1",
+            displayName = "نور الهدى",
+            username = "noor_huda",
+            normalizedUsername = "noor_huda",
+            about = "متصلة دائماً",
+            photoUrl = "https://firebasestorage.googleapis.com/v0/b/demo/o/avatars%2Fuid_profile_1%2Favatar.jpg",
+            presenceStatus = PresenceStatus.AVAILABLE.name,
+            customStatusText = "في المكتب",
+            profileBadge = ProfileBadgePreset.VERIFIED_CHECK.name,
+            avatarFrame = AvatarFramePreset.AURORA_PRISM.name,
+        )
+
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    UserProfileContent(
+                        profileState = UiState.Success(sampleUser),
+                        saveState = UserProfileSaveState.Idle,
+                        onBack = {},
+                        onSaveProfile = { name, statusBio, presence, customStatus, _, clearAvatar, onSaved ->
+                            savedName = name
+                            savedStatus = statusBio
+                            savedPresence = presence
+                            savedCustomStatus = customStatus
+                            savedClearAvatar = clearAvatar
+                            onSaved()
+                        },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("user_profile_hero_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("user_profile_avatar_preview").assertIsDisplayed()
+        composeRule.onNodeWithTag("user_profile_display_name_text").assertIsDisplayed()
+        composeRule.onNodeWithText("@noor_huda").assertIsDisplayed()
+        composeRule.onNodeWithTag("user_profile_status_bio_text").assertIsDisplayed()
+
+        // Blank display name disables Save and displays validation error
+        composeRule.onNodeWithTag("user_profile_display_name_input").performScrollTo().performTextClearance()
+        composeRule.onNodeWithText("الاسم الظاهر مطلوب").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("user_profile_save_button").performScrollTo().assertIsNotEnabled()
+
+        // Update display name, status bio, presence, custom note, and remove avatar
+        composeRule.onNodeWithTag("user_profile_display_name_input").performScrollTo().performTextInput("نور العلي")
+        composeRule.onNodeWithTag("user_profile_status_input").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("user_profile_status_input").performScrollTo().performTextInput("أعمل على تطبيق جديد")
+        composeRule.onNodeWithTag("user_profile_presence_BUSY").performScrollTo().performClick()
+        composeRule.onNodeWithTag("user_profile_custom_status_input").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("user_profile_custom_status_input").performScrollTo().performTextInput("اجتماع حتى 4")
+        composeRule.onNodeWithTag("user_profile_remove_avatar_button").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("user_profile_save_button").performScrollTo().assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("نور العلي", savedName)
+        assertEquals("أعمل على تطبيق جديد", savedStatus)
+        assertEquals(PresenceStatus.BUSY, savedPresence)
+        assertEquals("اجتماع حتى 4", savedCustomStatus)
+        assertTrue(savedClearAvatar)
+    }
+
+    @Test
+    fun `userProfileContent shows live Firebase Storage upload progress, success, and error states`() {
+        var saveState by mutableStateOf<UserProfileSaveState>(UserProfileSaveState.UploadingAvatar(0.6f))
+        val sampleUser = PrivateUser(
+            uid = "uid_profile_2",
+            displayName = "طارق",
+            username = "tariq_dev",
+            normalizedUsername = "tariq_dev",
+            about = "متاح على وصال",
+        )
+
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    UserProfileContent(
+                        profileState = UiState.Success(sampleUser),
+                        saveState = saveState,
+                        onBack = {},
+                        onSaveProfile = { _, _, _, _, _, _, _ -> },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("user_profile_upload_progress_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("جارٍ رفع الصورة إلى Firebase Storage (60%)…").assertIsDisplayed()
+        composeRule.onNodeWithTag("user_profile_save_button").performScrollTo().assertIsNotEnabled()
+
+        saveState = UserProfileSaveState.Success("تم تحديث الملف الشخصي وحفظه بنجاح")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("user_profile_success_banner").performScrollTo().assertIsDisplayed()
+
+        saveState = UserProfileSaveState.Error("تعذر رفع الصورة إلى Firebase Storage")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("user_profile_error_banner").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `chatScreenContent renders real-time text messages with timestamps and sends new messages`() {
+        val ts1 = Timestamp(Date(1730000000000L))
+        val ts2 = Timestamp(Date(1730000120000L))
+        val chat = Chat(
+            id = "chat_rt_1",
+            type = ChatType.DIRECT.name,
+            participantIds = listOf("u_me", "u_peer"),
+            participantNames = mapOf("u_me" to "أنا", "u_peer" to "ليلى"),
+        )
+        val peer = DirectoryUser(
+            uid = "u_peer",
+            displayName = "ليلى أحمد",
+            online = true,
+            showOnlineStatus = true,
+        )
+        var messages by mutableStateOf(
+            listOf(
+                Message(
+                    id = "m1",
+                    chatId = "chat_rt_1",
+                    senderId = "u_peer",
+                    senderName = "ليلى أحمد",
+                    type = MessageType.TEXT.name,
+                    text = "أهلاً بك في وصال!",
+                    createdAt = ts1,
+                    deliveredTo = listOf("u_me"),
+                ),
+                Message(
+                    id = "m2",
+                    chatId = "chat_rt_1",
+                    senderId = "u_me",
+                    senderName = "أنا",
+                    type = MessageType.TEXT.name,
+                    text = "مرحباً ليلى، كيف حالك؟",
+                    createdAt = ts2,
+                    deliveredTo = listOf("u_peer"),
+                    readBy = listOf("u_peer"),
+                ),
+            ),
+        )
+        val sentTexts = mutableListOf<String>()
+        var draftObserved = ""
+
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    ChatScreenContent(
+                        currentUserId = "u_me",
+                        chatState = UiState.Success(chat),
+                        messagesState = UiState.Success(messages),
+                        peerUser = peer,
+                        onBack = {},
+                        onDraftChanged = { draftObserved = it },
+                        onSendMessage = { text, onSent ->
+                            sentTexts += text
+                            messages = messages + Message(
+                                id = "m3",
+                                chatId = "chat_rt_1",
+                                senderId = "u_me",
+                                senderName = "أنا",
+                                type = MessageType.TEXT.name,
+                                text = text,
+                                createdAt = Timestamp.now(),
+                            )
+                            onSent()
+                        },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("chat_screen_title").assertIsDisplayed()
+        composeRule.onNodeWithText("ليلى أحمد").assertIsDisplayed()
+        composeRule.onNodeWithText("متصل الآن").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_screen_message_m1").assertIsDisplayed()
+        composeRule.onNodeWithText("أهلاً بك في وصال!").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_screen_time_m1").assertIsDisplayed()
+        composeRule.onNodeWithText(formatTimeShort(ts1)).assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_screen_message_m2").assertIsDisplayed()
+        composeRule.onNodeWithText("مرحباً ليلى، كيف حالك؟").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_screen_time_m2").assertIsDisplayed()
+        composeRule.onNodeWithText(formatTimeShort(ts2)).assertIsDisplayed()
+
+        // Blank draft disables send button
+        composeRule.onNodeWithTag("chat_screen_send_button").assertIsNotEnabled()
+
+        // Typing text enables send button and dispatches message
+        composeRule.onNodeWithTag("chat_screen_input").performTextInput("رسالة فورية جديدة")
+        assertEquals("رسالة فورية جديدة", draftObserved)
+        composeRule.onNodeWithTag("chat_screen_send_button").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("رسالة فورية جديدة"), sentTexts)
+        composeRule.onNodeWithTag("chat_screen_message_m3").assertIsDisplayed()
+        composeRule.onNodeWithText("رسالة فورية جديدة").assertIsDisplayed()
+    }
+
+    @Test
+    fun `chatScreenContent displays loading, empty, error, typing indicator, and send error states`() {
+        var chatState by mutableStateOf<UiState<Chat?>>(UiState.Loading)
+        var messagesState by mutableStateOf<UiState<List<Message>>>(UiState.Loading)
+        var typingNames by mutableStateOf<List<String>>(emptyList())
+        var sendState by mutableStateOf<ChatSendState>(ChatSendState.Idle)
+
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    ChatScreenContent(
+                        currentUserId = "u_me",
+                        chatState = chatState,
+                        messagesState = messagesState,
+                        typingNames = typingNames,
+                        sendState = sendState,
+                        onBack = {},
+                        onSendMessage = { _, _ -> },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("chat_screen_loading").assertIsDisplayed()
+
+        chatState = UiState.Success(
+            Chat(
+                id = "chat_rt_empty",
+                type = ChatType.DIRECT.name,
+                participantIds = listOf("u_me", "u_peer"),
+                participantNames = mapOf("u_me" to "أنا", "u_peer" to "عمر"),
+            ),
+        )
+        messagesState = UiState.Success(emptyList())
+        typingNames = listOf("عمر")
+        sendState = ChatSendState.Error("تعذر إرسال الرسالة")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("chat_screen_empty").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_screen_typing_indicator").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_screen_send_error").assertIsDisplayed()
+
+        messagesState = UiState.Error("فشل الاتصال بـ Firestore")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_screen_error").assertIsDisplayed()
+    }
 }
+
+
 
 

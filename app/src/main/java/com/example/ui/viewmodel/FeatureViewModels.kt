@@ -1,5 +1,7 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.firestore.extractRootFirestoreMessage
@@ -17,6 +19,7 @@ import com.example.data.model.ContactRequestStatus
 import com.example.data.model.DirectoryUser
 import com.example.data.model.Message
 import com.example.data.model.MessageType
+import com.example.data.model.PresenceStatus
 import com.example.data.model.PrivateUser
 import com.example.data.model.StatusItem
 import com.example.data.model.UiState
@@ -29,10 +32,12 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.firstOrNull
@@ -533,3 +538,91 @@ private data class NotificationInputs(
     val stored: List<AppNotification>,
     val profile: PrivateUser?,
 )
+
+sealed interface UserProfileSaveState {
+    data object Idle : UserProfileSaveState
+    data class UploadingAvatar(val progress: Float) : UserProfileSaveState
+    data object SavingProfile : UserProfileSaveState
+    data class Success(val message: String) : UserProfileSaveState
+    data class Error(val message: String) : UserProfileSaveState
+}
+
+class UserProfileViewModel(
+    private val authRepository: AuthRepository,
+    val currentUserId: String,
+    private val appContext: Context,
+) : ViewModel() {
+
+    private val _events = MutableSharedFlow<String>()
+    val events: SharedFlow<String> = _events.asSharedFlow()
+
+    private val _saveState = MutableStateFlow<UserProfileSaveState>(UserProfileSaveState.Idle)
+    val saveState: StateFlow<UserProfileSaveState> = _saveState.asStateFlow()
+
+    val profileState: StateFlow<UiState<PrivateUser?>> = authRepository.observePrivateProfile(currentUserId)
+        .map<PrivateUser?, UiState<PrivateUser?>> { UiState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل بيانات الملف الشخصي")))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    fun saveProfile(
+        displayName: String,
+        statusBio: String,
+        presenceStatus: PresenceStatus,
+        customStatusText: String,
+        pendingAvatarUri: Uri?,
+        clearAvatar: Boolean,
+        onSaved: () -> Unit = {},
+    ) {
+        val currentState = _saveState.value
+        if (currentState is UserProfileSaveState.UploadingAvatar || currentState is UserProfileSaveState.SavingProfile) {
+            return
+        }
+        val cleanName = displayName.trim()
+        if (cleanName.isEmpty()) {
+            _saveState.value = UserProfileSaveState.Error("يرجى إدخال الاسم الظاهر")
+            return
+        }
+        viewModelScope.launch {
+            _saveState.value = if (pendingAvatarUri != null) {
+                UserProfileSaveState.UploadingAvatar(0f)
+            } else {
+                UserProfileSaveState.SavingProfile
+            }
+            authRepository.updateUserProfileWithStorageAvatar(
+                displayName = cleanName,
+                about = statusBio,
+                presenceStatus = presenceStatus,
+                customStatusText = customStatusText,
+                newAvatarUri = pendingAvatarUri,
+                context = appContext,
+                clearAvatar = clearAvatar,
+                onUploadProgress = { progress ->
+                    _saveState.value = if (progress >= 1f) {
+                        UserProfileSaveState.SavingProfile
+                    } else {
+                        UserProfileSaveState.UploadingAvatar(progress)
+                    }
+                },
+            ).onSuccess {
+                val msg = "تم تحديث الملف الشخصي وحفظه بنجاح"
+                _saveState.value = UserProfileSaveState.Success(msg)
+                _events.emit(msg)
+                onSaved()
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "تعذر حفظ تحديثات الملف الشخصي"
+                _saveState.value = UserProfileSaveState.Error(msg)
+                _events.emit(msg)
+            }
+        }
+    }
+
+    fun resetSaveState() {
+        _saveState.value = UserProfileSaveState.Idle
+    }
+}

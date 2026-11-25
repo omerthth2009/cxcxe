@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
@@ -10,6 +11,7 @@ import com.example.data.backup.BackupPayloadCodec
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.firestore.OperationType
 import com.example.data.firestore.handleFirestoreError
+import com.example.data.media.MediaCompressor
 import com.example.data.model.AppNotification
 import com.example.data.model.AppNotificationType
 import com.example.data.model.AvatarFramePreset
@@ -49,6 +51,9 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.messaging.FirebaseMessaging
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
+import com.example.data.work.OutboxRetryClassifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
@@ -72,9 +77,17 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     awaitClose { removeAuthStateListener(listener) }
 }
 
+data class UploadedAvatarResult(
+    val downloadUrl: String,
+    val storagePath: String,
+    val previewBase64: String?,
+    val isInlineFallback: Boolean = false,
+)
+
 class AuthRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
+    private val storage: FirebaseStorage = FirebaseStorage.getInstance(),
 ) {
     constructor(context: Context) : this(
         FirestoreProvider.getInstance(context)
@@ -276,7 +289,7 @@ class AuthRepository(
                 if (obj?.email.isNullOrBlank() && safeEmail != null) {
                     updates["email"] = safeEmail
                 }
-                if (safePhoto != null) updates["photoUrl"] = safePhoto
+                if (safePhoto != null && obj?.photoUrl.isNullOrBlank()) updates["photoUrl"] = safePhoto
                 withTimeoutOrNull(2_000L) {
                     privateRef.update(updates).await()
                 }
@@ -338,7 +351,9 @@ class AuthRepository(
                         dirUpdates["searchUsername"] = existingNormalized
                     }
                 }
-                if (safePhoto != null) dirUpdates["photoUrl"] = safePhoto
+                if (safePhoto != null && existingDir.getString("photoUrl").isNullOrBlank()) {
+                    dirUpdates["photoUrl"] = safePhoto
+                }
                 withTimeoutOrNull(1_500L) {
                     dirRef.update(dirUpdates).await()
                 }
@@ -708,6 +723,174 @@ class AuthRepository(
             } else if (!photoBase64.isNullOrBlank()) {
                 dirUpdates["photoBase64"] = photoBase64.take(180_000)
             }
+            dirRef.update(dirUpdates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/${auth.currentUser?.uid}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uploadAvatarToStorage(
+        context: Context,
+        imageUri: Uri,
+        onProgress: (Float) -> Unit = {},
+    ): Result<UploadedAvatarResult> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً."))
+        val prepared = MediaCompressor.prepareAvatarForStorageUpload(context, imageUri)
+            .getOrElse { return Result.failure(it) }
+        val fallbackPreview = prepared.previewBase64?.takeIf { it.isNotBlank() }
+        if (OutboxRetryClassifier.isUploadBucketUnavailable() && fallbackPreview != null) {
+            onProgress(1f)
+            runCatching { prepared.file.delete() }
+            return Result.success(
+                UploadedAvatarResult(
+                    downloadUrl = "",
+                    storagePath = "",
+                    previewBase64 = fallbackPreview,
+                    isInlineFallback = true,
+                )
+            )
+        }
+
+        val storagePath = "avatars/$uid/avatar_${System.currentTimeMillis()}.jpg"
+        val storageRef = storage.reference.child(storagePath)
+        val metadata = StorageMetadata.Builder()
+            .setContentType(prepared.mimeType)
+            .build()
+
+        return try {
+            val uploadTask = storageRef.putFile(Uri.fromFile(prepared.file), metadata)
+            uploadTask.addOnProgressListener { snap ->
+                if (snap.totalByteCount > 0L) {
+                    onProgress((snap.bytesTransferred.toFloat() / snap.totalByteCount.toFloat()).coerceIn(0f, 0.95f))
+                }
+            }
+            uploadTask.await()
+            val downloadUrl = storageRef.downloadUrl.await().toString().trim()
+            if (downloadUrl.isBlank()) {
+                return Result.failure(IllegalStateException("تعذر الحصول على رابط الصورة المرفوعة"))
+            }
+            if (downloadUrl.length > 500) {
+                return Result.failure(IllegalStateException("رابط الصورة يتجاوز الحد المسموح به"))
+            }
+            onProgress(1f)
+            Result.success(
+                UploadedAvatarResult(
+                    downloadUrl = downloadUrl,
+                    storagePath = storagePath,
+                    previewBase64 = prepared.previewBase64,
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            OutboxRetryClassifier.recordUploadFailure(e)
+            if (OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(e) && fallbackPreview != null) {
+                Log.w("AuthRepository", "Firebase Storage unavailable for $storagePath; using compressed Firestore avatar fallback")
+                onProgress(1f)
+                Result.success(
+                    UploadedAvatarResult(
+                        downloadUrl = "",
+                        storagePath = "",
+                        previewBase64 = fallbackPreview,
+                        isInlineFallback = true,
+                    )
+                )
+            } else {
+                Log.e("AuthRepository", "Avatar upload to Firebase Storage failed at $storagePath", e)
+                Result.failure(e)
+            }
+        } finally {
+            runCatching { prepared.file.delete() }
+        }
+    }
+
+    suspend fun updateUserProfileWithStorageAvatar(
+        displayName: String,
+        about: String,
+        presenceStatus: PresenceStatus,
+        customStatusText: String = "",
+        newAvatarUri: Uri? = null,
+        context: Context? = null,
+        clearAvatar: Boolean = false,
+        onUploadProgress: (Float) -> Unit = {},
+    ): Result<Unit> {
+        val cleanName = displayName.trim().take(60)
+        if (cleanName.isEmpty()) {
+            return Result.failure(IllegalArgumentException("الاسم الظاهر لا يمكن أن يكون فارغاً"))
+        }
+        val cleanAbout = about.trim().take(140)
+        val cleanCustomStatus = customStatusText.trim().take(60)
+
+        val uploadedAvatar: UploadedAvatarResult? = if (newAvatarUri != null) {
+            if (context == null) {
+                return Result.failure(IllegalStateException("تعذر الوصول إلى سياق التطبيق لمعالجة الصورة"))
+            }
+            uploadAvatarToStorage(context, newAvatarUri, onUploadProgress)
+                .getOrElse { return Result.failure(it) }
+        } else {
+            null
+        }
+
+        return try {
+            val uid = requireUserId()
+            val userRef = db.collection("users").document(uid)
+            val dirRef = db.collection("directory").document(uid)
+            val userSnap = userRef.get().await()
+            val dirSnap = dirRef.get().await()
+            if (!userSnap.exists() || !dirSnap.exists()) {
+                auth.currentUser?.let { ensureUserProfileSynced(it) }
+            }
+
+            val showOnline = presenceStatus.showsOnlineDot
+            val userUpdates = mutableMapOf<String, Any>(
+                "displayName" to cleanName,
+                "about" to cleanAbout,
+                "presenceStatus" to presenceStatus.name,
+                "onlineStatus" to presenceStatus.name,
+                "customStatusText" to cleanCustomStatus,
+                "lastSeen" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            val dirUpdates = mutableMapOf<String, Any>(
+                "displayName" to cleanName,
+                "searchName" to cleanName.lowercase().take(60),
+                "about" to cleanAbout,
+                "presenceStatus" to presenceStatus.name,
+                "online" to showOnline,
+                "customStatusText" to cleanCustomStatus,
+                "lastSeenAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+
+            when {
+                clearAvatar -> {
+                    userUpdates["photoUrl"] = ""
+                    userUpdates["photoBase64"] = ""
+                    dirUpdates["photoUrl"] = ""
+                    dirUpdates["photoBase64"] = ""
+                }
+                uploadedAvatar != null -> {
+                    val previewB64 = uploadedAvatar.previewBase64?.take(180_000)
+                    if (uploadedAvatar.isInlineFallback || uploadedAvatar.downloadUrl.isBlank()) {
+                        userUpdates["photoUrl"] = ""
+                        dirUpdates["photoUrl"] = ""
+                    } else {
+                        userUpdates["photoUrl"] = uploadedAvatar.downloadUrl.take(500)
+                        dirUpdates["photoUrl"] = uploadedAvatar.downloadUrl.take(500)
+                    }
+                    if (!previewB64.isNullOrBlank()) {
+                        userUpdates["photoBase64"] = previewB64
+                        dirUpdates["photoBase64"] = previewB64
+                    }
+                }
+            }
+
+            userRef.update(userUpdates).await()
             dirRef.update(dirUpdates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {

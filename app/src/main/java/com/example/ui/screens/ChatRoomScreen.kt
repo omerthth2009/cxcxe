@@ -845,6 +845,7 @@ fun ChatRoomScreen(
                                 online = !isGroup && !isSavedMessages && peerDirUser?.online == true && peerDirUser.showOnlineStatus,
                                 isGroup = isGroup,
                                 isSavedMessages = isSavedMessages,
+                                photoUrl = if (!isGroup && !isSavedMessages) peerDirUser?.visiblePhotoUrl() else null,
                                 photoBase64 = if (!isGroup && !isSavedMessages) peerDirUser?.visiblePhotoBase64() else null,
                                 framePreset = if (!isGroup && !isSavedMessages) peerDirUser?.resolvedAvatarFrame() ?: AvatarFramePreset.CLASSIC else AvatarFramePreset.CLASSIC,
                             )

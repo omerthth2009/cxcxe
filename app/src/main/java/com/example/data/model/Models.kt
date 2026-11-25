@@ -576,6 +576,7 @@ data class DirectoryUser(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     fun visiblePhotoBase64(): String? = if (showPhoto) photoBase64?.takeIf { it.isNotBlank() } else null
+    fun visiblePhotoUrl(): String? = if (showPhoto) photoUrl?.takeIf { it.isNotBlank() } else null
     fun formattedUsername(): String? = username?.takeIf { it.isNotBlank() }?.let { "@$it" }
     fun resolvedPresenceStatus(): PresenceStatus = PresenceStatus.fromRaw(presenceStatus)
     fun visiblePresenceStatus(): PresenceStatus? =

@@ -19,6 +19,8 @@ import com.example.ui.screens.QrCodeUtils
 import com.example.ui.theme.AppAccentPalette
 import com.example.ui.theme.WallpaperPreset
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.storage.StorageException
+import java.io.IOException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -163,6 +165,23 @@ class WesalRobolectricTest {
                 FirebaseFirestoreException("denied", FirebaseFirestoreException.Code.PERMISSION_DENIED)
             )
         )
+
+        OutboxRetryClassifier.resetSessionUploadStateForTest()
+        val storage404 = requireNotNull(
+            StorageException.fromExceptionAndHttpCode(
+                IOException("The server has terminated the upload session"),
+                404,
+            )
+        )
+        assertFalse(OutboxRetryClassifier.isRetryableFailure(storage404))
+        assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(storage404))
+        assertEquals(
+            "خدمة التخزين السحابي غير مفعّلة لهذا المشروع بعد",
+            OutboxRetryClassifier.formatArabicFailureReason(storage404),
+        )
+        OutboxRetryClassifier.recordUploadFailure(storage404)
+        assertTrue(OutboxRetryClassifier.isUploadBucketUnavailable())
+        OutboxRetryClassifier.resetSessionUploadStateForTest()
     }
 
     @Test

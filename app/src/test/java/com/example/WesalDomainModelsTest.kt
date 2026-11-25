@@ -311,8 +311,15 @@ class WesalDomainModelsTest {
     fun `outboxRetryClassifier detects storage bucket config and auth failures cleanly`() {
         assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IllegalStateException("Storage bucket not found")))
         assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IllegalStateException("Firebase Storage HTTP 403 Permission denied")))
+        assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IllegalStateException("The server has terminated the upload session")))
         assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IllegalStateException("App Check failed")))
         assertFalse(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IOException("Connection timed out")))
+
+        OutboxRetryClassifier.resetSessionUploadStateForTest()
+        assertFalse(OutboxRetryClassifier.isUploadBucketUnavailable())
+        OutboxRetryClassifier.recordUploadFailure(IllegalStateException("Object does not exist at location"))
+        assertTrue(OutboxRetryClassifier.isUploadBucketUnavailable())
+        OutboxRetryClassifier.resetSessionUploadStateForTest()
     }
 
     @Test

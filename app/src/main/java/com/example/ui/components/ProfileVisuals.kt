@@ -472,6 +472,7 @@ fun FullscreenAvatarViewerDialog(
     colorIndex: Int = 0,
     badge: ProfileBadgePreset = ProfileBadgePreset.NONE,
     frame: AvatarFramePreset = AvatarFramePreset.CLASSIC,
+    photoUrl: String? = null,
     onDismiss: () -> Unit,
 ) {
     val glass = LocalWesalColors.current
@@ -508,6 +509,7 @@ fun FullscreenAvatarViewerDialog(
                     photoBase64 = photoBase64,
                     framePreset = frame,
                     frameGapColor = Color(0xFF0B1320),
+                    photoUrl = photoUrl,
                 )
 
                 Surface(

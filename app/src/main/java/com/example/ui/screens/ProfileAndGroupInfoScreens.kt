@@ -333,6 +333,7 @@ fun ContactProfileScreen(
                                                 size = 88.dp,
                                                 online = currentPeer?.online == true && currentPeer.showOnlineStatus,
                                                 photoBase64 = currentPeer?.visiblePhotoBase64(),
+                                                photoUrl = currentPeer?.visiblePhotoUrl(),
                                                 framePreset = peerFrame,
                                                 frameGapColor = glass.glassHigh,
                                             )
@@ -344,6 +345,7 @@ fun ContactProfileScreen(
                                             size = 94.dp,
                                             online = currentPeer?.online == true && currentPeer.showOnlineStatus,
                                             photoBase64 = currentPeer?.visiblePhotoBase64(),
+                                            photoUrl = currentPeer?.visiblePhotoUrl(),
                                             framePreset = peerFrame,
                                             frameGapColor = glass.glassHigh,
                                         )
@@ -878,6 +880,7 @@ fun ContactProfileScreen(
             displayName = displayName,
             username = peer?.username,
             photoBase64 = peer?.visiblePhotoBase64(),
+            photoUrl = peer?.visiblePhotoUrl(),
             colorIndex = peer?.avatarColorIndex?.toInt() ?: 0,
             badge = peer?.resolvedProfileBadge() ?: ProfileBadgePreset.NONE,
             frame = peer?.resolvedAvatarFrame() ?: AvatarFramePreset.CLASSIC,

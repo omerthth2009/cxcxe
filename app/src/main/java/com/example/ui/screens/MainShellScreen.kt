@@ -124,11 +124,13 @@ import com.example.ui.viewmodel.ActiveCallViewModel
 import com.example.ui.viewmodel.BookmarksAndNotificationsViewModel
 import com.example.ui.viewmodel.CallsViewModel
 import com.example.ui.viewmodel.ChatRoomViewModel
+import com.example.ui.viewmodel.ChatViewModel
 import com.example.ui.viewmodel.ContactProfileViewModel
 import com.example.ui.viewmodel.GlobalSearchViewModel
 import com.example.ui.viewmodel.HomeViewModel
 import com.example.ui.viewmodel.SettingsViewModel
 import com.example.ui.viewmodel.StatusViewModel
+import com.example.ui.viewmodel.UserProfileViewModel
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -139,6 +141,7 @@ object Routes {
     const val HOME = "home"
     const val CONTACTS = "contacts"
     const val CHAT = "chat/{chatId}?focusMessageId={focusMessageId}"
+    const val REALTIME_CHAT = "realtime_chat/{chatId}"
     const val CALL = "call/{callId}?autoAccept={autoAccept}"
     const val CONTACT_INFO = "contact/{peerId}?chatId={chatId}"
     const val GROUP_INFO = "group/{chatId}"
@@ -152,9 +155,12 @@ object Routes {
     const val NOTIFICATIONS = "notifications"
     const val QR_IDENTITY = "qr_identity"
     const val QR_SCANNER = "qr_scanner"
+    const val USER_PROFILE = "user_profile"
 
     fun chatRoute(chatId: String, focusMessageId: String = ""): String =
         if (focusMessageId.isBlank()) "chat/$chatId" else "chat/$chatId?focusMessageId=$focusMessageId"
+
+    fun realtimeChatRoute(chatId: String): String = "realtime_chat/$chatId"
 
     fun callRoute(callId: String, autoAccept: Boolean = false): String =
         "call/$callId?autoAccept=$autoAccept"
@@ -537,6 +543,9 @@ fun MainAppNavHost(
                 onOpenChat = { chatId ->
                     navController.navigate(Routes.chatRoute(chatId))
                 },
+                onOpenRealtimeChat = { chatId ->
+                    navController.navigate(Routes.realtimeChatRoute(chatId))
+                },
                 onOpenContacts = {
                     navController.navigate(Routes.CONTACTS)
                 },
@@ -578,6 +587,9 @@ fun MainAppNavHost(
                 },
                 onOpenQrScanner = {
                     navController.navigate(Routes.QR_SCANNER)
+                },
+                onOpenUserProfile = {
+                    navController.navigate(Routes.USER_PROFILE)
                 },
                 sharedVoiceManager = sharedVoiceManager,
                 externalSelectedTab = requestedHomeTab,
@@ -656,6 +668,35 @@ fun MainAppNavHost(
                 onOpenContactInfo = { peerId -> navController.navigate(Routes.contactInfoRoute(peerId, chatId)) },
                 onOpenGroupInfo = { id -> navController.navigate(Routes.groupInfoRoute(id)) },
                 sharedVoiceManager = sharedVoiceManager,
+            )
+        }
+
+        composable(
+            route = Routes.REALTIME_CHAT,
+            arguments = listOf(
+                navArgument("chatId") { type = NavType.StringType },
+            ),
+        ) { backStackEntry ->
+            val chatId = backStackEntry.arguments?.getString("chatId").orEmpty()
+            val chatVm: ChatViewModel = viewModel(
+                key = "realtime_chat_${currentUserId}_$chatId",
+                factory = viewModelFactory {
+                    initializer {
+                        ChatViewModel(
+                            chatRepository = chatRepository,
+                            authRepository = authRepository,
+                            chatId = chatId,
+                            currentUserId = currentUserId,
+                            appContext = app,
+                        )
+                    }
+                },
+            )
+            ChatScreen(
+                viewModel = chatVm,
+                onBack = { navController.popBackStack() },
+                onOpenContactInfo = { peerId -> navController.navigate(Routes.contactInfoRoute(peerId, chatId)) },
+                onOpenGroupInfo = { id -> navController.navigate(Routes.groupInfoRoute(id)) },
             )
         }
 
@@ -891,6 +932,28 @@ fun MainAppNavHost(
                 },
             )
         }
+
+        composable(Routes.USER_PROFILE) {
+            val userProfileVm: UserProfileViewModel = viewModel(
+                key = "user_profile_$currentUserId",
+                factory = viewModelFactory {
+                    initializer {
+                        UserProfileViewModel(
+                            authRepository = authRepository,
+                            currentUserId = currentUserId,
+                            appContext = app,
+                        )
+                    }
+                },
+            )
+            UserProfileScreen(
+                viewModel = userProfileVm,
+                onBack = { navController.popBackStack() },
+                onShowMessage = { msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                },
+            )
+        }
     }
 }
 
@@ -902,6 +965,7 @@ private fun HomeTabsShell(
     settingsViewModel: SettingsViewModel,
     authRepository: AuthRepository,
     onOpenChat: (String) -> Unit,
+    onOpenRealtimeChat: (String) -> Unit = {},
     onOpenContacts: () -> Unit,
     onOpenCall: (String) -> Unit,
     onAcceptCall: (String) -> Unit,
@@ -916,6 +980,7 @@ private fun HomeTabsShell(
     onOpenAboutLanguage: () -> Unit,
     onOpenQrIdentity: () -> Unit = {},
     onOpenQrScanner: () -> Unit = {},
+    onOpenUserProfile: () -> Unit = {},
     sharedVoiceManager: VoiceNoteManager? = null,
     externalSelectedTab: Int = 0,
     onExternalTabConsumed: (Int) -> Unit = {},
@@ -1147,6 +1212,7 @@ private fun HomeTabsShell(
                                     selectedTabIndex = 2
                                     createCommunityTrigger++
                                 },
+                                onOpenRealtimeChat = onOpenRealtimeChat,
                             )
                             1 -> StatusTabScreen(
                                 viewModel = statusViewModel,
@@ -1191,6 +1257,7 @@ private fun HomeTabsShell(
                                 onOpenNotifications = onOpenNotifications,
                                 onOpenQrIdentity = onOpenQrIdentity,
                                 onOpenQrScanner = onOpenQrScanner,
+                                onOpenUserProfile = onOpenUserProfile,
                                 onBack = null,
                             )
                         }

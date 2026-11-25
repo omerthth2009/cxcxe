@@ -69,6 +69,13 @@ data class CompressedMediaImage(
     val wasDownscaled: Boolean,
 )
 
+data class PreparedAvatarMedia(
+    val file: File,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val previewBase64: String?,
+)
+
 enum class StoryCropAspect(val labelAr: String, val ratio: Float?) {
     ORIGINAL("الأصلي", null),
     STORY_9_16("9:16", 9f / 16f),
@@ -317,6 +324,93 @@ object MediaCompressor {
                 return@withContext Result.failure(IllegalArgumentException("حجم الصورة الشخصية كبير جداً"))
             }
             Result.success(encoded)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun prepareAvatarForStorageUpload(
+        context: Context,
+        uri: Uri,
+    ): Result<PreparedAvatarMedia> = withContext(Dispatchers.IO) {
+        try {
+            val source = decodeScaledBitmap(context, uri)
+                ?: return@withContext Result.failure(IllegalArgumentException("تعذر قراءة الصورة المختارة"))
+
+            val maxStorageDim = 720
+            val storageScale = min(1f, maxStorageDim.toFloat() / max(source.width, source.height).coerceAtLeast(1))
+            val storageBitmap = if (storageScale < 0.99f) {
+                Bitmap.createScaledBitmap(
+                    source,
+                    max(1, (source.width * storageScale).roundToInt()),
+                    max(1, (source.height * storageScale).roundToInt()),
+                    true,
+                )
+            } else {
+                source
+            }
+
+            val avatarDir = File(context.cacheDir, "avatar_uploads").apply { mkdirs() }
+            val outFile = File(avatarDir, "avatar_${System.currentTimeMillis()}.jpg")
+            val maxStorageBytes = 4L * 1024L * 1024L
+            var quality = 90
+            var wroteOk = false
+            while (quality >= 45) {
+                outFile.outputStream().use { output ->
+                    wroteOk = storageBitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)
+                    output.flush()
+                }
+                if (wroteOk && outFile.exists() && outFile.length() in 1L..maxStorageBytes) {
+                    break
+                }
+                quality -= 10
+            }
+
+            // Build compact thumbnail Base64 (<= 175k chars) for instant offline/cache fallback
+            val thumbDim = 256
+            val thumbScale = min(1f, thumbDim.toFloat() / max(storageBitmap.width, storageBitmap.height).coerceAtLeast(1))
+            val thumbBitmap = if (thumbScale < 0.99f) {
+                Bitmap.createScaledBitmap(
+                    storageBitmap,
+                    max(1, (storageBitmap.width * thumbScale).roundToInt()),
+                    max(1, (storageBitmap.height * thumbScale).roundToInt()),
+                    true,
+                )
+            } else {
+                storageBitmap
+            }
+            val thumbStream = ByteArrayOutputStream()
+            var thumbQ = 80
+            thumbBitmap.compress(Bitmap.CompressFormat.JPEG, thumbQ, thumbStream)
+            while (thumbStream.size() > 95 * 1024 && thumbQ > 35) {
+                thumbStream.reset()
+                thumbQ -= 10
+                thumbBitmap.compress(Bitmap.CompressFormat.JPEG, thumbQ, thumbStream)
+            }
+            val thumbBase64 = Base64.encodeToString(thumbStream.toByteArray(), Base64.NO_WRAP)
+                .takeIf { it.length <= 175_000 }
+
+            if (thumbBitmap !== storageBitmap && !thumbBitmap.isRecycled) thumbBitmap.recycle()
+            if (storageBitmap !== source && !storageBitmap.isRecycled) storageBitmap.recycle()
+            if (!source.isRecycled) source.recycle()
+
+            if (!wroteOk || !outFile.exists() || outFile.length() <= 0L) {
+                runCatching { outFile.delete() }
+                return@withContext Result.failure(IllegalStateException("تعذر تجهيز الصورة الشخصية للرفع"))
+            }
+            if (outFile.length() > maxStorageBytes) {
+                runCatching { outFile.delete() }
+                return@withContext Result.failure(IllegalArgumentException("حجم الصورة يتجاوز الحد المسموح به (5 MB)"))
+            }
+
+            Result.success(
+                PreparedAvatarMedia(
+                    file = outFile,
+                    mimeType = "image/jpeg",
+                    sizeBytes = outFile.length(),
+                    previewBase64 = thumbBase64,
+                )
+            )
         } catch (e: Exception) {
             Result.failure(e)
         }

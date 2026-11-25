@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -87,6 +88,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.res.painterResource
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.media.MediaCompressor
 import com.example.data.model.AvatarFramePreset
@@ -382,6 +385,7 @@ fun WesalAvatar(
     modifier: Modifier = Modifier,
     framePreset: AvatarFramePreset = AvatarFramePreset.CLASSIC,
     frameGapColor: Color? = null,
+    photoUrl: String? = null,
 ) {
     val primaryColor = if (isSavedMessages) MaterialTheme.colorScheme.primary else AvatarPalette[abs(colorIndex) % AvatarPalette.size]
     val secondaryColor = if (isSavedMessages) MaterialTheme.colorScheme.secondary else AvatarPalette[(abs(colorIndex) + 3) % AvatarPalette.size]
@@ -459,6 +463,35 @@ fun WesalAvatar(
             contentAlignment = Alignment.Center,
         ) {
             val bmp = avatarBitmap
+            val cleanPhotoUrl = photoUrl?.trim()?.takeIf { it.isNotEmpty() }
+            val fallbackContent: @Composable () -> Unit = {
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else if (isGroup && name.isBlank()) {
+                    Icon(
+                        imageVector = Icons.Rounded.Group,
+                        contentDescription = "مجموعة",
+                        tint = Color.White,
+                        modifier = Modifier.size(size * 0.48f),
+                    )
+                } else {
+                    Text(
+                        text = initials,
+                        color = Color.White,
+                        style = when {
+                            size >= 72.dp -> MaterialTheme.typography.headlineSmall
+                            size >= 54.dp -> MaterialTheme.typography.titleLarge
+                            else -> MaterialTheme.typography.titleMedium
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
             if (isSavedMessages) {
                 Icon(
                     imageVector = Icons.Rounded.Bookmark,
@@ -466,31 +499,23 @@ fun WesalAvatar(
                     tint = Color.White,
                     modifier = Modifier.size(size * 0.48f),
                 )
-            } else if (bmp != null) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
+            } else if (cleanPhotoUrl != null) {
+                val context = LocalContext.current
+                SubcomposeAsyncImage(
+                    model = remember(cleanPhotoUrl) {
+                        ImageRequest.Builder(context)
+                            .data(cleanPhotoUrl)
+                            .crossfade(true)
+                            .build()
+                    },
                     contentDescription = name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
-                )
-            } else if (isGroup && name.isBlank()) {
-                Icon(
-                    imageVector = Icons.Rounded.Group,
-                    contentDescription = "مجموعة",
-                    tint = Color.White,
-                    modifier = Modifier.size(size * 0.48f),
+                    loading = { fallbackContent() },
+                    error = { fallbackContent() },
                 )
             } else {
-                Text(
-                    text = initials,
-                    color = Color.White,
-                    style = when {
-                        size >= 72.dp -> MaterialTheme.typography.headlineSmall
-                        size >= 54.dp -> MaterialTheme.typography.titleLarge
-                        else -> MaterialTheme.typography.titleMedium
-                    },
-                    fontWeight = FontWeight.Bold,
-                )
+                fallbackContent()
             }
         }
         if (online && !isSavedMessages) {

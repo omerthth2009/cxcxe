@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -145,6 +146,7 @@ fun SettingsTabScreen(
     onOpenNotifications: () -> Unit = {},
     onOpenQrIdentity: () -> Unit = {},
     onOpenQrScanner: () -> Unit = {},
+    onOpenUserProfile: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -294,6 +296,7 @@ fun SettingsTabScreen(
                             size = avatarSize,
                             online = true,
                             photoBase64 = user?.photoBase64,
+                            photoUrl = user?.photoUrl,
                             framePreset = heroFrame,
                             frameGapColor = glass.glassHigh,
                         )
@@ -595,6 +598,14 @@ fun SettingsTabScreen(
         }
 
         SettingsSectionHeading("الهوية والمحتوى السريع")
+
+        SettingsNavCard(
+            icon = Icons.Rounded.AccountCircle,
+            title = "الملف الشخصي",
+            subtitle = "عرض وتحديث الصورة الشخصية والاسم والحالة عبر Firebase",
+            onClick = onOpenUserProfile,
+            modifier = Modifier.testTag("open_user_profile_screen_card"),
+        )
 
         // Advanced Social Profile Appearance Shortcut
         SettingsNavCard(
@@ -981,6 +992,7 @@ fun SettingsTabScreen(
                             name = nameInput.ifBlank { "وصال" },
                             size = 64.dp,
                             photoBase64 = previewPhoto,
+                            photoUrl = if (!clearPhotoRequested && pendingPhotoBase64 == null) user?.photoUrl else null,
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(
@@ -1234,6 +1246,7 @@ fun SettingsTabScreen(
                                         name = user.displayName.ifBlank { "وصال" },
                                         size = 62.dp,
                                         photoBase64 = user.photoBase64,
+                                        photoUrl = user.photoUrl,
                                         framePreset = selectedFrame,
                                         frameGapColor = glass.surfaceTierInner,
                                     )
@@ -1457,6 +1470,7 @@ fun SettingsTabScreen(
             displayName = user.displayName.ifBlank { "مستخدم وصال" },
             username = user.username,
             photoBase64 = user.photoBase64,
+            photoUrl = user.photoUrl,
             badge = user.resolvedProfileBadge(),
             frame = user.resolvedAvatarFrame(),
             onDismiss = { showFullscreenOwnAvatar = false },
@@ -1506,13 +1520,14 @@ private fun SettingsNavCard(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     FrostedGlassSurface(
         shape = RoundedCornerShape(24.dp),
         containerColor = LocalWesalColors.current.glassHigh,
         elevation = 4.dp,
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         SettingsListRow(
             icon = icon,

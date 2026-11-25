@@ -140,24 +140,32 @@ class StatusRepository(
             var uploadedStoragePath: String? = null
             var fallbackBase64: String? = null
 
-            try {
-                val uploadTask = storageRef.putFile(Uri.fromFile(mediaFile), metadata)
-                uploadTask.addOnProgressListener { snap ->
-                    if (snap.totalByteCount > 0L) {
-                        onProgress((snap.bytesTransferred.toFloat() / snap.totalByteCount.toFloat()).coerceIn(0f, 0.95f))
-                    }
-                }
-                uploadTask.await()
-                mediaUrl = storageRef.downloadUrl.await().toString()
-                uploadedStoragePath = storagePath
-            } catch (e: CancellationException) {
-                throw e
-            } catch (storageErr: Exception) {
-                if (type == StatusType.IMAGE && OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(storageErr)) {
-                    fallbackBase64 = MediaCompressor.compressImageFileToBoundedBase64(mediaFile)
-                }
+            if (type == StatusType.IMAGE && OutboxRetryClassifier.isUploadBucketUnavailable()) {
+                fallbackBase64 = MediaCompressor.compressImageFileToBoundedBase64(mediaFile)
                 if (fallbackBase64.isNullOrBlank()) {
-                    throw storageErr
+                    throw IllegalStateException("تعذر ضغط الصورة لحفظ الحالة")
+                }
+            } else {
+                try {
+                    val uploadTask = storageRef.putFile(Uri.fromFile(mediaFile), metadata)
+                    uploadTask.addOnProgressListener { snap ->
+                        if (snap.totalByteCount > 0L) {
+                            onProgress((snap.bytesTransferred.toFloat() / snap.totalByteCount.toFloat()).coerceIn(0f, 0.95f))
+                        }
+                    }
+                    uploadTask.await()
+                    mediaUrl = storageRef.downloadUrl.await().toString()
+                    uploadedStoragePath = storagePath
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (storageErr: Exception) {
+                    OutboxRetryClassifier.recordUploadFailure(storageErr)
+                    if (type == StatusType.IMAGE && OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(storageErr)) {
+                        fallbackBase64 = MediaCompressor.compressImageFileToBoundedBase64(mediaFile)
+                    }
+                    if (fallbackBase64.isNullOrBlank()) {
+                        throw storageErr
+                    }
                 }
             }
             onProgress(1f)

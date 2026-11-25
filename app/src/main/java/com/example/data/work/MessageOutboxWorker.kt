@@ -33,6 +33,38 @@ data class OutboxProcessingResult(
 )
 
 object OutboxRetryClassifier {
+    @Volatile
+    private var uploadBucketUnavailableInSession: Boolean = false
+
+    fun isUploadBucketUnavailable(): Boolean = uploadBucketUnavailableInSession
+
+    fun resetSessionUploadStateForTest() {
+        uploadBucketUnavailableInSession = false
+    }
+
+    fun recordUploadFailure(error: Throwable) {
+        val storageException = generateSequence(error) { it.cause }
+            .filterIsInstance<StorageException>()
+            .firstOrNull()
+        if (storageException != null) {
+            if (storageException.errorCode in setOf(
+                    StorageException.ERROR_BUCKET_NOT_FOUND,
+                    StorageException.ERROR_PROJECT_NOT_FOUND,
+                    StorageException.ERROR_OBJECT_NOT_FOUND,
+                ) || storageException.httpResultCode == 404
+            ) {
+                uploadBucketUnavailableInSession = true
+            }
+            return
+        }
+        val msg = error.message?.lowercase().orEmpty()
+        if ((msg.contains("bucket") && msg.contains("not found")) ||
+            msg.contains("object does not exist at location")
+        ) {
+            uploadBucketUnavailableInSession = true
+        }
+    }
+
     fun isRetryableFailure(error: Throwable): Boolean {
         if (error is CancellationException) return true
         val firestoreException = generateSequence(error) { it.cause }
@@ -64,11 +96,13 @@ object OutboxRetryClassifier {
             .filterIsInstance<StorageException>()
             .firstOrNull()
         if (storageException != null) {
+            if (storageException.httpResultCode in setOf(401, 403, 404)) return false
             return when (storageException.errorCode) {
                 StorageException.ERROR_NOT_AUTHORIZED,
                 StorageException.ERROR_NOT_AUTHENTICATED,
                 StorageException.ERROR_PROJECT_NOT_FOUND,
                 StorageException.ERROR_BUCKET_NOT_FOUND,
+                StorageException.ERROR_OBJECT_NOT_FOUND,
                 StorageException.ERROR_QUOTA_EXCEEDED -> false
                 else -> true
             }
@@ -89,16 +123,18 @@ object OutboxRetryClassifier {
             return storageException.errorCode in setOf(
                 StorageException.ERROR_BUCKET_NOT_FOUND,
                 StorageException.ERROR_PROJECT_NOT_FOUND,
+                StorageException.ERROR_OBJECT_NOT_FOUND,
                 StorageException.ERROR_NOT_AUTHORIZED,
                 StorageException.ERROR_NOT_AUTHENTICATED,
                 StorageException.ERROR_QUOTA_EXCEEDED,
             ) || storageException.httpResultCode in setOf(401, 403, 404)
         }
         val msg = error.message?.lowercase().orEmpty()
-        return msg.contains("bucket") && msg.contains("not found") ||
+        return (msg.contains("bucket") && msg.contains("not found")) ||
             msg.contains("does not exist") ||
+            msg.contains("terminated the upload session") ||
             msg.contains("app check") ||
-            msg.contains("storage") && msg.contains("403")
+            (msg.contains("storage") && (msg.contains("403") || msg.contains("404")))
     }
 
     fun formatArabicFailureReason(error: Throwable): String {
@@ -121,17 +157,24 @@ object OutboxRetryClassifier {
             .filterIsInstance<StorageException>()
             .firstOrNull()
         if (storageException != null) {
-            return when (storageException.errorCode) {
-                StorageException.ERROR_BUCKET_NOT_FOUND,
-                StorageException.ERROR_PROJECT_NOT_FOUND ->
+            return when {
+                storageException.errorCode in setOf(
+                    StorageException.ERROR_BUCKET_NOT_FOUND,
+                    StorageException.ERROR_PROJECT_NOT_FOUND,
+                    StorageException.ERROR_OBJECT_NOT_FOUND,
+                ) || storageException.httpResultCode == 404 ->
                     "خدمة التخزين السحابي غير مفعّلة لهذا المشروع بعد"
-                StorageException.ERROR_NOT_AUTHORIZED,
-                StorageException.ERROR_NOT_AUTHENTICATED ->
+                storageException.errorCode in setOf(
+                    StorageException.ERROR_NOT_AUTHORIZED,
+                    StorageException.ERROR_NOT_AUTHENTICATED,
+                ) || storageException.httpResultCode in setOf(401, 403) ->
                     "لا توجد صلاحية لرفع المرفق إلى التخزين السحابي"
-                StorageException.ERROR_QUOTA_EXCEEDED ->
+                storageException.errorCode == StorageException.ERROR_QUOTA_EXCEEDED ->
                     "تم تجاوز حصة التخزين السحابي المتاحة"
-                StorageException.ERROR_RETRY_LIMIT_EXCEEDED,
-                StorageException.ERROR_CANCELED ->
+                storageException.errorCode in setOf(
+                    StorageException.ERROR_RETRY_LIMIT_EXCEEDED,
+                    StorageException.ERROR_CANCELED,
+                ) ->
                     "تعذر رفع المرفق، ستُعاد المحاولة تلقائياً"
                 else -> storageException.localizedMessage ?: "تعذر رفع المرفق إلى التخزين السحابي"
             }

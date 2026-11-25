@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.AddComment
@@ -139,6 +140,7 @@ fun ChatsTabScreen(
     onOpenContacts: () -> Unit = {},
     onOpenBookmarks: () -> Unit = {},
     onCreateGroupClick: () -> Unit = {},
+    onOpenRealtimeChat: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val chatsState by viewModel.filteredChats.collectAsStateWithLifecycle()
@@ -816,6 +818,15 @@ fun ChatsTabScreen(
                 )
 
                 ChatActionSheetRow(
+                    icon = Icons.AutoMirrored.Rounded.Chat,
+                    label = "فتح المحادثة النصية الفورية",
+                    onClick = {
+                        actionTargetChat = null
+                        onOpenRealtimeChat(targetChat.id)
+                    },
+                    modifier = Modifier.testTag("chat_action_open_realtime"),
+                )
+                ChatActionSheetRow(
                     icon = Icons.Rounded.PushPin,
                     label = if (isPinned) "إلغاء تثبيت المحادثة" else "تثبيت المحادثة في الأعلى",
                     onClick = {
@@ -939,13 +950,14 @@ private fun ChatActionSheetRow(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     FrostedGlassSurface(
         shape = RoundedCornerShape(18.dp),
         containerColor = LocalWesalColors.current.glassMedium,
         elevation = 2.dp,
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier

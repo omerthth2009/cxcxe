@@ -2224,67 +2224,81 @@ class ChatRepository(
             }
             val actualBytes = localFile.length()
             authoritativeFileSize = actualBytes
-            try {
-                val path = "voice_messages/${targetChat.id}/${item.id}.m4a"
-                val ref = storage.reference.child(path)
-                val metadata = StorageMetadata.Builder()
-                    .setContentType(item.mimeType?.takeIf { it.isNotBlank() } ?: "audio/mp4")
-                    .build()
-                _uploadProgressFlow.update {
-                    it + (item.id to MediaUploadProgress(item.id, 0.05f, 0L, actualBytes, "جارٍ رفع البصمة الصوتية…"))
+            if (actualBytes <= 420_000L && OutboxRetryClassifier.isUploadBucketUnavailable()) {
+                val encoded = runCatching { Base64.encodeToString(localFile.readBytes(), Base64.NO_WRAP) }.getOrNull()
+                if (!encoded.isNullOrBlank() && encoded.length <= 600_000) {
+                    resolvedMediaBase64 = encoded
+                    resolvedMediaUrl = null
+                    resolvedStoragePath = null
+                } else {
+                    val cfgErr = IllegalStateException("خدمة التخزين السحابي غير مفعّلة لهذا المشروع بعد")
+                    recordRetryAttempt(outboxRef, item, cfgErr)
+                    return Result.failure(cfgErr)
                 }
-                val uploadTask = ref.putFile(Uri.fromFile(localFile), metadata)
-                uploadTask.addOnProgressListener { snap ->
-                    val total = snap.totalByteCount.takeIf { it > 0L } ?: actualBytes
-                    val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0.05f, 0.96f)
-                    _uploadProgressFlow.update {
-                        it + (item.id to MediaUploadProgress(item.id, fraction, snap.bytesTransferred, total, "جارٍ رفع البصمة الصوتية…"))
-                    }
-                }
-                activeUploadTasks[item.id] = uploadTask
+            } else {
                 try {
-                    uploadTask.await()
-                } finally {
-                    activeUploadTasks.remove(item.id)
-                }
-                resolvedMediaUrl = ref.downloadUrl.await().toString()
-                resolvedStoragePath = path
-                resolvedUploadStatus = "UPLOADED"
-                withTimeoutOrNull(800L) {
-                    runCatching {
-                        outboxRef.update(
-                            mapOf(
-                                "mediaUrl" to resolvedMediaUrl,
-                                "storagePath" to resolvedStoragePath,
-                                "fileSizeBytes" to authoritativeFileSize,
-                                "updatedAt" to FieldValue.serverTimestamp(),
-                            )
-                        ).await()
+                    val path = "voice_messages/${targetChat.id}/${item.id}.m4a"
+                    val ref = storage.reference.child(path)
+                    val metadata = StorageMetadata.Builder()
+                        .setContentType(item.mimeType?.takeIf { it.isNotBlank() } ?: "audio/mp4")
+                        .build()
+                    _uploadProgressFlow.update {
+                        it + (item.id to MediaUploadProgress(item.id, 0.05f, 0L, actualBytes, "جارٍ رفع البصمة الصوتية…"))
                     }
-                }
-            } catch (e: CancellationException) {
-                _uploadProgressFlow.update { it - item.id }
-                if (item.id !in cancelledUploadIds) {
-                    withContext(NonCancellable) {
-                        resetOutboxToQueuedAfterCancel(outboxRef)
+                    val uploadTask = ref.putFile(Uri.fromFile(localFile), metadata)
+                    uploadTask.addOnProgressListener { snap ->
+                        val total = snap.totalByteCount.takeIf { it > 0L } ?: actualBytes
+                        val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0.05f, 0.96f)
+                        _uploadProgressFlow.update {
+                            it + (item.id to MediaUploadProgress(item.id, fraction, snap.bytesTransferred, total, "جارٍ رفع البصمة الصوتية…"))
+                        }
                     }
-                }
-                throw e
-            } catch (e: Exception) {
-                _uploadProgressFlow.update { it - item.id }
-                if (actualBytes <= 420_000L && OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(e)) {
-                    val encoded = runCatching { Base64.encodeToString(localFile.readBytes(), Base64.NO_WRAP) }.getOrNull()
-                    if (!encoded.isNullOrBlank() && encoded.length <= 600_000) {
-                        resolvedMediaBase64 = encoded
-                        resolvedMediaUrl = null
-                        resolvedStoragePath = null
+                    activeUploadTasks[item.id] = uploadTask
+                    try {
+                        uploadTask.await()
+                    } finally {
+                        activeUploadTasks.remove(item.id)
+                    }
+                    resolvedMediaUrl = ref.downloadUrl.await().toString()
+                    resolvedStoragePath = path
+                    resolvedUploadStatus = "UPLOADED"
+                    withTimeoutOrNull(800L) {
+                        runCatching {
+                            outboxRef.update(
+                                mapOf(
+                                    "mediaUrl" to resolvedMediaUrl,
+                                    "storagePath" to resolvedStoragePath,
+                                    "fileSizeBytes" to authoritativeFileSize,
+                                    "updatedAt" to FieldValue.serverTimestamp(),
+                                )
+                            ).await()
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    _uploadProgressFlow.update { it - item.id }
+                    if (item.id !in cancelledUploadIds) {
+                        withContext(NonCancellable) {
+                            resetOutboxToQueuedAfterCancel(outboxRef)
+                        }
+                    }
+                    throw e
+                } catch (e: Exception) {
+                    _uploadProgressFlow.update { it - item.id }
+                    OutboxRetryClassifier.recordUploadFailure(e)
+                    if (actualBytes <= 420_000L && OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(e)) {
+                        val encoded = runCatching { Base64.encodeToString(localFile.readBytes(), Base64.NO_WRAP) }.getOrNull()
+                        if (!encoded.isNullOrBlank() && encoded.length <= 600_000) {
+                            resolvedMediaBase64 = encoded
+                            resolvedMediaUrl = null
+                            resolvedStoragePath = null
+                        } else {
+                            recordRetryAttempt(outboxRef, item, e)
+                            return Result.failure(e)
+                        }
                     } else {
                         recordRetryAttempt(outboxRef, item, e)
                         return Result.failure(e)
                     }
-                } else {
-                    recordRetryAttempt(outboxRef, item, e)
-                    return Result.failure(e)
                 }
             }
         } else if (msgType == MessageType.FILE && resolvedMediaUrl == null && resolvedMediaBase64 == null && localPath != null) {
@@ -2360,6 +2374,7 @@ class ChatRepository(
                 throw e
             } catch (e: Exception) {
                 _uploadProgressFlow.update { it - item.id }
+                OutboxRetryClassifier.recordUploadFailure(e)
                 if (actualBytes <= 420_000L && OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(e)) {
                     val encoded = runCatching { Base64.encodeToString(localFile.readBytes(), Base64.NO_WRAP) }.getOrNull()
                     if (!encoded.isNullOrBlank() && encoded.length <= 600_000) {
@@ -2402,7 +2417,25 @@ class ChatRepository(
             val mediaPath = resolvedStoragePath ?: "chat_media/${targetChat.id}/${item.id}/$safeFileName"
             val thumbPath = resolvedThumbStoragePath ?: "chat_media/${targetChat.id}/${item.id}/thumb_${baseName}.jpg"
 
-            try {
+            if (OutboxRetryClassifier.isUploadBucketUnavailable() &&
+                (msgType == MessageType.IMAGE || (msgType == MessageType.VIDEO && actualBytes <= 420_000L))
+            ) {
+                val fallbackEncoded = if (msgType == MessageType.IMAGE) {
+                    MediaCompressor.compressImageFileToBoundedBase64(localFile)
+                } else {
+                    runCatching { Base64.encodeToString(localFile.readBytes(), Base64.NO_WRAP) }.getOrNull()
+                }
+                if (!fallbackEncoded.isNullOrBlank() && fallbackEncoded.length <= 600_000) {
+                    resolvedMediaBase64 = fallbackEncoded
+                    resolvedMediaUrl = null
+                    resolvedStoragePath = null
+                } else {
+                    val cfgErr = IllegalStateException("خدمة التخزين السحابي غير مفعّلة لهذا المشروع بعد")
+                    recordRetryAttempt(outboxRef, item, cfgErr)
+                    return Result.failure(cfgErr)
+                }
+            } else {
+                try {
                 // 1) Upload compact JPEG thumbnail first (if present and not yet uploaded)
                 if (resolvedThumbUrl == null && localThumbPath != null) {
                     val thumbFile = File(localThumbPath)
@@ -2530,10 +2563,17 @@ class ChatRepository(
                 throw e
             } catch (e: Exception) {
                 _uploadProgressFlow.update { it - item.id }
-                if (msgType == MessageType.IMAGE && OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(e)) {
-                    val compressedBase64 = MediaCompressor.compressImageFileToBoundedBase64(localFile)
-                    if (!compressedBase64.isNullOrBlank() && compressedBase64.length <= 600_000) {
-                        resolvedMediaBase64 = compressedBase64
+                OutboxRetryClassifier.recordUploadFailure(e)
+                if (OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(e) &&
+                    (msgType == MessageType.IMAGE || (msgType == MessageType.VIDEO && actualBytes <= 420_000L))
+                ) {
+                    val fallbackEncoded = if (msgType == MessageType.IMAGE) {
+                        MediaCompressor.compressImageFileToBoundedBase64(localFile)
+                    } else {
+                        runCatching { Base64.encodeToString(localFile.readBytes(), Base64.NO_WRAP) }.getOrNull()
+                    }
+                    if (!fallbackEncoded.isNullOrBlank() && fallbackEncoded.length <= 600_000) {
+                        resolvedMediaBase64 = fallbackEncoded
                         resolvedMediaUrl = null
                         resolvedStoragePath = null
                     } else {
@@ -2544,6 +2584,7 @@ class ChatRepository(
                     recordRetryAttempt(outboxRef, item, e)
                     return Result.failure(e)
                 }
+            }
             }
         }
 
