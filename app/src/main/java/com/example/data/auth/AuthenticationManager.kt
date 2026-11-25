@@ -25,6 +25,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -292,43 +293,51 @@ class CredentialManagerGoogleSource(
 }
 
 class AuthRepositoryProfileGateway(
-    private val authRepository: AuthRepository,
+    private val dbProvider: () -> FirebaseFirestore,
     private val firebaseAuth: FirebaseAuth = Firebase.auth,
 ) : FirestoreProfileGateway {
+    constructor(
+        authRepository: AuthRepository,
+        firebaseAuth: FirebaseAuth = Firebase.auth,
+        dbProvider: () -> FirebaseFirestore,
+    ) : this(dbProvider = dbProvider, firebaseAuth = firebaseAuth)
+
+    private fun repo(): AuthRepository = AuthRepository(dbProvider(), firebaseAuth)
+
     override fun observePrivateProfile(uid: String): Flow<PrivateUser?> =
-        authRepository.observePrivateProfile(uid)
+        repo().observePrivateProfile(uid)
 
     override suspend fun linkGoogleAccountToProfile(account: AuthenticatedAccount): Result<Unit> {
         val currentFirebaseUser = firebaseAuth.currentUser
         return if (currentFirebaseUser != null && currentFirebaseUser.uid == account.uid) {
-            authRepository.ensureUserProfileSynced(currentFirebaseUser)
+            repo().ensureUserProfileSynced(currentFirebaseUser)
         } else {
             Result.failure(IllegalStateException("تغيرت جلسة المصادقة أثناء ربط الملف الشخصي."))
         }
     }
 
     override suspend fun checkUsernameAvailability(rawUsername: String): UsernameAvailability =
-        authRepository.checkUsernameAvailability(rawUsername)
+        repo().checkUsernameAvailability(rawUsername)
 
     override suspend fun reserveOrUpdateUsername(
         rawUsername: String,
         displayName: String?,
         about: String?,
-    ): Result<String> = authRepository.reserveOrUpdateUsername(
+    ): Result<String> = repo().reserveOrUpdateUsername(
         rawUsername = rawUsername,
         displayName = displayName,
         about = about,
     )
 
     override suspend fun registerDeviceSession(sessionId: String): Result<Unit> =
-        authRepository.registerDeviceSession(sessionId)
+        repo().registerDeviceSession(sessionId)
 
     override suspend fun syncFcmToken() {
-        authRepository.syncFcmToken()
+        repo().syncFcmToken()
     }
 
     override suspend fun prepareForSignOut(uid: String) {
-        authRepository.prepareRemoteSignOut(uid)
+        repo().prepareRemoteSignOut(uid)
     }
 }
 
@@ -341,14 +350,21 @@ class AuthenticationManager(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val managerScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
+    private val onClearLocalAccountState: suspend () -> Unit = {},
 ) {
     private val signInMutex = Mutex()
     private val profileLinkMutex = Mutex()
     private val signOutMutex = Mutex()
+    private val transitionMutex = Mutex()
 
     private val operationFlags = MutableStateFlow(UiOperationFlags())
     private val profileLinkStatus = MutableStateFlow(ProfileLinkStatus())
+    private val profileObserveNonce = MutableStateFlow(0)
+    private val profileListenerError = MutableStateFlow<Pair<String, String>?>(null)
+    @Volatile
     private var lastObservedUid: String? = authGateway.currentAccount?.uid
+    @Volatile
+    private var lastClearedTransitionKey: String? = null
     private var activeSignInSessionTimestampMs: Long? = null
 
     private val _currentAccount = MutableStateFlow(authGateway.currentAccount)
@@ -360,16 +376,26 @@ class AuthenticationManager(
     private val liveAccountFlow: Flow<AuthenticatedAccount?> = authGateway.observeAuthAccount()
         .distinctUntilChanged()
 
-    private val liveProfileFlow: Flow<PrivateUser?> = liveAccountFlow
-        .map { it?.uid }
-        .distinctUntilChanged()
+    private val liveProfileFlow: Flow<PrivateUser?> = combine(
+        liveAccountFlow.map { it?.uid }.distinctUntilChanged(),
+        profileObserveNonce,
+    ) { uid, _ -> uid }
         .flatMapLatest { uid ->
             if (uid.isNullOrBlank()) {
+                profileListenerError.value = null
                 flowOf(null)
             } else {
+                profileListenerError.value = null
                 profileGateway.observePrivateProfile(uid)
+                    .map { profile ->
+                        if (profile != null) {
+                            profileListenerError.value = null
+                        }
+                        profile
+                    }
                     .catch { err ->
                         Log.w(AUTH_LOG_TAG, "Private profile listener error for $uid: ${err.message}")
+                        profileListenerError.value = uid to (err.localizedMessage ?: "تعذر قراءة الملف الشخصي من السحابة")
                         emit(null)
                     }
             }
@@ -383,6 +409,7 @@ class AuthenticationManager(
         sessionStore.autoSignInSuppressedFlow,
         operationFlags,
         profileLinkStatus,
+        profileListenerError,
     ) { values ->
         val account = values[0] as AuthenticatedAccount?
         val liveProfile = values[1] as PrivateUser?
@@ -391,6 +418,8 @@ class AuthenticationManager(
         val suppressed = values[4] as Boolean
         val flags = values[5] as UiOperationFlags
         val linkStatus = values[6] as ProfileLinkStatus
+        @Suppress("UNCHECKED_CAST")
+        val listenerErr = values[7] as Pair<String, String>?
 
         if (account == null) {
             AuthSessionState.SignedOut(
@@ -406,7 +435,8 @@ class AuthenticationManager(
             val effective = liveProfile ?: matchingCache?.toPrivateUserFallback()
             val isSyncingForUid = if (linkStatus.uid == account.uid) linkStatus.isSyncing else true
             val isLinkedForUid = linkStatus.uid == account.uid && linkStatus.isLinked
-            val syncErrForUid = if (linkStatus.uid == account.uid) linkStatus.syncError else null
+            val syncErrForUid = (if (linkStatus.uid == account.uid) linkStatus.syncError else null)
+                ?: listenerErr?.takeIf { it.first == account.uid }?.second
             val awaitingInitialProfile = liveProfile == null &&
                 (matchingCache == null || !matchingCache.hasClaimedUsername) &&
                 isSyncingForUid
@@ -439,15 +469,20 @@ class AuthenticationManager(
 
                 if (account == null) {
                     profileLinkStatus.value = ProfileLinkStatus()
+                    profileListenerError.value = null
                     if (prevUid != null) {
                         sessionStore.setAutoSignInSuppressed(true)
                         sessionStore.clearCachedAuthSession()
+                        ensureLocalStateClearedForTransition(prevUid, null)
                     }
                 } else {
+                    if (prevUid != null && prevUid != newUid) {
+                        ensureLocalStateClearedForTransition(prevUid, newUid)
+                    }
                     operationFlags.value = UiOperationFlags()
                     sessionStore.setGuestModeActive(false)
                     sessionStore.setAutoSignInSuppressed(false)
-                    linkAccountInternal(account, forceRefresh = false)
+                    linkAccountInternal(account, forceRefresh = prevUid != null && prevUid != newUid)
                 }
             }
         }
@@ -564,16 +599,20 @@ class AuthenticationManager(
 
     private suspend fun completeFirebaseGoogleExchange(idToken: String): GoogleSignInOutcome {
         val pendingSignInTimestamp = clockMillis()
+        val previousUid = authGateway.currentAccount?.uid
         activeSignInSessionTimestampMs = pendingSignInTimestamp
         val exchangeResult = withContext(ioDispatcher) {
             authGateway.signInWithGoogleIdToken(idToken)
         }
         return exchangeResult.fold(
             onSuccess = { account ->
+                if (previousUid != null && previousUid != account.uid) {
+                    ensureLocalStateClearedForTransition(previousUid, account.uid)
+                }
                 _currentAccount.value = account
                 sessionStore.setAutoSignInSuppressed(false)
                 sessionStore.setGuestModeActive(false)
-                linkAccountInternal(account, forceRefresh = false)
+                linkAccountInternal(account, forceRefresh = previousUid != null && previousUid != account.uid)
                 GoogleSignInOutcome.Success(account)
             },
             onFailure = { err ->
@@ -585,9 +624,24 @@ class AuthenticationManager(
         )
     }
 
+    private suspend fun ensureLocalStateClearedForTransition(
+        fromUid: String,
+        toUid: String?,
+    ) = transitionMutex.withLock {
+        val key = "$fromUid->${toUid.orEmpty()}"
+        if (lastClearedTransitionKey == key) return@withLock
+        lastClearedTransitionKey = key
+        withContext(NonCancellable) {
+            runCatching { onClearLocalAccountState() }
+        }
+        profileObserveNonce.value += 1
+    }
+
     suspend fun retryProfileLink(): Result<Unit> {
         val account = authGateway.currentAccount
             ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً."))
+        profileListenerError.value = null
+        profileObserveNonce.value += 1
         return linkAccountInternal(account, forceRefresh = true)
     }
 
@@ -723,7 +777,9 @@ class AuthenticationManager(
                 }
                 activeSignInSessionTimestampMs = null
                 lastObservedUid = null
+                lastClearedTransitionKey = uid?.let { "$it->" }
                 profileLinkStatus.value = ProfileLinkStatus()
+                profileListenerError.value = null
                 operationFlags.value = UiOperationFlags()
 
                 runCatching { sessionStore.setAutoSignInSuppressed(true) }
@@ -731,6 +787,7 @@ class AuthenticationManager(
                 runCatching { sessionStore.clearCachedAuthSession() }
                 runCatching { credentialSource.clearCredentialState(context) }
                 runCatching { authGateway.signOutFirebase() }
+                runCatching { onClearLocalAccountState() }
                 _currentAccount.value = null
             }
         }
@@ -747,15 +804,37 @@ class AuthenticationManager(
         }
 
         private fun createDefault(appContext: Context): AuthenticationManager {
-            val firestore = FirestoreProvider.getInstance(appContext)
             val firebaseAuth = Firebase.auth
-            val authRepo = AuthRepository(firestore, firebaseAuth)
             val prefsRepo = ThemePreferencesRepository(appContext)
             return AuthenticationManager(
                 authGateway = FirebaseAuthBackendGateway(firebaseAuth),
                 credentialSource = CredentialManagerGoogleSource(),
-                profileGateway = AuthRepositoryProfileGateway(authRepo, firebaseAuth),
+                profileGateway = AuthRepositoryProfileGateway(
+                    dbProvider = { FirestoreProvider.getInstance(appContext) },
+                    firebaseAuth = firebaseAuth,
+                ),
                 sessionStore = prefsRepo,
+                onClearLocalAccountState = {
+                    com.example.data.work.CloudBackupScheduler.cancelAll(appContext)
+                    com.example.data.work.MessageOutboxScheduler.cancelAll(appContext)
+                    com.example.data.work.ScheduledMessageScheduler.cancelAll(appContext)
+                    com.example.data.work.OutboxRetryClassifier.resetSessionUploadStateForTest()
+                    prefsRepo.clearUserSessionDataOnAccountSwitch()
+                    listOf(
+                        "voice_cache",
+                        "voice_recordings",
+                        "staged_media",
+                        "media_cache",
+                        "video_cache",
+                        "avatar_uploads",
+                        "story_uploads",
+                        "shared_files",
+                    ).forEach { dirName ->
+                        runCatching { java.io.File(appContext.cacheDir, dirName).deleteRecursively() }
+                    }
+                    runCatching { java.io.File(appContext.cacheDir, "voice_preview_temp.m4a").delete() }
+                    FirestoreProvider.resetAndClearPersistence(appContext)
+                },
             )
         }
 

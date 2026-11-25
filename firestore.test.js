@@ -2121,6 +2121,7 @@ test("Voice note durationMs <= 120000, Storage FILE uploads/forwards, outbox fil
       text: "",
       mediaUrl: `https://storage.googleapis.com/example/voice_messages/${chatId}/msg_audio_120s.m4a`,
       storagePath: `voice_messages/${chatId}/msg_audio_120s.m4a`,
+      fileSizeBytes: 24576,
       durationMs: 120000,
       readBy: [ALICE_UID],
       deleted: false,
@@ -2138,6 +2139,7 @@ test("Voice note durationMs <= 120000, Storage FILE uploads/forwards, outbox fil
       text: "",
       mediaUrl: `https://storage.googleapis.com/example/voice_messages/${chatId}/msg_audio_121s.m4a`,
       storagePath: `voice_messages/${chatId}/msg_audio_121s.m4a`,
+      fileSizeBytes: 24576,
       durationMs: 120001,
       readBy: [ALICE_UID],
       deleted: false,
@@ -2458,6 +2460,186 @@ test("Cloud backup chunks and restoredMessages enforce owner-only access, size l
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("restoredMessages").doc("dm_1__m_1").delete()
   );
+});
+
+test("Deterministic non-existent get() on chats and contact_requests returns empty without PERMISSION_DENIED, while existing docs remain isolated", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const dmId = [ALICE_UID, BOB_UID].sort().join("_");
+  const past = new Date(Date.now() - 2000);
+
+  // Non-existent deterministic DM and contact_request get() must succeed (snap.exists === false)
+  const missingChat = await assertSucceeds(aliceDb.collection("chats").doc(dmId).get());
+  assert.equal(missingChat.exists, false);
+
+  const missingReq = await assertSucceeds(aliceDb.collection("contact_requests").doc(dmId).get());
+  assert.equal(missingReq.exists, false);
+
+  // Also works for a 3rd authenticated user before the doc exists, since no membership doc exists yet
+  const missingForCharlie = await assertSucceeds(charlieDb.collection("chats").doc(dmId).get());
+  assert.equal(missingForCharlie.exists, false);
+
+  // Once Alice & Bob create the DM and contact_request, Charlie is strictly blocked from reading either
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(dmId).set({
+      type: "DIRECT",
+      title: "",
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "سارة" },
+      adminIds: [ALICE_UID, BOB_UID],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("contact_requests").doc(dmId).set({
+      fromUid: ALICE_UID,
+      fromName: "أحمد",
+      toUid: BOB_UID,
+      toName: "سارة",
+      participantIds: [ALICE_UID, BOB_UID],
+      status: "PENDING",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  const bobChatSnap = await assertSucceeds(bobDb.collection("chats").doc(dmId).get());
+  assert.equal(bobChatSnap.exists, true);
+  await assertFails(charlieDb.collection("chats").doc(dmId).get());
+  await assertFails(charlieDb.collection("contact_requests").doc(dmId).get());
+});
+
+test("Reserved usernames are strictly rejected across usernames, users, and directory; concurrent case-insensitive claims allow only one winner", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 2000);
+
+  for (const reserved of ["admin", "support", "wesal", "root", "system"]) {
+    await assertFails(
+      aliceDb.collection("usernames").doc(reserved).set({
+        uid: ALICE_UID,
+        username: reserved,
+        normalizedUsername: reserved,
+        createdAt: past,
+      })
+    );
+    await assertFails(
+      aliceDb.collection("users").doc(ALICE_UID).set({
+        uid: ALICE_UID,
+        displayName: "أحمد",
+        username: reserved,
+        normalizedUsername: reserved,
+        createdAt: past,
+        updatedAt: past,
+      })
+    );
+    await assertFails(
+      aliceDb.collection("directory").doc(ALICE_UID).set({
+        uid: ALICE_UID,
+        displayName: "أحمد",
+        username: reserved,
+        normalizedUsername: reserved,
+        searchUsername: reserved,
+        discoverable: true,
+        updatedAt: past,
+      })
+    );
+  }
+
+  // Concurrent attempt by Alice (@Ahmed_Iraq) and Bob (@ahmed_iraq) via transactions
+  const claim = async (db, uid, displayUsername) =>
+    db.runTransaction(async (tx) => {
+      const ref = db.collection("usernames").doc("ahmed_iraq");
+      const snap = await tx.get(ref);
+      if (snap.exists && snap.data().uid !== uid) {
+        throw new Error("USERNAME_TAKEN");
+      }
+      tx.set(ref, {
+        uid,
+        username: displayUsername,
+        normalizedUsername: "ahmed_iraq",
+        createdAt: past,
+      });
+    });
+
+  const results = await Promise.allSettled([
+    claim(aliceDb, ALICE_UID, "Ahmed_Iraq"),
+    claim(bobDb, BOB_UID, "ahmed_iraq"),
+  ]);
+  const fulfilled = results.filter((r) => r.status === "fulfilled");
+  const rejected = results.filter((r) => r.status === "rejected");
+  assert.equal(fulfilled.length, 1);
+  assert.equal(rejected.length, 1);
+
+  const ownerSnap = await assertSucceeds(aliceDb.collection("usernames").doc("ahmed_iraq").get());
+  const ownerUid = ownerSnap.data().uid;
+  const loserDb = ownerUid === ALICE_UID ? bobDb : aliceDb;
+  const loserUid = ownerUid === ALICE_UID ? BOB_UID : ALICE_UID;
+
+  await assertFails(
+    loserDb.collection("usernames").doc("ahmed_iraq").set({
+      uid: loserUid,
+      username: "ahmed_iraq",
+      normalizedUsername: "ahmed_iraq",
+      createdAt: past,
+    })
+  );
+  await assertFails(loserDb.collection("usernames").doc("ahmed_iraq").delete());
+});
+
+test("Participant can update single unreadCounts.<uid> entry via dot-notation when sending or reading a message", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const dmId = [ALICE_UID, BOB_UID].sort().join("_");
+  const past = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(dmId).set({
+      type: "DIRECT",
+      title: "",
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "سارة" },
+      adminIds: [ALICE_UID, BOB_UID],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Alice sends a message and updates unreadCounts.alice = 0 and unreadCounts.bob = 1
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(dmId).update({
+      lastMessageText: "مرحباً سارة",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: new Date(Date.now() - 1000),
+      [`unreadCounts.${ALICE_UID}`]: 0,
+      [`unreadCounts.${BOB_UID}`]: 1,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Bob marks the chat as read via unreadCounts.<BOB_UID> = 0
+  await assertSucceeds(
+    bobDb.collection("chats").doc(dmId).update({
+      [`unreadCounts.${BOB_UID}`]: 0,
+    })
+  );
+
+  const finalChat = await assertSucceeds(bobDb.collection("chats").doc(dmId).get());
+  assert.equal(finalChat.data().unreadCounts[BOB_UID], 0);
+  assert.equal(finalChat.data().unreadCounts[ALICE_UID], 0);
 });
 
 

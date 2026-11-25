@@ -60,6 +60,7 @@ import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AuthRepository
 import com.example.data.work.CloudBackupScheduler
 import com.example.data.work.MessageOutboxScheduler
+import com.example.data.work.ScheduledMessageScheduler
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.UsernameSetupScreen
 import com.example.ui.components.AuroraGlassBackground
@@ -321,7 +322,7 @@ private fun AppAuthGate(
                     databaseId,
                 ) {
                     value = withContext(Dispatchers.IO) {
-                        val fs = FirestoreProvider.getInstance(databaseId)
+                        val fs = FirestoreProvider.getReadyInstance(databaseId)
                         fs to AuthRepository(fs, Firebase.auth)
                     }
                 }
@@ -394,6 +395,7 @@ private fun AppAuthGate(
                                             authManager.signOut(context) {
                                                 CloudBackupScheduler.cancelAll(context.applicationContext)
                                                 MessageOutboxScheduler.cancelAll(context.applicationContext)
+                                                ScheduledMessageScheduler.cancelAll(context.applicationContext)
                                             }
                                         }
                                     }) {
@@ -435,6 +437,7 @@ private fun AppAuthGate(
                                     authManager.signOut(context) {
                                         CloudBackupScheduler.cancelAll(context.applicationContext)
                                         MessageOutboxScheduler.cancelAll(context.applicationContext)
+                                        ScheduledMessageScheduler.cancelAll(context.applicationContext)
                                     }
                                 }
                             },

@@ -2803,8 +2803,20 @@ class StatusViewModel(
         viewModelScope.launch {
             chatRepository.getOrCreateDirectChat(myName, peer)
                 .onSuccess { chatId ->
-                    val chat = chatRepository.observeChat(chatId, currentUserId).firstOrNull()
-                        ?: Chat(id = chatId, participantIds = listOf(currentUserId, authorId))
+                    val resolvedParticipants = listOf(currentUserId, authorId).distinct().sorted()
+                    val chat = chatRepository.getChatById(chatId)
+                        ?: chatRepository.observeChat(chatId, currentUserId).firstOrNull()
+                        ?: Chat(
+                            id = chatId,
+                            type = ChatType.DIRECT.name,
+                            participantIds = resolvedParticipants,
+                            participantNames = mapOf(
+                                currentUserId to myName,
+                                authorId to authorName.ifBlank { "مستخدم وصال" },
+                            ),
+                            adminIds = resolvedParticipants,
+                            unreadCounts = resolvedParticipants.associateWith { 0L },
+                        )
                     chatRepository.sendMessage(
                         chat = chat,
                         senderName = myName,
@@ -2814,6 +2826,8 @@ class StatusViewModel(
                     ).onSuccess {
                         _events.emit("تم إرسال ردك إلى $authorName")
                         onSent(chatId)
+                    }.onFailure { err ->
+                        _events.emit(err.localizedMessage ?: "تعذر إرسال الرد")
                     }
                 }
                 .onFailure { err ->
@@ -3825,11 +3839,18 @@ class SettingsViewModel(
 
     fun signOut(credentialManager: CredentialManager) {
         viewModelScope.launch {
-            appContext?.let {
-                CloudBackupScheduler.cancelAll(it)
-                MessageOutboxScheduler.cancelAll(it)
+            val ctx = appContext
+            if (ctx != null) {
+                com.example.data.auth.AuthenticationManager.getInstance(ctx).signOut(ctx) {
+                    CloudBackupScheduler.cancelAll(ctx)
+                    MessageOutboxScheduler.cancelAll(ctx)
+                    com.example.data.work.ScheduledMessageScheduler.cancelAll(ctx)
+                }
+            } else {
+                themePreferencesRepository.clearUserSessionDataOnAccountSwitch()
+                com.example.data.work.OutboxRetryClassifier.resetSessionUploadStateForTest()
+                authRepository.signOut(credentialManager, themePreferencesRepository)
             }
-            authRepository.signOut(credentialManager, themePreferencesRepository)
         }
     }
 
@@ -3857,11 +3878,14 @@ class SettingsViewModel(
             appContext?.let {
                 CloudBackupScheduler.cancelAll(it)
                 MessageOutboxScheduler.cancelAll(it)
+                com.example.data.work.ScheduledMessageScheduler.cancelAll(it)
             }
             authRepository.deleteAccount(credentialManager)
                 .onSuccess {
+                    com.example.data.work.OutboxRetryClassifier.resetSessionUploadStateForTest()
                     themePreferencesRepository.setAutoSignInSuppressed(true)
-                    themePreferencesRepository.clearCachedAuthSession()
+                    themePreferencesRepository.clearUserSessionDataOnAccountSwitch()
+                    appContext?.let { com.example.data.firestore.FirestoreProvider.resetAndClearPersistence(it) }
                 }
                 .onFailure { err ->
                     _events.emit(err.localizedMessage ?: "يرجى إعادة تسجيل الدخول ثم المحاولة لحذف الحساب")

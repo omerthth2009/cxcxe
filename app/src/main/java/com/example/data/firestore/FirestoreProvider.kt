@@ -13,6 +13,8 @@ import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.firestoreSettings
 import com.google.firebase.firestore.persistentCacheSettings
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
@@ -26,6 +28,7 @@ object FirestoreProvider {
 
     private val configuredInstances = ConcurrentHashMap<String, FirebaseFirestore>()
     private val lock = Any()
+    private val persistenceResetMutex = Mutex()
 
     fun buildPersistentSettings(): FirebaseFirestoreSettings = firestoreSettings {
         setLocalCacheSettings(
@@ -59,6 +62,69 @@ object FirestoreProvider {
             // Firestore was already started in this process; settings are immutable after first use.
             false
         }
+    }
+
+    suspend fun getReadyInstance(databaseId: String): FirebaseFirestore =
+        persistenceResetMutex.withLock {
+            getInstance(databaseId)
+        }
+
+    /**
+     * Terminates all cached FirebaseFirestore instances and clears their persistent local disk
+     * cache so signing out or switching Google accounts never leaks cached documents or pending
+     * offline mutations across accounts.
+     */
+    suspend fun resetAndClearPersistence(context: Context) = persistenceResetMutex.withLock {
+        val databaseId = runCatching {
+            context.applicationContext.getString(R.string.firestore_database_id)
+        }.getOrNull()
+        val activeInstances = synchronized(lock) {
+            val list = configuredInstances.values.toList()
+            configuredInstances.clear()
+            list
+        }
+        val targets = if (activeInstances.isNotEmpty()) {
+            activeInstances
+        } else if (!databaseId.isNullOrBlank()) {
+            listOf(FirebaseFirestore.getInstance(databaseId))
+        } else {
+            emptyList()
+        }
+        for (fs in targets) {
+            runCatching { fs.terminate().await() }
+            runCatching { fs.clearPersistence().await() }
+        }
+    }
+
+    /**
+     * Authoritative server-first document fetch. Unlike [getDocumentWithCacheFallback], this
+     * NEVER returns a non-existent snapshot from an empty local cache (which happens on fresh
+     * installs or new devices), preventing returning users from being treated as new registrations.
+     * On offline/timeout fallback, returns cached snapshot ONLY if `exists() == true`.
+     */
+    suspend fun getDocumentServerFirst(
+        docRef: DocumentReference,
+        timeoutMs: Long = 10_000L,
+    ): DocumentSnapshot? {
+        val serverSnap = try {
+            withTimeoutOrNull(timeoutMs) {
+                docRef.get(Source.SERVER).await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isOfflineOrTransient(e)) throw e
+            null
+        }
+        if (serverSnap != null) return serverSnap
+        val cached = try {
+            docRef.get(Source.CACHE).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        return cached?.takeIf { it.exists() }
     }
 
     suspend fun getDocumentWithCacheFallback(

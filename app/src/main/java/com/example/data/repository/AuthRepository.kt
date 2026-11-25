@@ -49,6 +49,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.storage.FirebaseStorage
@@ -237,14 +238,15 @@ class AuthRepository(
             val colorIdx = (abs(uid.hashCode()) % 16).toLong()
 
             val privateRef = db.collection("users").document(uid)
-            val existingPrivate = FirestoreProvider.getDocumentWithCacheFallback(privateRef, timeoutMs = 5_000L)
+            val existingPrivate = FirestoreProvider.getDocumentServerFirst(privateRef, timeoutMs = 10_000L)
             if (existingPrivate == null) {
-                return Result.failure(IllegalStateException("تعذر الوصول للخادم أو الذاكرة المحلية لتجهيز الحساب، تحقق من الاتصال بالإنترنت"))
+                return Result.failure(IllegalStateException("تعذر الوصول للخادم لتجهيز الحساب، تحقق من الاتصال بالإنترنت ثم حاول مجدداً"))
             }
             var showOnline = true
             var showPhoto = true
             var existingUsername: String? = null
             var existingNormalized: String? = null
+            var existingObj: PrivateUser? = null
 
             if (!existingPrivate.exists()) {
                 val payload = mutableMapOf<String, Any?>(
@@ -272,15 +274,15 @@ class AuthRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-                withTimeoutOrNull(2_500L) {
-                    privateRef.set(payload.filterValues { it != null }).await()
-                }
+                privateRef.set(payload.filterValues { it != null }).await()
             } else {
                 val obj = existingPrivate.toObject(PrivateUser::class.java)
+                existingObj = obj
                 showOnline = obj?.lastSeenPrivacy != "NOBODY"
                 showPhoto = obj?.profilePhotoPrivacy != "NOBODY"
                 existingUsername = obj?.username?.takeIf { it.isNotBlank() }
                 existingNormalized = obj?.normalizedUsername?.takeIf { it.isNotBlank() }
+                    ?: existingUsername?.lowercase()
                 val updates = mutableMapOf<String, Any>(
                     "onlineStatus" to if (showOnline) "ONLINE" else "OFFLINE",
                     "lastSeen" to FieldValue.serverTimestamp(),
@@ -290,22 +292,33 @@ class AuthRepository(
                     updates["email"] = safeEmail
                 }
                 if (safePhoto != null && obj?.photoUrl.isNullOrBlank()) updates["photoUrl"] = safePhoto
-                withTimeoutOrNull(2_000L) {
-                    privateRef.update(updates).await()
+                if (existingUsername != null && existingNormalized != null && obj?.normalizedUsername.isNullOrBlank()) {
+                    updates["normalizedUsername"] = existingNormalized
                 }
+                privateRef.update(updates).await()
             }
 
             val dirRef = db.collection("directory").document(uid)
-            val existingDir = FirestoreProvider.getDocumentWithCacheFallback(dirRef, timeoutMs = 2_500L)
+            val existingDir = FirestoreProvider.getDocumentServerFirst(dirRef, timeoutMs = 8_000L)
             val canAttachClaimedUsername = !existingUsername.isNullOrBlank() && !existingNormalized.isNullOrBlank()
+            val resolvedProfileName = existingObj?.displayName?.takeIf { it.isNotBlank() } ?: safeName
+            val resolvedAbout = existingObj?.about?.takeIf { it.isNotBlank() } ?: "متاح على وصال"
+            val resolvedPhotoUrl = existingObj?.photoUrl?.takeIf { it.isNotBlank() } ?: safePhoto
+            val resolvedPhotoBase64 = existingObj?.photoBase64?.takeIf { it.isNotBlank() }
+
             if (existingDir != null && !existingDir.exists()) {
                 val dirPayload = mutableMapOf<String, Any?>(
                     "uid" to uid,
-                    "displayName" to safeName,
-                    "searchName" to safeSearchName,
-                    "about" to "متاح على وصال",
+                    "displayName" to resolvedProfileName.take(60),
+                    "searchName" to resolvedProfileName.lowercase().take(60),
+                    "about" to resolvedAbout.take(140),
                     "avatarColorIndex" to colorIdx,
-                    "photoUrl" to safePhoto,
+                    "photoUrl" to resolvedPhotoUrl,
+                    "photoBase64" to resolvedPhotoBase64,
+                    "profileTheme" to existingObj?.profileTheme,
+                    "profileBadge" to existingObj?.profileBadge,
+                    "avatarFrame" to existingObj?.avatarFrame,
+                    "profileLinks" to existingObj?.profileLinks?.takeIf { it.isNotEmpty() },
                     "online" to showOnline,
                     "discoverable" to true,
                     "showOnlineStatus" to showOnline,
@@ -318,9 +331,7 @@ class AuthRepository(
                     dirPayload["normalizedUsername"] = existingNormalized
                     dirPayload["searchUsername"] = existingNormalized
                 }
-                withTimeoutOrNull(2_000L) {
-                    dirRef.set(dirPayload.filterValues { it != null }).await()
-                }
+                dirRef.set(dirPayload.filterValues { it != null }).await()
             } else if (existingDir != null) {
                 val resolvedDirName = existingDir.getString("displayName")
                     ?.takeIf { it.isNotBlank() }
@@ -351,12 +362,10 @@ class AuthRepository(
                         dirUpdates["searchUsername"] = existingNormalized
                     }
                 }
-                if (safePhoto != null && existingDir.getString("photoUrl").isNullOrBlank()) {
-                    dirUpdates["photoUrl"] = safePhoto
+                if (resolvedPhotoUrl != null && existingDir.getString("photoUrl").isNullOrBlank()) {
+                    dirUpdates["photoUrl"] = resolvedPhotoUrl
                 }
-                withTimeoutOrNull(1_500L) {
-                    dirRef.update(dirUpdates).await()
-                }
+                dirRef.update(dirUpdates).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -376,7 +385,9 @@ class AuthRepository(
         return try {
             val uid = auth.currentUser?.uid
                 ?: return UsernameAvailability.Error("يجب تسجيل الدخول بحساب Google أولاً.")
-            val snap = db.collection("usernames").document(valid.normalizedUsername).get().await()
+            val snap = db.collection("usernames").document(valid.normalizedUsername)
+                .get(Source.SERVER)
+                .await()
             when {
                 !snap.exists() -> UsernameAvailability.Available(valid.username, valid.normalizedUsername)
                 snap.getString("uid") == uid -> UsernameAvailability.OwnCurrent(valid.username, valid.normalizedUsername)
@@ -458,9 +469,9 @@ class AuthRepository(
                             "createdAt" to FieldValue.serverTimestamp(),
                         )
                     )
-                    if (oldUsernameRef != null && oldUsernameSnap != null && oldUsernameSnap.exists() && oldUsernameSnap.getString("uid") == uid) {
-                        transaction.delete(oldUsernameRef)
-                    }
+                }
+                if (oldUsernameRef != null && oldUsernameSnap != null && oldUsernameSnap.exists() && oldUsernameSnap.getString("uid") == uid) {
+                    transaction.delete(oldUsernameRef)
                 }
 
                 val effectiveName = cleanDisplayName
@@ -585,7 +596,7 @@ class AuthRepository(
             val deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}".trim().take(80)
             val platform = "Android ${Build.VERSION.RELEASE ?: "OS"}".take(40)
             val ref = db.collection("users").document(uid).collection("sessions").document(sessionId)
-            val snap = FirestoreProvider.getDocumentWithCacheFallback(ref, timeoutMs = 2_500L)
+            val snap = FirestoreProvider.getDocumentServerFirst(ref, timeoutMs = 5_000L)
                 ?: return Result.success(Unit)
             if (!snap.exists()) {
                 withTimeoutOrNull(2_000L) {

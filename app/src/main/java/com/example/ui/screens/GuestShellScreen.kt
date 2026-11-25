@@ -292,17 +292,24 @@ fun GuestAppShell(
     var storyPendingDelete by remember { mutableStateOf<StatusItem?>(null) }
     var viewingGuestStory by remember { mutableStateOf(false) }
 
-    val authManager = remember(context) { AuthenticationManager.getInstance(context.applicationContext) }
+    val authManager = remember(context) {
+        runCatching { AuthenticationManager.getInstance(context.applicationContext) }.getOrNull()
+    }
     val triggerGoogleUpgrade: () -> Unit = {
-        scope.launch {
-            when (val outcome = authManager.signInWithGoogle(context)) {
-                is GoogleSignInOutcome.Success -> onGoogleSignInSuccess()
-                GoogleSignInOutcome.Cancelled -> Unit
-                GoogleSignInOutcome.NoCredentialAvailable -> {
-                    snackbarHostState.showSnackbar("لم يتم العثور على حساب Google جاهز على هذا الجهاز")
-                }
-                is GoogleSignInOutcome.Failure -> {
-                    snackbarHostState.showSnackbar(outcome.message)
+        val manager = authManager
+        if (manager == null) {
+            onExitGuest()
+        } else {
+            scope.launch {
+                when (val outcome = manager.signInWithGoogle(context)) {
+                    is GoogleSignInOutcome.Success -> onGoogleSignInSuccess()
+                    GoogleSignInOutcome.Cancelled -> Unit
+                    GoogleSignInOutcome.NoCredentialAvailable -> {
+                        snackbarHostState.showSnackbar("لم يتم العثور على حساب Google جاهز على هذا الجهاز")
+                    }
+                    is GoogleSignInOutcome.Failure -> {
+                        snackbarHostState.showSnackbar(outcome.message)
+                    }
                 }
             }
         }

@@ -218,6 +218,7 @@ class AuthenticationManagerTest {
         val registeredSessions = mutableListOf<String>()
         var fcmSyncCount = 0
         var preparedSignOutUids = mutableListOf<String>()
+        var currentActorUid: String? = null
         var nextLinkFailure: Throwable? = null
 
         private fun profileFlow(uid: String): MutableStateFlow<PrivateUser?> =
@@ -230,6 +231,7 @@ class AuthenticationManagerTest {
                 nextLinkFailure = null
                 return Result.failure(it)
             }
+            currentActorUid = account.uid
             linkedAccounts.add(account.uid)
             val flow = profileFlow(account.uid)
             if (flow.value == null) {
@@ -269,14 +271,19 @@ class AuthenticationManagerTest {
                 return Result.failure(IllegalArgumentException(res.message))
             }
             val valid = res as UsernameValidationResult.Valid
-            val activeUid = profilesByUid.entries.firstOrNull { it.value.value != null }?.key
+            val activeUid = currentActorUid
+                ?: profilesByUid.entries.firstOrNull { it.value.value != null }?.key
                 ?: return Result.failure(IllegalStateException("لا توجد جلسة نشطة"))
             val existingOwner = usernamesIndex[valid.normalizedUsername]
             if (existingOwner != null && existingOwner != activeUid) {
                 return Result.failure(IllegalStateException("اسم المستخدم محجوز"))
             }
-            usernamesIndex[valid.normalizedUsername] = activeUid
             val flow = profileFlow(activeUid)
+            val oldNorm = flow.value?.normalizedUsername
+            if (!oldNorm.isNullOrBlank() && oldNorm != valid.normalizedUsername && usernamesIndex[oldNorm] == activeUid) {
+                usernamesIndex.remove(oldNorm)
+            }
+            usernamesIndex[valid.normalizedUsername] = activeUid
             flow.value = flow.value?.copy(
                 displayName = displayName?.trim()?.takeIf { it.isNotEmpty() } ?: flow.value!!.displayName,
                 about = about?.trim() ?: flow.value!!.about,
@@ -611,4 +618,178 @@ class AuthenticationManagerTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `reinstall or new device restores permanent Google UID profile without re-asking for username`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            // Fresh DataStore simulating fresh install / secondary device with empty local cache
+            val freshDataStore = createDataStore("fresh_device_reinstall", scope)
+            val sessionStore = DataStoreSessionStore(freshDataStore)
+            val authGateway = FakeAuthBackendGateway()
+            val credSource = FakeGoogleCredentialSource().apply {
+                nextInteractiveResult = GoogleCredentialResult.Token("returning_tok")
+            }
+            val profileGateway = FakeFirestoreProfileGateway().apply {
+                profilesByUid["uid_google_returning_tok"] = MutableStateFlow(
+                    PrivateUser(
+                        id = "uid_google_returning_tok",
+                        uid = "uid_google_returning_tok",
+                        displayName = "أحمد العراقي",
+                        username = "Ahmed_Iraq",
+                        normalizedUsername = "ahmed_iraq",
+                        email = "ahmed@gmail.com",
+                    )
+                )
+                usernamesIndex["ahmed_iraq"] = "uid_google_returning_tok"
+            }
+
+            val manager = AuthenticationManager(
+                authGateway = authGateway,
+                credentialSource = credSource,
+                profileGateway = profileGateway,
+                sessionStore = sessionStore,
+                ioDispatcher = Dispatchers.IO,
+                managerScope = scope,
+            )
+
+            awaitState(manager) { it is AuthSessionState.SignedOut }
+            val outcome = manager.performInteractiveSignIn(null, "web-client-id")
+            assertTrue(outcome is GoogleSignInOutcome.Success)
+
+            val restored = awaitState(manager) {
+                it is AuthSessionState.Authenticated && it.isProfileLinked
+            } as AuthSessionState.Authenticated
+
+            assertFalse(restored.needsUsernameSetup)
+            assertEquals("Ahmed_Iraq", restored.effectiveProfile?.username)
+            assertEquals("ahmed_iraq", restored.effectiveProfile?.normalizedUsername)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `username validation rejects reserved names and rejects case-insensitive cross-account claims`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            assertTrue(UsernamePolicy.validate("@admin") is UsernameValidationResult.Invalid)
+            assertTrue(UsernamePolicy.validate("SUPPORT") is UsernameValidationResult.Invalid)
+            assertTrue(UsernamePolicy.validate("wesal") is UsernameValidationResult.Invalid)
+
+            val sessionStore = DataStoreSessionStore(createDataStore("username_uniqueness", scope))
+            val authGateway = FakeAuthBackendGateway()
+            val credSource = FakeGoogleCredentialSource()
+            val profileGateway = FakeFirestoreProfileGateway()
+
+            val manager = AuthenticationManager(
+                authGateway = authGateway,
+                credentialSource = credSource,
+                profileGateway = profileGateway,
+                sessionStore = sessionStore,
+                ioDispatcher = Dispatchers.IO,
+                managerScope = scope,
+            )
+
+            // Account A signs in and claims @Ahmed_Iraq
+            credSource.nextInteractiveResult = GoogleCredentialResult.Token("user_a")
+            assertTrue(manager.performInteractiveSignIn(null, "web-client-id") is GoogleSignInOutcome.Success)
+            awaitState(manager) { it is AuthSessionState.Authenticated && it.account.uid == "uid_google_user_a" }
+            assertTrue(manager.claimUsername("@Ahmed_Iraq").isSuccess)
+
+            // Account B signs in and tries to claim @ahmed_iraq (different casing) -> MUST fail
+            credSource.nextInteractiveResult = GoogleCredentialResult.Token("user_b")
+            assertTrue(manager.performInteractiveSignIn(null, "web-client-id") is GoogleSignInOutcome.Success)
+            awaitState(manager) { it is AuthSessionState.Authenticated && it.account.uid == "uid_google_user_b" }
+
+            val duplicateClaim = manager.claimUsername("@ahmed_iraq")
+            assertTrue(duplicateClaim.isFailure)
+            assertEquals("uid_google_user_a", profileGateway.usernamesIndex["ahmed_iraq"])
+
+            // Account A renames from @Ahmed_Iraq to @Ahmed_V2 -> releases old mapping cleanly
+            credSource.nextInteractiveResult = GoogleCredentialResult.Token("user_a")
+            assertTrue(manager.performInteractiveSignIn(null, "web-client-id") is GoogleSignInOutcome.Success)
+            awaitState(manager) { it is AuthSessionState.Authenticated && it.account.uid == "uid_google_user_a" }
+            assertTrue(manager.claimUsername("@Ahmed_V2").isSuccess)
+            assertNull(profileGateway.usernamesIndex["ahmed_iraq"])
+            assertEquals("uid_google_user_a", profileGateway.usernamesIndex["ahmed_v2"])
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `switching accounts invokes local teardown once and isolates DataStore session completely`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val sessionStore = DataStoreSessionStore(createDataStore("account_switch_isolation", scope))
+            val authGateway = FakeAuthBackendGateway()
+            val credSource = FakeGoogleCredentialSource()
+            val profileGateway = FakeFirestoreProfileGateway().apply {
+                profilesByUid["uid_google_alpha"] = MutableStateFlow(
+                    PrivateUser(
+                        id = "uid_google_alpha",
+                        uid = "uid_google_alpha",
+                        displayName = "حساب ألف",
+                        username = "alpha_user",
+                        normalizedUsername = "alpha_user",
+                    )
+                )
+                profilesByUid["uid_google_beta"] = MutableStateFlow(
+                    PrivateUser(
+                        id = "uid_google_beta",
+                        uid = "uid_google_beta",
+                        displayName = "حساب باء",
+                        username = "beta_user",
+                        normalizedUsername = "beta_user",
+                    )
+                )
+            }
+            var clearCount = 0
+            val manager = AuthenticationManager(
+                authGateway = authGateway,
+                credentialSource = credSource,
+                profileGateway = profileGateway,
+                sessionStore = sessionStore,
+                ioDispatcher = Dispatchers.IO,
+                managerScope = scope,
+                onClearLocalAccountState = { clearCount++ },
+            )
+
+            // Sign in as Alpha
+            credSource.nextInteractiveResult = GoogleCredentialResult.Token("alpha")
+            assertTrue(manager.performInteractiveSignIn(null, "web-client-id") is GoogleSignInOutcome.Success)
+            val alphaState = awaitState(manager) {
+                it is AuthSessionState.Authenticated &&
+                    it.account.uid == "uid_google_alpha" &&
+                    it.effectiveProfile?.normalizedUsername == "alpha_user"
+            } as AuthSessionState.Authenticated
+            assertEquals("alpha_user", alphaState.effectiveProfile?.normalizedUsername)
+            assertEquals(0, clearCount)
+
+            // Direct switch to Beta clears Alpha local state once
+            credSource.nextInteractiveResult = GoogleCredentialResult.Token("beta")
+            assertTrue(manager.performInteractiveSignIn(null, "web-client-id") is GoogleSignInOutcome.Success)
+            val betaState = awaitState(manager) {
+                it is AuthSessionState.Authenticated &&
+                    it.account.uid == "uid_google_beta" &&
+                    it.effectiveProfile?.normalizedUsername == "beta_user"
+            } as AuthSessionState.Authenticated
+            assertEquals("beta_user", betaState.effectiveProfile?.normalizedUsername)
+            assertEquals(1, clearCount)
+
+            val cached = withTimeout(5_000L) {
+                sessionStore.cachedSessionFlow.first { it?.uid == "uid_google_beta" }
+            }
+            assertEquals("beta_user", cached?.normalizedUsername)
+
+            // Explicit sign-out runs teardown again
+            manager.performSignOut(null)
+            assertEquals(2, clearCount)
+            assertNull(sessionStore.cachedSessionFlow.first())
+        } finally {
+            scope.cancel()
+        }
+    }
 }
+

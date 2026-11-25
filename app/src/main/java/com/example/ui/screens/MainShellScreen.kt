@@ -197,11 +197,11 @@ fun MainAppNavHost(
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as Application
-    val db = remember(app, preloadedDb) { preloadedDb ?: FirestoreProvider.getInstance(app) }
-    val authRepository = remember(db, preloadedAuthRepo) { preloadedAuthRepo ?: AuthRepository(db) }
-    val chatRepository = remember(db) { ChatRepository(db) }
-    val statusRepository = remember(db) { StatusRepository(db) }
-    val callRepository = remember(db) { CallRepository(db) }
+    val db = remember(app, currentUserId, preloadedDb) { preloadedDb ?: FirestoreProvider.getInstance(app) }
+    val authRepository = remember(currentUserId, db, preloadedAuthRepo) { preloadedAuthRepo ?: AuthRepository(db) }
+    val chatRepository = remember(currentUserId, db) { ChatRepository(db) }
+    val statusRepository = remember(currentUserId, db) { StatusRepository(db) }
+    val callRepository = remember(currentUserId, db) { CallRepository(db) }
     val sharedVoiceManager = remember(app) { VoiceNoteManager(app) }
     DisposableEffect(sharedVoiceManager) {
         onDispose { sharedVoiceManager.release() }
@@ -449,8 +449,8 @@ fun MainAppNavHost(
         }
     }
 
-    var lastNotifiedCallId by remember { mutableStateOf("") }
-    LaunchedEffect(incomingCall?.id, notificationsEnabled, callAlertsEnabled) {
+    var lastNotifiedCallId by remember(currentUserId) { mutableStateOf("") }
+    LaunchedEffect(currentUserId, incomingCall?.id, notificationsEnabled, callAlertsEnabled) {
         if (false) {
             val ringing = incomingCall ?: return@LaunchedEffect
             if (ringing.id != lastNotifiedCallId && notificationsEnabled && callAlertsEnabled) {
@@ -467,8 +467,8 @@ fun MainAppNavHost(
         }
     }
 
-    var unreadSeeded by remember { mutableStateOf(false) }
-    val lastNotifiedChatMillis = remember { mutableStateMapOf<String, Long>() }
+    var unreadSeeded by remember(currentUserId) { mutableStateOf(false) }
+    val lastNotifiedChatMillis = remember(currentUserId) { mutableStateMapOf<String, Long>() }
     LaunchedEffect(allChats, notificationsEnabled, currentBackStackEntry) {
         if (!unreadSeeded) {
             if (allChats.isNotEmpty()) {

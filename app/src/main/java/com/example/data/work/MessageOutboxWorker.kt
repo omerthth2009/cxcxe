@@ -195,6 +195,8 @@ class MessageOutboxWorker(
 
     override suspend fun doWork(): Result {
         val uid = Firebase.auth.currentUser?.uid ?: return Result.success()
+        val expectedUid = inputData.getString(KEY_EXPECTED_UID)?.takeIf { it.isNotBlank() }
+        if (expectedUid != null && expectedUid != uid) return Result.success()
         val db = FirestoreProvider.getInstance(applicationContext)
         val chatRepository = ChatRepository(db, Firebase.auth)
 
@@ -241,6 +243,7 @@ class MessageOutboxWorker(
 
     companion object {
         const val KEY_OUTBOX_ID = "outbox_id"
+        const val KEY_EXPECTED_UID = "expected_uid"
         private const val MAX_WORKER_ATTEMPTS = 6
     }
 }
@@ -259,11 +262,12 @@ object MessageOutboxScheduler {
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
 
-        val input = if (!outboxId.isNullOrBlank()) {
-            workDataOf(MessageOutboxWorker.KEY_OUTBOX_ID to outboxId)
-        } else {
-            workDataOf()
-        }
+        val expectedUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+        val pairs = buildList {
+            if (!outboxId.isNullOrBlank()) add(MessageOutboxWorker.KEY_OUTBOX_ID to outboxId)
+            if (!expectedUid.isNullOrBlank()) add(MessageOutboxWorker.KEY_EXPECTED_UID to expectedUid)
+        }.toTypedArray()
+        val input = workDataOf(*pairs)
 
         val request = OneTimeWorkRequestBuilder<MessageOutboxWorker>()
             .setConstraints(constraints)
@@ -289,10 +293,18 @@ object MessageOutboxScheduler {
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
 
+        val expectedUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+        val input = if (!expectedUid.isNullOrBlank()) {
+            workDataOf(MessageOutboxWorker.KEY_EXPECTED_UID to expectedUid)
+        } else {
+            workDataOf()
+        }
+
         val request = OneTimeWorkRequestBuilder<MessageOutboxWorker>()
             .setInitialDelay(delayMillis.coerceAtLeast(5_000L), TimeUnit.MILLISECONDS)
             .setConstraints(constraints)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_SECONDS, TimeUnit.SECONDS)
+            .setInputData(input)
             .addTag(TAG_OUTBOX)
             .build()
 

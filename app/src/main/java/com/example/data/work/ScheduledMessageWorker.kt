@@ -8,6 +8,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.example.R
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.model.ScheduledMessage
@@ -24,6 +25,8 @@ class ScheduledMessageWorker(
 
     override suspend fun doWork(): Result {
         val uid = Firebase.auth.currentUser?.uid ?: return Result.success()
+        val expectedUid = inputData.getString(KEY_EXPECTED_UID)?.takeIf { it.isNotBlank() }
+        if (expectedUid != null && expectedUid != uid) return Result.success()
         val db = FirestoreProvider.getInstance(applicationContext)
         val chatRepository = ChatRepository(db, Firebase.auth)
 
@@ -42,6 +45,10 @@ class ScheduledMessageWorker(
             if (runAttemptCount < 4) Result.retry() else Result.failure()
         }
     }
+
+    companion object {
+        const val KEY_EXPECTED_UID = "expected_uid"
+    }
 }
 
 object ScheduledMessageScheduler {
@@ -59,9 +66,17 @@ object ScheduledMessageScheduler {
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
 
+        val expectedUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+        val input = if (!expectedUid.isNullOrBlank()) {
+            workDataOf(ScheduledMessageWorker.KEY_EXPECTED_UID to expectedUid)
+        } else {
+            workDataOf()
+        }
+
         val request = OneTimeWorkRequestBuilder<ScheduledMessageWorker>()
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .setConstraints(constraints)
+            .setInputData(input)
             .addTag(TAG_SCHEDULED)
             .build()
 
@@ -90,6 +105,12 @@ object ScheduledMessageScheduler {
         }
         items.filter { it.status != "PENDING" && it.id.isNotBlank() }.forEach { item ->
             cancel(context, item.id)
+        }
+    }
+
+    fun cancelAll(context: Context) {
+        runCatching {
+            WorkManager.getInstance(context.applicationContext).cancelAllWorkByTag(TAG_SCHEDULED)
         }
     }
 }

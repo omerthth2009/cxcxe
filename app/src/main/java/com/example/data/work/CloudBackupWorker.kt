@@ -11,6 +11,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.model.PrivateUser
 import com.example.data.preferences.ThemePreferencesRepository
@@ -28,6 +29,8 @@ class CloudBackupWorker(
 
     override suspend fun doWork(): Result {
         val currentUser = Firebase.auth.currentUser ?: return Result.success()
+        val expectedUid = inputData.getString(KEY_EXPECTED_UID)?.takeIf { it.isNotBlank() }
+        if (expectedUid != null && expectedUid != currentUser.uid) return Result.success()
         val themePrefs = ThemePreferencesRepository(applicationContext)
         val autoEnabled = runCatching { themePrefs.autoBackupEnabledFlow.first() }.getOrDefault(true)
         if (!autoEnabled) return Result.success()
@@ -76,6 +79,7 @@ class CloudBackupWorker(
     }
 
     companion object {
+        const val KEY_EXPECTED_UID = "expected_uid"
         private const val MAX_RETRY_ATTEMPTS = 4
     }
 }
@@ -118,7 +122,7 @@ object CloudBackupScheduler {
         themePreferencesRepository: ThemePreferencesRepository,
         minIntervalMillis: Long = AUTO_BACKUP_INTERVAL_HOURS * 3_600_000L,
     ) {
-        if (Firebase.auth.currentUser == null) return
+        val expectedUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull() ?: return
         val enabled = runCatching { themePreferencesRepository.autoBackupEnabledFlow.first() }.getOrDefault(true)
         if (!enabled) return
         val lastMillis = runCatching { themePreferencesRepository.lastBackupMillisFlow.first() }.getOrDefault(0L)
@@ -132,6 +136,7 @@ object CloudBackupScheduler {
         val request = OneTimeWorkRequestBuilder<CloudBackupWorker>()
             .setConstraints(constraints)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 2L, TimeUnit.MINUTES)
+            .setInputData(workDataOf(CloudBackupWorker.KEY_EXPECTED_UID to expectedUid))
             .addTag(TAG_CLOUD_BACKUP)
             .build()
 

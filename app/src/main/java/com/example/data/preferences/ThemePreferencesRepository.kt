@@ -339,6 +339,35 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
         }
     }
 
+    /**
+     * Removes all account-scoped local preferences (drafts, reminders, read notification IDs,
+     * backup metadata, per-chat customizations, guest state, and cached auth session) when
+     * signing out or switching accounts. Pure device preferences (theme palette, font scale,
+     * wallpaper preset, notification tone) remain intact.
+     */
+    suspend fun clearUserSessionDataOnAccountSwitch() {
+        context.dataStore.edit { prefs ->
+            val keysToRemove = prefs.asMap().keys.filter { key ->
+                val name = key.name
+                name.startsWith("draft_") ||
+                    name.startsWith("chat_wallpaper_") ||
+                    name.startsWith("chat_accent_") ||
+                    name.startsWith("chat_notif_") ||
+                    name.startsWith("chat_mute_until_")
+            }
+            keysToRemove.forEach { prefs.remove(it) }
+            prefs.remove(cachedSessionJsonKey)
+            prefs.remove(guestModeActiveKey)
+            prefs.remove(guestStateJsonKey)
+            prefs.remove(readNotificationIdsKey)
+            prefs.remove(remindersJsonKey)
+            prefs.remove(lastBackupMillisKey)
+            prefs.remove(lastBackupTypeKey)
+            prefs.remove(lastBackupChatCountKey)
+            prefs.remove(lastBackupMessageCountKey)
+        }
+    }
+
     override suspend fun setGuestModeActive(active: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[guestModeActiveKey] = active

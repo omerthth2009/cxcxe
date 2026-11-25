@@ -46,8 +46,19 @@ service cloud.firestore {
 
     // --- Validation Helpers ---
 
+    function isReservedUsername(key) {
+      return key in [
+        'admin', 'administrator', 'root', 'system', 'support', 'help',
+        'wesal', 'wesalapp', 'official', 'staff', 'moderator', 'mod',
+        'security', 'info', 'contact', 'privacy', 'terms', 'null',
+        'undefined', 'api', 'app', 'bot', 'owner', 'team', 'service',
+        'noreply', 'anonymous', 'guest', 'status', 'statuses', 'settings'
+      ];
+    }
+
     function isValidUsernameMapping(data, normalizedKey) {
       return isValidUsernameKey(normalizedKey) &&
+             !isReservedUsername(normalizedKey) &&
              data.uid is string && isValidId(data.uid) &&
              data.username is string && isValidUsernameDisplay(data.username) &&
              data.normalizedUsername is string && data.normalizedUsername == normalizedKey &&
@@ -60,7 +71,7 @@ service cloud.firestore {
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
              data.about is string && data.about.size() <= 140 &&
              (!('username' in data) || isValidUsernameDisplay(data.username)) &&
-             (!('normalizedUsername' in data) || isValidUsernameKey(data.normalizedUsername)) &&
+             (!('normalizedUsername' in data) || (isValidUsernameKey(data.normalizedUsername) && !isReservedUsername(data.normalizedUsername))) &&
              (!('username' in data) || ('normalizedUsername' in data && data.username.lower() == data.normalizedUsername)) &&
              (!('normalizedUsername' in data) || ('username' in data && data.username.lower() == data.normalizedUsername)) &&
              (!('email' in data) || (data.email is string && data.email.size() <= 254)) &&
@@ -150,8 +161,8 @@ service cloud.firestore {
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
              data.searchName is string && data.searchName.size() >= 1 && data.searchName.size() <= 60 &&
              (!('username' in data) || isValidUsernameDisplay(data.username)) &&
-             (!('normalizedUsername' in data) || isValidUsernameKey(data.normalizedUsername)) &&
-             (!('searchUsername' in data) || isValidUsernameKey(data.searchUsername)) &&
+             (!('normalizedUsername' in data) || (isValidUsernameKey(data.normalizedUsername) && !isReservedUsername(data.normalizedUsername))) &&
+             (!('searchUsername' in data) || (isValidUsernameKey(data.searchUsername) && !isReservedUsername(data.searchUsername))) &&
              (!('username' in data) || ('normalizedUsername' in data && data.username.lower() == data.normalizedUsername)) &&
              (!('normalizedUsername' in data) || ('username' in data && data.username.lower() == data.normalizedUsername)) &&
              (!('searchUsername' in data) || ('normalizedUsername' in data && data.searchUsername == data.normalizedUsername)) &&
@@ -469,6 +480,7 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        isValidUsernameKey(normalizedUsername) &&
+                       !isReservedUsername(normalizedUsername) &&
                        incoming().keys().hasAll(['uid', 'username', 'normalizedUsername', 'createdAt']) &&
                        incoming().keys().hasOnly(['uid', 'username', 'normalizedUsername', 'createdAt']) &&
                        incoming().uid == request.auth.uid &&
@@ -477,6 +489,7 @@ service cloud.firestore {
       allow update: if false;
 
       allow delete: if isSignedIn() &&
+                       resource != null &&
                        isValidUsernameKey(normalizedUsername) &&
                        existing().uid == request.auth.uid;
     }
@@ -763,6 +776,7 @@ service cloud.firestore {
     // --- Collection 3: /chats/{chatId} & Messages Subcollection ---
     match /chats/{chatId} {
       allow get: if isSignedIn() && isValidId(chatId) && (
+        resource == null ||
         request.auth.uid in existing().participantIds ||
         (existing().type == 'CHANNEL' && existing().get('publicChannel', false) == true)
       );
@@ -860,14 +874,19 @@ service cloud.firestore {
 
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && (
+          resource == null ||
           request.auth.uid in existing().participantIds ||
-          request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds ||
-          get(/databases/$(database)/documents/chats/$(chatId)).data.get('publicChannel', false) == true
+          (exists(/databases/$(database)/documents/chats/$(chatId)) && (
+            request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds ||
+            get(/databases/$(database)/documents/chats/$(chatId)).data.get('publicChannel', false) == true
+          ))
         );
         allow list: if isSignedIn() && (
           request.auth.uid in resource.data.participantIds ||
-          request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds ||
-          get(/databases/$(database)/documents/chats/$(chatId)).data.get('publicChannel', false) == true
+          (exists(/databases/$(database)/documents/chats/$(chatId)) && (
+            request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds ||
+            get(/databases/$(database)/documents/chats/$(chatId)).data.get('publicChannel', false) == true
+          ))
         );
 
         allow create: if isSignedIn() &&
@@ -979,8 +998,10 @@ service cloud.firestore {
       }
 
       match /activities/{activityId} {
-        allow get: if isSignedIn() && isValidId(chatId) && isValidId(activityId) &&
-                      request.auth.uid in existing().participantIds;
+        allow get: if isSignedIn() && isValidId(chatId) && isValidId(activityId) && (
+                      resource == null ||
+                      request.auth.uid in existing().participantIds
+                    );
         allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
 
         allow create: if isSignedIn() &&
@@ -1020,7 +1041,7 @@ service cloud.firestore {
                            )
                          );
 
-        allow delete: if isSignedIn() && isValidId(chatId) && isValidId(activityId) && (
+        allow delete: if isSignedIn() && resource != null && isValidId(chatId) && isValidId(activityId) && (
           existing().creatorId == request.auth.uid ||
           request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.adminIds
         );
@@ -1043,12 +1064,15 @@ service cloud.firestore {
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
 
       allow update: if false;
-      allow delete: if isSignedIn() && isValidId(inviteCode) && existing().createdBy == request.auth.uid;
+      allow delete: if isSignedIn() && resource != null && isValidId(inviteCode) && existing().createdBy == request.auth.uid;
     }
 
     // --- Collection 5: /statuses/{statusId} ---
     match /statuses/{statusId} {
-      allow get: if isSignedIn() && isValidId(statusId) && canViewerAccessStatus(existing());
+      allow get: if isSignedIn() && isValidId(statusId) && (
+        resource == null ||
+        canViewerAccessStatus(existing())
+      );
       allow list: if isSignedIn() && (
         resource.data.authorId == request.auth.uid ||
         (
@@ -1097,12 +1121,15 @@ service cloud.firestore {
                          )
                        );
 
-      allow delete: if isSignedIn() && isValidId(statusId) && existing().authorId == request.auth.uid;
+      allow delete: if isSignedIn() && resource != null && isValidId(statusId) && existing().authorId == request.auth.uid;
     }
 
     // --- Collection 6: /calls/{callId} & WebRTC ICE Candidates ---
     match /calls/{callId} {
-      allow get: if isSignedIn() && isValidId(callId) && request.auth.uid in existing().participantIds;
+      allow get: if isSignedIn() && isValidId(callId) && (
+        resource == null ||
+        request.auth.uid in existing().participantIds
+      );
       allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
 
       allow create: if isSignedIn() &&
@@ -1137,8 +1164,10 @@ service cloud.firestore {
       allow delete: if false;
 
       match /iceCandidates/{candidateId} {
-        allow get: if isSignedIn() && isValidId(callId) && isValidId(candidateId) &&
-                      request.auth.uid in existing().participantIds;
+        allow get: if isSignedIn() && isValidId(callId) && isValidId(candidateId) && (
+                      resource == null ||
+                      request.auth.uid in existing().participantIds
+                    );
         allow list: if isSignedIn() && isValidId(callId) &&
                        request.auth.uid in resource.data.participantIds;
 
@@ -1160,8 +1189,10 @@ service cloud.firestore {
       }
 
       match /peerSignals/{pairId} {
-        allow get: if isSignedIn() && isValidId(callId) && isValidId(pairId) &&
-                      request.auth.uid in existing().participantIds;
+        allow get: if isSignedIn() && isValidId(callId) && isValidId(pairId) && (
+                      resource == null ||
+                      request.auth.uid in existing().participantIds
+                    );
         allow list: if isSignedIn() && isValidId(callId) &&
                        request.auth.uid in resource.data.participantIds;
 
@@ -1199,7 +1230,10 @@ service cloud.firestore {
 
     // --- Collection 7: /reports/{reportId} ---
     match /reports/{reportId} {
-      allow get: if isSignedIn() && isValidId(reportId) && existing().reporterId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(reportId) && (
+        resource == null ||
+        existing().reporterId == request.auth.uid
+      );
       allow list: if isSignedIn() && resource.data.reporterId == request.auth.uid;
 
       allow create: if isSignedIn() &&
@@ -1217,7 +1251,10 @@ service cloud.firestore {
 
     // --- Collection 8: /contact_requests/{pairId} ---
     match /contact_requests/{pairId} {
-      allow get: if isSignedIn() && isValidId(pairId) && request.auth.uid in existing().participantIds;
+      allow get: if isSignedIn() && isValidId(pairId) && (
+        resource == null ||
+        request.auth.uid in existing().participantIds
+      );
       allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
 
       allow create: if isSignedIn() &&
@@ -1272,7 +1309,7 @@ service cloud.firestore {
                          )
                        );
 
-      allow delete: if isSignedIn() && isValidId(pairId) && request.auth.uid in existing().participantIds;
+      allow delete: if isSignedIn() && resource != null && isValidId(pairId) && request.auth.uid in existing().participantIds;
     }
   }
 }

@@ -193,7 +193,7 @@ class ChatRepository(
         val valid = validation as UsernameValidationResult.Valid
         return try {
             requireUserId()
-            val mappingSnap = db.collection("usernames").document(valid.normalizedUsername).get().await()
+            val mappingSnap = db.collection("usernames").document(valid.normalizedUsername).get(Source.SERVER).await()
             if (!mappingSnap.exists()) {
                 return UsernameLookupState.NotFound(valid.normalizedUsername)
             }
@@ -282,7 +282,7 @@ class ChatRepository(
             var lookupError: Exception? = null
             if (UsernamePolicy.validate(rawQuery) is UsernameValidationResult.Valid) {
                 try {
-                    val mappingSnap = db.collection("usernames").document(cleanKey).get().await()
+                    val mappingSnap = db.collection("usernames").document(cleanKey).get(Source.SERVER).await()
                     if (mappingSnap.exists()) {
                         val targetUid = mappingSnap.getString("uid")?.takeIf { it.isNotBlank() }
                         if (targetUid != null) {
@@ -551,32 +551,42 @@ class ChatRepository(
 
         return try {
             val docRef = db.collection("chats").document(chatId)
-            val existing = FirestoreProvider.getDocumentWithCacheFallback(docRef, timeoutMs = 2_000L)
-            if (existing == null || !existing.exists()) {
-                val names = mutableMapOf(
-                    uid to currentUserName.ifBlank { "أنا" }.take(60),
-                    peer.uid to peer.displayName.ifBlank { "مستخدم وصال" }.take(60),
-                )
-                val unread = participantIds.associateWith { 0L }
-                val payload = mapOf(
-                    "type" to "DIRECT",
-                    "title" to "",
-                    "description" to "",
-                    "participantIds" to participantIds,
-                    "participantNames" to names,
-                    "adminIds" to participantIds,
-                    "lastMessageText" to "",
-                    "lastMessageType" to "TEXT",
-                    "lastMessageSenderId" to uid,
-                    "lastMessageAt" to FieldValue.serverTimestamp(),
-                    "unreadCounts" to unread,
-                    "pinnedMessageId" to "",
-                    "pinnedMessagePreview" to "",
-                    "typingUsers" to emptyMap<String, Any>(),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-                awaitTaskOfflineAware(docRef.set(payload), isOnline = isOnline)
+            val names = mutableMapOf(
+                uid to currentUserName.ifBlank { "أنا" }.take(60),
+                peer.uid to peer.displayName.ifBlank { "مستخدم وصال" }.take(60),
+            )
+            val unread = participantIds.associateWith { 0L }
+            val payload = mapOf(
+                "type" to "DIRECT",
+                "title" to "",
+                "description" to "",
+                "participantIds" to participantIds,
+                "participantNames" to names,
+                "adminIds" to participantIds,
+                "lastMessageText" to "",
+                "lastMessageType" to "TEXT",
+                "lastMessageSenderId" to uid,
+                "lastMessageAt" to FieldValue.serverTimestamp(),
+                "unreadCounts" to unread,
+                "pinnedMessageId" to "",
+                "pinnedMessagePreview" to "",
+                "typingUsers" to emptyMap<String, Any>(),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (isOnline) {
+                db.runTransaction { transaction ->
+                    val existing = transaction.get(docRef)
+                    if (!existing.exists()) {
+                        transaction.set(docRef, payload)
+                    }
+                    null
+                }.await()
+            } else {
+                val existing = FirestoreProvider.getDocumentWithCacheFallback(docRef, timeoutMs = 1_500L)
+                if (existing == null || !existing.exists()) {
+                    awaitTaskOfflineAware(docRef.set(payload), isOnline = false)
+                }
             }
             Result.success(chatId)
         } catch (e: CancellationException) {
@@ -590,16 +600,6 @@ class ChatRepository(
     private suspend fun ensureDirectChatCommittedIfNeeded(chat: Chat) {
         if (chat.resolvedType() != ChatType.DIRECT || chat.id.isBlank()) return
         val docRef = db.collection("chats").document(chat.id)
-        val serverExists = runCatching {
-            docRef.get(Source.SERVER).await().exists()
-        }.getOrElse { err ->
-            val ffe = generateSequence(err) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (ffe?.code == FirebaseFirestoreException.Code.NOT_FOUND) false else return
-        }
-        if (serverExists) return
-
         val uid = auth.currentUser?.uid ?: return
         val participants = chat.participantIds.ifEmpty { listOf(uid) }.distinct().sorted()
         val unread = participants.associateWith { chat.unreadCounts[it] ?: 0L }
@@ -621,7 +621,15 @@ class ChatRepository(
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
         )
-        runCatching { docRef.set(payload).await() }
+        runCatching {
+            db.runTransaction { transaction ->
+                val snap = transaction.get(docRef)
+                if (!snap.exists()) {
+                    transaction.set(docRef, payload)
+                }
+                null
+            }.await()
+        }
     }
 
     suspend fun createGroupChat(
@@ -1014,24 +1022,20 @@ class ChatRepository(
                 MessageType.SYSTEM -> cleanText.take(280)
             }
 
-            val updatedUnread = chat.unreadCounts.toMutableMap()
-            chat.participantIds.forEach { memberId ->
-                if (memberId == uid) {
-                    updatedUnread[memberId] = 0L
-                } else {
-                    val prev = (updatedUnread[memberId] as? Number)?.toLong() ?: 0L
-                    updatedUnread[memberId] = prev + 1L
-                }
-            }
-
-            val chatUpdates = mapOf(
+            val chatUpdates = mutableMapOf<String, Any>(
                 "lastMessageText" to previewText,
                 "lastMessageType" to type.name,
                 "lastMessageSenderId" to uid,
                 "lastMessageAt" to FieldValue.serverTimestamp(),
-                "unreadCounts" to updatedUnread,
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
+            chat.participantIds.forEach { memberId ->
+                if (memberId == uid) {
+                    chatUpdates["unreadCounts.$memberId"] = 0L
+                } else {
+                    chatUpdates["unreadCounts.$memberId"] = FieldValue.increment(1L)
+                }
+            }
 
             val batch = db.batch()
             batch.set(messageRef, messagePayload)
@@ -1528,12 +1532,10 @@ class ChatRepository(
         return try {
             val uid = requireUserId()
             if (chat.unreadCountFor(uid) > 0) {
-                val updatedUnread = chat.unreadCounts.toMutableMap()
-                updatedUnread[uid] = 0L
                 withTimeoutOrNull(1_200L) {
                     db.collection("chats").document(chatId).update(
                         mapOf(
-                            "unreadCounts" to updatedUnread,
+                            "unreadCounts.$uid" to 0L,
                             "updatedAt" to FieldValue.serverTimestamp(),
                         )
                     ).await()
@@ -2252,8 +2254,13 @@ class ChatRepository(
             try {
                 val path = "voice_messages/${targetChat.id}/${item.id}.m4a"
                 val ref = storage.reference.child(path)
+                val participantTag = ",${(targetChat.participantIds + uid).distinct().joinToString(",")},"
                 val metadata = StorageMetadata.Builder()
                     .setContentType(item.mimeType?.takeIf { it.isNotBlank() } ?: "audio/mp4")
+                    .setCustomMetadata("senderUid", uid)
+                    .setCustomMetadata("conversationId", targetChat.id)
+                    .setCustomMetadata("messageId", item.id)
+                    .setCustomMetadata("participantUids", participantTag)
                     .build()
                 _uploadProgressFlow.update {
                     it + (item.id to MediaUploadProgress(item.id, 0.05f, 0L, actualBytes, "جارٍ رفع البصمة الصوتية…"))
@@ -2322,11 +2329,13 @@ class ChatRepository(
             val docPath = resolvedStoragePath ?: "chats/${targetChat.id}/$uid/${item.id}_$safeName"
             val docRefStorage = storage.reference.child(docPath)
             val resolvedMime = item.mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+            val participantTag = ",${(targetChat.participantIds + uid).distinct().joinToString(",")},"
             val docMeta = StorageMetadata.Builder()
                 .setContentType(resolvedMime)
                 .setCustomMetadata("senderUid", uid)
                 .setCustomMetadata("conversationId", targetChat.id)
                 .setCustomMetadata("messageId", item.id)
+                .setCustomMetadata("participantUids", participantTag)
                 .build()
             try {
                 _uploadProgressFlow.update {
@@ -2445,11 +2454,13 @@ class ChatRepository(
                             it + (item.id to MediaUploadProgress(item.id, 0.03f, 0L, actualBytes, "جارٍ تجهيز المعاينة…"))
                         }
                         val thumbRef = storage.reference.child(thumbPath)
+                        val participantTag = ",${(targetChat.participantIds + uid).distinct().joinToString(",")},"
                         val thumbMeta = StorageMetadata.Builder()
                             .setContentType("image/jpeg")
                             .setCustomMetadata("senderUid", uid)
                             .setCustomMetadata("conversationId", targetChat.id)
                             .setCustomMetadata("messageId", item.id)
+                            .setCustomMetadata("participantUids", participantTag)
                             .build()
                         val thumbTask = thumbRef.putFile(Uri.fromFile(thumbFile), thumbMeta)
                         activeUploadTasks[item.id] = thumbTask
@@ -2486,11 +2497,13 @@ class ChatRepository(
                 val mediaRef = storage.reference.child(mediaPath)
                 val resolvedMime = item.mimeType?.takeIf { it.isNotBlank() }
                     ?: if (msgType == MessageType.VIDEO) "video/mp4" else "image/jpeg"
+                val participantTag = ",${(targetChat.participantIds + uid).distinct().joinToString(",")},"
                 val mediaMeta = StorageMetadata.Builder()
                     .setContentType(resolvedMime)
                     .setCustomMetadata("senderUid", uid)
                     .setCustomMetadata("conversationId", targetChat.id)
                     .setCustomMetadata("messageId", item.id)
+                    .setCustomMetadata("participantUids", participantTag)
                     .build()
 
                 _uploadProgressFlow.update {
