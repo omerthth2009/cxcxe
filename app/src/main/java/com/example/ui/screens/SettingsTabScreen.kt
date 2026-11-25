@@ -86,10 +86,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -102,9 +104,11 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.media.MediaCompressor
+import com.example.data.model.AvatarFramePreset
 import com.example.data.model.EmailPolicy
 import com.example.data.model.NotificationTonePreset
 import com.example.data.model.PresenceStatus
+import com.example.data.model.ProfileBadgePreset
 import com.example.data.model.ProfileThemePreset
 import com.example.data.model.UiState
 import com.example.data.model.UsernameAvailability
@@ -113,9 +117,12 @@ import com.example.data.model.UsernameValidationResult
 import com.example.data.repository.AuthRepository
 import com.example.ui.auth.UsernameAvailabilityFeedback
 import com.example.ui.components.AppearanceSettingsCard
+import com.example.ui.components.AvatarFramePreviewCircle
 import com.example.ui.components.FrostedGlassSurface
+import com.example.ui.components.FullscreenAvatarViewerDialog
 import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.viewmodel.SettingsViewModel
@@ -142,6 +149,7 @@ fun SettingsTabScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val appName = stringResource(id = R.string.app_name)
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -160,6 +168,7 @@ fun SettingsTabScreen(
 
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showAdvancedProfileDialog by remember { mutableStateOf(false) }
+    var showFullscreenOwnAvatar by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -189,145 +198,183 @@ fun SettingsTabScreen(
                 ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-        // Centered Editorial Profile Hero Card with overlapping avatar & quick actions
+        // Centered Editorial Profile Hero Card with zero dead offset space, badge & frame
         FrostedGlassSurface(
             shape = RoundedCornerShape(26.dp),
             containerColor = glass.glassHigh,
             elevation = 6.dp,
-            onClick = {
-                viewModel.resetUsernameAvailability()
-                showEditProfileDialog = true
-            },
             modifier = Modifier.fillMaxWidth(),
         ) {
             val heroTheme = remember(user?.profileTheme) { ProfileThemePreset.fromRaw(user?.profileTheme) }
+            val heroBadge = remember(user?.profileBadge) { ProfileBadgePreset.fromRaw(user?.profileBadge) }
+            val heroFrame = remember(user?.avatarFrame) { AvatarFramePreset.fromRaw(user?.avatarFrame) }
             val heroCoverBmp = remember(user?.profileCoverBase64) {
                 MediaCompressor.decodeBase64ToBitmap(user?.profileCoverBase64)
             }
+            val bannerHeight = if (heroCoverBmp != null) 118.dp else 94.dp
+            val avatarSize = 86.dp
+
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (heroCoverBmp != null) 114.dp else 88.dp)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    Color(heroTheme.startColorLong).copy(alpha = 0.82f),
-                                    Color(heroTheme.endColorLong).copy(alpha = 0.68f),
-                                )
-                            )
-                        ),
-                ) {
-                    if (heroCoverBmp != null) {
-                        Image(
-                            bitmap = heroCoverBmp.asImageBitmap(),
-                            contentDescription = "غلاف الملف الشخصي",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
+                Box(modifier = Modifier.fillMaxWidth()) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
+                            .height(bannerHeight)
                             .background(
-                                Brush.verticalGradient(
+                                Brush.linearGradient(
                                     listOf(
-                                        Color.Transparent,
-                                        glass.glassHigh.copy(alpha = 0.55f),
+                                        Color(heroTheme.startColorLong).copy(alpha = 0.88f),
+                                        Color(heroTheme.endColorLong).copy(alpha = 0.72f),
                                     )
                                 )
                             ),
-                    )
-                    if (user != null) {
-                        val pres = user.resolvedPresenceStatus()
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = glass.canvasBase.copy(alpha = 0.82f),
-                            border = BorderStroke(0.8.dp, glass.glassBorderHighlight),
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                        ) {
-                            Text(
-                                text = buildString {
-                                    append("${pres.badgeEmoji} ${pres.labelAr}")
-                                    if (user.customStatusText.isNotBlank()) {
-                                        append(" • ${user.customStatusText}")
-                                    }
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        if (heroCoverBmp != null) {
+                            Image(
+                                bitmap = heroCoverBmp.asImageBitmap(),
+                                contentDescription = "غلاف الملف الشخصي",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
                             )
                         }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Transparent,
+                                            glass.glassHigh.copy(alpha = 0.52f),
+                                        )
+                                    )
+                                ),
+                        )
+                        if (user != null) {
+                            val pres = user.resolvedPresenceStatus()
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = glass.canvasBase.copy(alpha = 0.84f),
+                                border = BorderStroke(0.8.dp, glass.glassBorderHighlight),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                            ) {
+                                Text(
+                                    text = buildString {
+                                        append("${pres.badgeEmoji} ${pres.labelAr}")
+                                        if (user.customStatusText.isNotBlank()) {
+                                            append(" • ${user.customStatusText}")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = bannerHeight - (avatarSize / 2))
+                            .border(3.dp, glass.glassHigh, CircleShape)
+                            .clip(CircleShape)
+                            .clickable { showFullscreenOwnAvatar = true },
+                    ) {
+                        val displayName = user?.displayName ?: "مستخدم وصال"
+                        WesalAvatar(
+                            name = displayName,
+                            size = avatarSize,
+                            online = true,
+                            photoBase64 = user?.photoBase64,
+                            framePreset = heroFrame,
+                            frameGapColor = glass.glassHigh,
+                        )
                     }
                 }
 
-                // Overlapping avatar anchored neatly across banner edge
-                Box(
-                    modifier = Modifier
-                        .offset(y = (-42).dp)
-                        .border(3.5.dp, glass.glassHigh, CircleShape)
-                        .clip(CircleShape),
-                ) {
-                    val displayName = user?.displayName ?: "مستخدم وصال"
-                    WesalAvatar(
-                        name = displayName,
-                        size = 84.dp,
-                        online = true,
-                        photoBase64 = user?.photoBase64,
-                    )
-                }
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .offset(y = (-30).dp)
-                        .padding(horizontal = 18.dp),
+                        .padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     val displayName = user?.displayName ?: "مستخدم وصال"
-                    Text(
-                        text = displayName,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        textAlign = TextAlign.Center,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        WesalProfileBadgeIcon(
+                            badge = heroBadge,
+                            size = 21.dp,
+                            badgeTestTag = "settings_hero_profile_badge",
+                            onClick = { showAdvancedProfileDialog = true },
+                        )
+                    }
                     if (!user?.username.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(5.dp))
+                        val handle = "@${user?.username}"
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.58f),
+                            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                            onClick = {
+                                clipboard.setText(AnnotatedString(handle))
+                                onShowMessage("تم نسخ المعرّف $handle")
+                            },
                         ) {
                             Text(
-                                text = "@${user?.username}",
+                                text = handle,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = user?.about?.ifBlank { "متاح على وصال" } ?: "متاح على وصال",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                    if (!user?.email.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = user?.email.orEmpty(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                        )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = glass.surfaceTierInner,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = user?.about?.ifBlank { "متاح على وصال" } ?: "متاح على وصال",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                            )
+                            if (!user?.email.isNullOrBlank()) {
+                                Text(
+                                    text = user?.email.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+                                )
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -340,20 +387,20 @@ fun SettingsTabScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f),
                             onClick = {
                                 viewModel.resetUsernameAvailability()
                                 showEditProfileDialog = true
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .height(48.dp)
                                 .testTag("edit_profile_button"),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.padding(horizontal = 10.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Edit,
@@ -361,12 +408,44 @@ fun SettingsTabScreen(
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp),
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = "تعديل الملف",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.68f),
+                            onClick = { showAdvancedProfileDialog = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("customize_profile_appearance_button"),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = "تخصيص الشارة والإطار",
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "الإطار والشارة",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
                                 )
                             }
                         }
@@ -377,25 +456,15 @@ fun SettingsTabScreen(
                                 color = glass.surfaceTierInner,
                                 onClick = onOpenQrIdentity,
                                 modifier = Modifier
-                                    .height(46.dp)
+                                    .size(48.dp)
                                     .testTag("settings_qr_button"),
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.padding(horizontal = 14.dp),
-                                ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Rounded.QrCode2,
                                         contentDescription = "بطاقة QR الخاصة بي",
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text(
-                                        text = "QR",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.size(21.dp),
                                     )
                                 }
                             }
@@ -412,7 +481,7 @@ fun SettingsTabScreen(
                                     context.startActivity(Intent.createChooser(intent, "مشاركة معرّفك على $appName"))
                                 },
                                 modifier = Modifier
-                                    .size(46.dp)
+                                    .size(48.dp)
                                     .testTag("settings_share_username_button"),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -420,7 +489,7 @@ fun SettingsTabScreen(
                                         imageVector = Icons.Rounded.Share,
                                         contentDescription = "مشاركة اسم المستخدم",
                                         tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(19.dp),
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
                             }
@@ -530,8 +599,8 @@ fun SettingsTabScreen(
         // Advanced Social Profile Appearance Shortcut
         SettingsNavCard(
             icon = Icons.Rounded.AutoAwesome,
-            title = "تخصيص المظهر المتقدم للملف",
-            subtitle = "غلاف الملف، ثيم الألوان، والروابط الشخصية",
+            title = "تخصيص المظهر والشارة والإطار",
+            subtitle = "شارة تلجرام بجانب الاسم، إطار الصورة، غلاف الملف، الثيم، والروابط",
             onClick = { showAdvancedProfileDialog = true },
         )
 
@@ -1073,6 +1142,12 @@ fun SettingsTabScreen(
         var selectedTheme by remember(user.profileTheme) {
             mutableStateOf(ProfileThemePreset.fromRaw(user.profileTheme))
         }
+        var selectedBadge by remember(user.profileBadge) {
+            mutableStateOf(ProfileBadgePreset.fromRaw(user.profileBadge))
+        }
+        var selectedFrame by remember(user.avatarFrame) {
+            mutableStateOf(AvatarFramePreset.fromRaw(user.avatarFrame))
+        }
         var pendingCover by remember(user.uid) { mutableStateOf<String?>(null) }
         var clearCoverRequested by remember(user.uid) { mutableStateOf(false) }
         var link1 by remember(user.profileLinks) { mutableStateOf(user.profileLinks.getOrElse(0) { "" }) }
@@ -1108,40 +1183,83 @@ fun SettingsTabScreen(
         AlertDialog(
             onDismissRequest = { if (!isSavingAdv) showAdvancedProfileDialog = false },
             containerColor = glass.glassHigh,
-            title = { Text("تخصيص المظهر المتقدم للملف") },
+            title = { Text("تخصيص الشارة والإطار والملف") },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(92.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        Color(selectedTheme.startColorLong),
-                                        Color(selectedTheme.endColorLong),
-                                    )
-                                )
-                            ),
-                        contentAlignment = Alignment.Center,
+                    // Live Hero Preview Card (Cover + Framed Avatar + Name + Telegram Badge)
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = glass.surfaceTierInner,
+                        border = BorderStroke(0.8.dp, glass.glassBorderSubtle),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        if (previewBmp != null) {
-                            Image(
-                                bitmap = previewBmp.asImageBitmap(),
-                                contentDescription = "معاينة الغلاف",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(74.dp)
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    Color(selectedTheme.startColorLong),
+                                                    Color(selectedTheme.endColorLong),
+                                                )
+                                            )
+                                        ),
+                                ) {
+                                    if (previewBmp != null) {
+                                        Image(
+                                            bitmap = previewBmp.asImageBitmap(),
+                                            contentDescription = "معاينة الغلاف",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 42.dp)
+                                        .border(2.5.dp, glass.surfaceTierInner, CircleShape)
+                                        .clip(CircleShape),
+                                ) {
+                                    WesalAvatar(
+                                        name = user.displayName.ifBlank { "وصال" },
+                                        size = 62.dp,
+                                        photoBase64 = user.photoBase64,
+                                        framePreset = selectedFrame,
+                                        frameGapColor = glass.surfaceTierInner,
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                            ) {
+                                Text(
+                                    text = user.displayName.ifBlank { "مستخدم وصال" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                WesalProfileBadgeIcon(badge = selectedBadge, size = 18.dp)
+                            }
                             Text(
-                                text = selectedTheme.labelAr,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
+                                text = "${selectedBadge.labelAr} • ${selectedFrame.labelAr}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 10.dp),
                             )
                         }
                     }
@@ -1166,6 +1284,80 @@ fun SettingsTabScreen(
                                 },
                             ) {
                                 Text("إزالة الغلاف", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+
+                    Text("شارة بجانب الاسم (بأسلوب تلجرام)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ProfileBadgePreset.entries.forEach { badge ->
+                            val sel = selectedBadge == badge
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (sel) MaterialTheme.colorScheme.primaryContainer else glass.glassLow,
+                                border = BorderStroke(
+                                    width = if (sel) 1.4.dp else 0.7.dp,
+                                    color = if (sel) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle.copy(alpha = 0.45f),
+                                ),
+                                onClick = { selectedBadge = badge },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .testTag("badge_preset_${badge.name}"),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                ) {
+                                    if (badge != ProfileBadgePreset.NONE) {
+                                        WesalProfileBadgeIcon(badge = badge, size = 18.dp)
+                                    }
+                                    Text(
+                                        text = badge.labelAr,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text("إطار الصورة الشخصية", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AvatarFramePreset.entries.forEach { frame ->
+                            val sel = selectedFrame == frame
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (sel) MaterialTheme.colorScheme.primaryContainer else glass.glassLow,
+                                border = BorderStroke(
+                                    width = if (sel) 1.4.dp else 0.7.dp,
+                                    color = if (sel) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle.copy(alpha = 0.45f),
+                                ),
+                                onClick = { selectedFrame = frame },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .testTag("frame_preset_${frame.name}"),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                ) {
+                                    AvatarFramePreviewCircle(frame = frame, size = 22.dp)
+                                    Text(
+                                        text = frame.labelAr,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1236,6 +1428,8 @@ fun SettingsTabScreen(
                             profileCoverBase64 = pendingCover,
                             clearCover = clearCoverRequested,
                             profileLinks = listOf(link1, link2, link3),
+                            profileBadge = selectedBadge.name,
+                            avatarFrame = selectedFrame.name,
                             onError = { isSavingAdv = false },
                             onSaved = {
                                 isSavingAdv = false
@@ -1258,6 +1452,17 @@ fun SettingsTabScreen(
         )
     }
 
+    if (showFullscreenOwnAvatar && user != null) {
+        FullscreenAvatarViewerDialog(
+            displayName = user.displayName.ifBlank { "مستخدم وصال" },
+            username = user.username,
+            photoBase64 = user.photoBase64,
+            badge = user.resolvedProfileBadge(),
+            frame = user.resolvedAvatarFrame(),
+            onDismiss = { showFullscreenOwnAvatar = false },
+        )
+    }
+
     if (showSignOutConfirm) {
         AlertDialog(
             onDismissRequest = { showSignOutConfirm = false },
@@ -1268,9 +1473,7 @@ fun SettingsTabScreen(
                 TextButton(
                     onClick = {
                         showSignOutConfirm = false
-                        scope.launch {
-                            authRepository.signOut(credentialManager)
-                        }
+                        viewModel.signOut(credentialManager)
                     },
                 ) {
                     Text("خروج", color = MaterialTheme.colorScheme.error)

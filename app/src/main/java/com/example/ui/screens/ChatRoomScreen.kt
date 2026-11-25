@@ -17,6 +17,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -140,7 +141,11 @@ import com.example.data.model.MessageType
 import com.example.data.model.OutboxMessage
 import com.example.data.model.OutboxStatus
 import com.example.data.notifications.WesalNotificationHelper
+import com.example.data.model.AvatarFramePreset
 import com.example.data.model.PresenceStatus
+import com.example.data.model.ProfileBadgePreset
+import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.data.model.UiState
 import com.example.ui.components.AnimatedTypingDots
 import com.example.ui.components.ChatAuroraWallpaper
@@ -162,7 +167,6 @@ import com.example.ui.components.MiniVoicePlayerBanner
 import com.example.ui.components.PinnedMessageGlassBar
 import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.UnreadMessagesDivider
-import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalConversationHeader
 import com.example.ui.components.WesalOverflowMenuButton
 import com.example.ui.components.ZoomableFullscreenImageDialog
@@ -830,30 +834,43 @@ fun ChatRoomScreen(
                         if (isChannel) {
                             GlassIconContainer(
                                 icon = Icons.Rounded.Campaign,
-                                containerSize = 42.dp,
+                                containerSize = 44.dp,
                                 iconSize = 22.dp,
                                 shape = CircleShape,
                             )
                         } else {
                             WesalAvatar(
                                 name = title,
-                                size = 42.dp,
+                                size = 44.dp,
                                 online = !isGroup && !isSavedMessages && peerDirUser?.online == true && peerDirUser.showOnlineStatus,
                                 isGroup = isGroup,
                                 isSavedMessages = isSavedMessages,
                                 photoBase64 = if (!isGroup && !isSavedMessages) peerDirUser?.visiblePhotoBase64() else null,
+                                framePreset = if (!isGroup && !isSavedMessages) peerDirUser?.resolvedAvatarFrame() ?: AvatarFramePreset.CLASSIC else AvatarFramePreset.CLASSIC,
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (!isGroup && !isChannel && !isSavedMessages && peerDirUser != null) {
+                                    WesalProfileBadgeIcon(
+                                        badge = peerDirUser.resolvedProfileBadge(),
+                                        size = 18.dp,
+                                    )
+                                }
+                            }
                             if (typingSummary.isNotEmpty() && !isChannel && !isSavedMessages) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -874,6 +891,7 @@ fun ChatRoomScreen(
                                 val peerPres = peerDirUser?.visiblePresenceStatus()
                                 val peerCustomText = peerDirUser?.visibleCustomStatusText().orEmpty()
                                 val peerHandlePrefix = peerDirUser?.username?.takeIf { it.isNotBlank() }?.let { "@$it • " }.orEmpty()
+                                val isPeerOnlineNow = !isGroupOrChannel && !isSavedMessages && peerDirUser?.online == true && peerDirUser.showOnlineStatus
                                 val subtitle = when {
                                     chat == null -> ""
                                     isSavedMessages -> "مفكرتك السحابية الخاصة"
@@ -889,13 +907,27 @@ fun ChatRoomScreen(
                                     else -> "متصل عبر وصال"
                                 } + disappearSuffix
                                 if (subtitle.isNotEmpty()) {
-                                    Text(
-                                        text = subtitle,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (!isGroupOrChannel && peerDirUser?.online == true && peerDirUser.showOnlineStatus) themedGlass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        if (isPeerOnlineNow) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(themedGlass.onlinePulse),
+                                            )
+                                        }
+                                        Text(
+                                            text = subtitle,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isPeerOnlineNow) themedGlass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = if (isPeerOnlineNow) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -915,12 +947,21 @@ fun ChatRoomScreen(
                                     .size(48.dp)
                                     .testTag("start_video_call_button"),
                             ) {
-                                Icon(
-                                    Icons.Rounded.Videocam,
-                                    contentDescription = "مكالمة مرئية",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp),
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(themedGlass.surfaceTierInner.copy(alpha = 0.85f))
+                                        .border(0.7.dp, themedGlass.glassBorderSubtle.copy(alpha = 0.45f), CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Videocam,
+                                        contentDescription = "مكالمة مرئية",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = {
@@ -931,12 +972,21 @@ fun ChatRoomScreen(
                                     .size(48.dp)
                                     .testTag("start_audio_call_button"),
                             ) {
-                                Icon(
-                                    Icons.Rounded.Call,
-                                    contentDescription = "مكالمة صوتية",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(21.dp),
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(themedGlass.surfaceTierInner.copy(alpha = 0.85f))
+                                        .border(0.7.dp, themedGlass.glassBorderSubtle.copy(alpha = 0.45f), CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Call,
+                                        contentDescription = "مكالمة صوتية",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
                             }
                         }
 

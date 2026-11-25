@@ -256,7 +256,8 @@ fun VideoMessageContent(
                 .fillMaxWidth()
                 .aspectRatio(ratio)
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF0F172A))
+                .background(Color(0xFF0B1220))
+                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
                 .clickable(onClick = onPlayClick),
             contentAlignment = Alignment.Center,
         ) {
@@ -306,17 +307,38 @@ fun VideoMessageContent(
 
             Box(
                 modifier = Modifier
-                    .size(54.dp)
+                    .fillMaxWidth()
+                    .height(62.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.56f))
+                        )
+                    )
+            )
+
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.92f)),
+                    .background(Color.Black.copy(alpha = 0.36f))
+                    .border(1.2.dp, Color.White.copy(alpha = 0.45f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "تشغيل الفيديو",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(32.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.94f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "تشغيل الفيديو",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
             }
 
             Row(
@@ -327,21 +349,24 @@ fun VideoMessageContent(
             ) {
                 if ((message.durationMs ?: 0L) > 0L) {
                     Surface(
-                        color = Color.Black.copy(alpha = 0.62f),
+                        color = Color.Black.copy(alpha = 0.66f),
                         shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.18f)),
                     ) {
                         Text(
                             text = ChatMediaManager.formatDurationLabel(message.durationMs ?: 0L),
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
                 }
                 if ((message.fileSizeBytes ?: 0L) > 0L) {
                     Surface(
-                        color = Color.Black.copy(alpha = 0.62f),
+                        color = Color.Black.copy(alpha = 0.66f),
                         shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.18f)),
                     ) {
                         Text(
                             text = ChatMediaManager.formatReadableSize(message.fileSizeBytes ?: 0L),
@@ -358,6 +383,7 @@ fun VideoMessageContent(
                 text = message.text,
                 style = MaterialTheme.typography.bodyLarge,
                 color = textColor,
+                modifier = Modifier.padding(horizontal = 9.dp),
             )
         }
     }

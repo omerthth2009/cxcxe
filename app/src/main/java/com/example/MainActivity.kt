@@ -58,6 +58,8 @@ import com.example.data.notifications.WesalNotificationHelper
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.authStateFlow
+import com.example.data.work.CloudBackupScheduler
+import com.example.data.work.MessageOutboxScheduler
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.UsernameSetupScreen
 import com.example.ui.components.AuroraGlassBackground
@@ -273,7 +275,8 @@ private fun AppAuthGate(
         auth.authStateFlow()
     }.collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
-    var isGuestMode by rememberSaveable { mutableStateOf(false) }
+    val isGuestMode by themePreferencesRepository.guestModeActiveFlow.collectAsStateWithLifecycle(initialValue = false)
+    val cachedSession by themePreferencesRepository.cachedSessionFlow.collectAsStateWithLifecycle(initialValue = null)
     var previousAuthUid by remember { mutableStateOf(auth.currentUser?.uid) }
     var suppressAutoSignIn by remember { mutableStateOf(false) }
 
@@ -283,7 +286,7 @@ private fun AppAuthGate(
             suppressAutoSignIn = true
         } else if (currentUid != null) {
             suppressAutoSignIn = false
-            isGuestMode = false
+            themePreferencesRepository.setGuestModeActive(false)
         }
         previousAuthUid = currentUid
     }
@@ -292,20 +295,25 @@ private fun AppAuthGate(
         if (isGuestMode) {
             GuestAppShell(
                 themePreferencesRepository = themePreferencesRepository,
-                onExitGuest = { isGuestMode = false },
+                onExitGuest = {
+                    scope.launch { themePreferencesRepository.setGuestModeActive(false) }
+                },
                 onGoogleSignInSuccess = {
                     suppressAutoSignIn = false
-                    isGuestMode = false
+                    scope.launch { themePreferencesRepository.setGuestModeActive(false) }
                 },
             )
         } else {
             AuthScreen(
                 allowAutoSignIn = !suppressAutoSignIn,
+                cachedSessionHint = cachedSession,
                 onAuthSuccess = {
                     suppressAutoSignIn = false
-                    isGuestMode = false
+                    scope.launch { themePreferencesRepository.setGuestModeActive(false) }
                 },
-                onGuestSignIn = { isGuestMode = true },
+                onGuestSignIn = {
+                    scope.launch { themePreferencesRepository.setGuestModeActive(true) }
+                },
             )
         }
     } else {
@@ -352,6 +360,18 @@ private fun AppAuthGate(
                     authRepo.observePrivateProfile(uid).catch { emit(null) }
                 }.collectAsStateWithLifecycle(initialValue = null)
 
+                val fallbackProfile = remember(cachedSession, uid) {
+                    cachedSession?.takeIf { it.uid == uid }?.toPrivateUserFallback()
+                }
+                val effectiveProfile = privateProfile ?: fallbackProfile
+
+                LaunchedEffect(privateProfile) {
+                    val live = privateProfile
+                    if (live != null) {
+                        themePreferencesRepository.saveCachedAuthSession(live)
+                    }
+                }
+
                 LaunchedEffect(uid, syncAttempt, authRepo) {
                     syncError = null
                     val result = withContext(Dispatchers.IO) {
@@ -368,7 +388,7 @@ private fun AppAuthGate(
                 }
 
                 when {
-                    privateProfile == null && !syncCompleted -> {
+                    effectiveProfile == null && !syncCompleted -> {
                         AuroraGlassBackground {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Column(
@@ -385,7 +405,7 @@ private fun AppAuthGate(
                             }
                         }
                     }
-                    privateProfile == null && syncError != null -> {
+                    effectiveProfile == null && syncError != null -> {
                         AuroraGlassBackground {
                             Box(
                                 modifier = Modifier
@@ -410,7 +430,11 @@ private fun AppAuthGate(
                                         Text("إعادة المحاولة")
                                     }
                                     OutlinedButton(onClick = {
-                                        scope.launch { authRepo.signOut(credentialManagerLazy.value) }
+                                        scope.launch {
+                                            CloudBackupScheduler.cancelAll(context.applicationContext)
+                                            MessageOutboxScheduler.cancelAll(context.applicationContext)
+                                            authRepo.signOut(credentialManagerLazy.value, themePreferencesRepository)
+                                        }
                                     }) {
                                         Text("تسجيل الخروج")
                                     }
@@ -418,15 +442,22 @@ private fun AppAuthGate(
                             }
                         }
                     }
-                    privateProfile == null -> {
+                    effectiveProfile == null -> {
                         AuroraGlassBackground {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(modifier = Modifier.size(36.dp))
                             }
                         }
                     }
-                    privateProfile?.hasClaimedUsername() != true -> {
-                        val existingUser = privateProfile ?: PrivateUser()
+                    privateProfile == null && !effectiveProfile.hasClaimedUsername() && !syncCompleted -> {
+                        AuroraGlassBackground {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(modifier = Modifier.size(36.dp))
+                            }
+                        }
+                    }
+                    effectiveProfile.hasClaimedUsername() != true -> {
+                        val existingUser = effectiveProfile
                         val candidate = existingUser.username
                             ?.takeIf { UsernamePolicy.validate(it) is UsernameValidationResult.Valid }
                             .orEmpty()
@@ -443,7 +474,11 @@ private fun AppAuthGate(
                                 )
                             },
                             onSignOut = {
-                                scope.launch { authRepo.signOut(credentialManagerLazy.value) }
+                                scope.launch {
+                                    CloudBackupScheduler.cancelAll(context.applicationContext)
+                                    MessageOutboxScheduler.cancelAll(context.applicationContext)
+                                    authRepo.signOut(credentialManagerLazy.value, themePreferencesRepository)
+                                }
                             },
                         )
                     }

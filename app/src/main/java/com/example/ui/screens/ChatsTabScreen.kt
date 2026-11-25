@@ -113,7 +113,9 @@ import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.TopBarOverflowAction
+import com.example.data.model.AvatarFramePreset
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.theme.LocalWesalColors
@@ -734,17 +736,30 @@ fun ChatsTabScreen(
                                             size = 48.dp,
                                             online = contact.online && contact.showOnlineStatus,
                                             photoBase64 = contact.visiblePhotoBase64(),
+                                            framePreset = contact.resolvedAvatarFrame(),
                                             modifier = Modifier
                                                 .clip(CircleShape)
                                                 .clickable { onOpenContactInfo(contact.uid) },
                                         )
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = contact.displayName,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            ) {
+                                                Text(
+                                                    text = contact.displayName,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false),
+                                                )
+                                                WesalProfileBadgeIcon(
+                                                    badge = contact.resolvedProfileBadge(),
+                                                    size = 16.dp,
+                                                )
+                                            }
                                             Text(
                                                 text = if (!contact.username.isNullOrBlank()) "@${contact.username} • ${contact.about}" else contact.about.ifBlank { "متاح على وصال" },
                                                 style = MaterialTheme.typography.bodySmall,
@@ -1036,6 +1051,7 @@ private fun GlassChatRowCard(
                     isGroup = isGroup,
                     isSavedMessages = isSavedMessages,
                     photoBase64 = photoBase64,
+                    framePreset = peerDir?.resolvedAvatarFrame() ?: AvatarFramePreset.CLASSIC,
                     modifier = if (onAvatarClick != null) {
                         Modifier
                             .clip(CircleShape)
@@ -1055,7 +1071,7 @@ private fun GlassChatRowCard(
                     Row(
                         modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         if (isGroup) {
                             Icon(
@@ -1079,7 +1095,14 @@ private fun GlassChatRowCard(
                             fontWeight = if (unread > 0) FontWeight.ExtraBold else FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
+                        if (peerDir != null && !isGroup && !isChannel && !isSavedMessages) {
+                            WesalProfileBadgeIcon(
+                                badge = peerDir.resolvedProfileBadge(),
+                                size = 16.dp,
+                            )
+                        }
                         if (peerPresence != null && peerPresence != com.example.data.model.PresenceStatus.AVAILABLE) {
                             Text(
                                 text = peerPresence.badgeEmoji,

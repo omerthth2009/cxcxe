@@ -35,20 +35,29 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.backup.BackupPayloadCodec
 import com.example.data.media.PlaybackState
 import com.example.data.model.AppNotification
 import com.example.data.model.AppNotificationType
 import com.example.data.model.AuthorStatusGroup
+import com.example.data.model.AvatarFramePreset
+import com.example.data.model.BackupProgressState
+import com.example.data.model.BackupRecord
 import com.example.data.model.BookmarkedMessage
 import com.example.data.model.CallStatus
 import com.example.data.model.CallType
 import com.example.data.model.Chat
 import com.example.data.model.ChatType
+import com.example.data.model.ContactRecord
 import com.example.data.model.DirectoryUser
 import com.example.data.model.Message
 import com.example.data.model.MessageTranslationUiState
 import com.example.data.model.MessageType
+import com.example.data.model.PrivateUser
+import com.example.data.model.ProfileBadgePreset
+import com.example.data.model.ProfileThemePreset
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
 import com.example.data.model.UsernameAvailability
@@ -59,13 +68,19 @@ import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.UsernameSetupScreen
 import com.example.ui.components.DockTabItem
 import com.example.ui.components.FloatingGlassBottomDock
+import com.example.ui.components.FullscreenAvatarViewerDialog
 import com.example.ui.components.GlassMessageBubble
 import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.WesalActionIconButton
+import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalConversationHeader
+import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.WesalSubScreenTopBar
+import com.example.ui.screens.CloudBackupProgressBanner
+import com.example.ui.screens.CloudBackupRecordCard
 import com.example.ui.screens.GuestAppShell
+import com.example.ui.screens.RestoreBackupConfirmDialog
 import com.example.ui.screens.ScheduleMessageDialog
 import com.example.ui.screens.StatusStoryViewerDialog
 import com.example.ui.screens.UsernameLookupResultPanel
@@ -303,6 +318,7 @@ class WesalUiRobolectricTest {
     fun `guest shell navigates all 5 tabs and photo video story sheet has no text option`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = ThemePreferencesRepository(context)
+        runBlocking { prefs.saveGuestState("") }
 
         composeRule.setContent {
             WesalTheme {
@@ -544,7 +560,7 @@ class WesalUiRobolectricTest {
             normalizedQuery = "ah",
         )
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("username_lookup_suggestions").assertIsDisplayed()
+        composeRule.onNodeWithTag("username_lookup_suggestions_list").assertIsDisplayed()
         composeRule.onNodeWithText("@ahmed_iraq").assertIsDisplayed()
     }
 
@@ -767,6 +783,214 @@ class WesalUiRobolectricTest {
         composeRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("guest_sign_in_button").performScrollTo().assertIsDisplayed().performClick()
         assertTrue(guestEntered)
+    }
+
+    @Test
+    fun `profile badge icon and framed avatar render active presets and fullscreen viewer closes cleanly`() {
+        var activeBadge by mutableStateOf(ProfileBadgePreset.VERIFIED_CHECK)
+        var showViewer by mutableStateOf(true)
+
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    androidx.compose.foundation.layout.Column {
+                        WesalAvatar(
+                            name = "سارة العلي",
+                            size = 64.dp,
+                            online = true,
+                            framePreset = AvatarFramePreset.AURORA_PRISM,
+                            modifier = Modifier.testTag("framed_avatar_sample"),
+                        )
+                        WesalProfileBadgeIcon(
+                            badge = activeBadge,
+                            badgeTestTag = "active_profile_badge",
+                        )
+                        if (showViewer) {
+                            FullscreenAvatarViewerDialog(
+                                displayName = "سارة العلي",
+                                username = "sara_ali",
+                                photoBase64 = null,
+                                badge = ProfileBadgePreset.PREMIUM_STAR,
+                                frame = AvatarFramePreset.ROYAL_GOLD,
+                                onDismiss = { showViewer = false },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("framed_avatar_sample").assertIsDisplayed()
+        composeRule.onNodeWithTag("active_profile_badge").assertIsDisplayed()
+        composeRule.onNodeWithText("سارة العلي").assertIsDisplayed()
+        composeRule.onNodeWithText("@sara_ali").assertIsDisplayed()
+
+        // Close fullscreen viewer via its close button
+        composeRule.onNodeWithTag("fullscreen_avatar_close_button").performClick()
+        composeRule.waitForIdle()
+        assertFalse(showViewer)
+
+        // Switching to NONE removes the badge cleanly
+        activeBadge = ProfileBadgePreset.NONE
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("active_profile_badge").assertDoesNotExist()
+    }
+
+    @Test
+    fun `datastore persists cached auth session, guest mode snapshot, and last backup metadata`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = ThemePreferencesRepository(context)
+
+        val user = PrivateUser(
+            uid = "uid_persist_1",
+            displayName = "ليلى",
+            username = "layla_k",
+            normalizedUsername = "layla_k",
+            email = "layla@example.com",
+            profileBadge = ProfileBadgePreset.VERIFIED_CHECK.name,
+            avatarFrame = AvatarFramePreset.ROYAL_GOLD.name,
+            profileTheme = ProfileThemePreset.MIDNIGHT_AURORA.name,
+        )
+        prefs.saveCachedAuthSession(user)
+        val cached = prefs.cachedSessionFlow.first()
+        assertEquals("uid_persist_1", cached?.uid)
+        assertEquals("layla_k", cached?.normalizedUsername)
+        assertEquals(ProfileBadgePreset.VERIFIED_CHECK.name, cached?.profileBadge)
+
+        prefs.setGuestModeActive(true)
+        prefs.saveGuestState("""{"chats":[{"id":"g1","title":"مفكرتي"}],"messages":[],"statuses":[]}""")
+        assertTrue(prefs.guestModeActiveFlow.first())
+        assertTrue(prefs.guestStateFlow.first().contains("مفكرتي"))
+
+        prefs.setLastBackupMeta(millis = 1_700_000_000_000L, backupType = "AUTO", chatCount = 4, messageCount = 92)
+        val meta = prefs.lastBackupMetaFlow.first()
+        assertEquals("AUTO", meta.backupType)
+        assertEquals(4, meta.chatCount)
+        assertEquals(92, meta.messageCount)
+
+        prefs.clearCachedAuthSession()
+        prefs.setGuestModeActive(false)
+        prefs.saveGuestState("")
+        assertEquals(null, prefs.cachedSessionFlow.first())
+    }
+
+    @Test
+    fun `backupPayloadCodec chunks large payloads under limit and roundtrips guest snapshot`() {
+        val contacts = listOf(
+            ContactRecord(uid = "peer1", displayName = "سارة", username = "sara", normalizedUsername = "sara")
+        )
+        val chats = listOf(
+            Chat(
+                id = "alice_peer1",
+                type = ChatType.DIRECT.name,
+                title = "سارة",
+                participantIds = listOf("alice", "peer1"),
+                participantNames = mapOf("alice" to "أحمد", "peer1" to "سارة"),
+                lastMessageText = "مرحباً",
+            )
+        )
+        val messages = (1..25).map { idx ->
+            Message(
+                id = "m_$idx",
+                chatId = "alice_peer1",
+                senderId = if (idx % 2 == 0) "alice" else "peer1",
+                senderName = if (idx % 2 == 0) "أحمد" else "سارة",
+                participantIds = listOf("alice", "peer1"),
+                type = MessageType.TEXT.name,
+                text = "رسالة اختبار رقم $idx " + "محتوى ".repeat(15),
+                createdAt = Timestamp(1_700_000_000L + idx, 0),
+            )
+        }
+        val chunks = BackupPayloadCodec.buildChunks(
+            contacts = contacts,
+            chats = chats,
+            messagesByChat = mapOf("alice_peer1" to messages),
+            maxChunkChars = 2_000,
+        )
+        assertTrue(chunks.size > 1)
+        chunks.forEach { chunk ->
+            assertTrue(chunk.payloadJson.length <= 2_100)
+        }
+
+        val decoded = BackupPayloadCodec.decodeChunks(chunks.map { it.payloadJson })
+        assertEquals(1, decoded.contacts.size)
+        assertEquals("sara", decoded.contacts.first().username)
+        assertEquals(1, decoded.chats.size)
+        assertEquals("alice_peer1", decoded.chats.first().id)
+        assertEquals(25, decoded.messages.size)
+        assertEquals("m_1", decoded.messages.first().id)
+        assertEquals("m_25", decoded.messages.last().id)
+
+        val guestStatuses = listOf(
+            StatusItem(
+                id = "gs_1",
+                authorId = "local_guest",
+                authorName = "ضيف",
+                type = StatusType.IMAGE.name,
+                caption = "قصة محلية",
+            )
+        )
+        val encodedGuest = BackupPayloadCodec.encodeGuestState(chats, messages.take(2), guestStatuses)
+        val decodedGuest = BackupPayloadCodec.decodeGuestState(encodedGuest)
+        assertEquals(1, decodedGuest.chats.size)
+        assertEquals(2, decodedGuest.messages.size)
+        assertEquals(1, decodedGuest.statuses.size)
+        assertEquals("قصة محلية", decodedGuest.statuses.first().caption)
+    }
+
+    @Test
+    fun `cloud backup cards, progress banner, and non-destructive merge dialog display full backup metadata`() {
+        var showConfirm by mutableStateOf(false)
+        var confirmedMerge = false
+        var dismissedBanner = false
+
+        val backup = BackupRecord(
+            id = "bk_auto_1",
+            backupType = "AUTO",
+            chatCount = 6,
+            messageCount = 148,
+            contactCount = 9,
+            folderCount = 3,
+            chunkCount = 2,
+            profileBadge = ProfileBadgePreset.PREMIUM_STAR.name,
+            profileTheme = ProfileThemePreset.EMERALD_GOLD.name,
+        )
+
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    androidx.compose.foundation.layout.Column {
+                        CloudBackupProgressBanner(
+                            state = BackupProgressState.BackingUp("جاري حفظ الرسائل…", 3, 5),
+                            onDismiss = { dismissedBanner = true },
+                        )
+                        CloudBackupRecordCard(
+                            backup = backup,
+                            busy = false,
+                            onRestoreClick = { showConfirm = true },
+                            onDeleteClick = {},
+                        )
+                        if (showConfirm) {
+                            RestoreBackupConfirmDialog(
+                                backup = backup,
+                                onConfirm = { confirmedMerge = true; showConfirm = false },
+                                onDismiss = { showConfirm = false },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("backup_progress_card").assertIsDisplayed()
+        composeRule.onNodeWithText("جاري حفظ الرسائل…").assertIsDisplayed()
+        composeRule.onNodeWithText("تلقائية").assertIsDisplayed()
+        composeRule.onNodeWithText("6 محادثات • 148 رسالة • 9 جهة • 3 مجلد").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("restore_backup_bk_auto_1").performClick()
+        composeRule.onNodeWithTag("restore_confirm_button").assertIsDisplayed().performClick()
+        assertTrue(confirmedMerge)
+        assertFalse(dismissedBanner)
     }
 }
 

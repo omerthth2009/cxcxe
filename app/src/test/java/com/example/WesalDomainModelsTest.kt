@@ -1,23 +1,35 @@
 package com.example
 
+import com.example.data.backup.BackupPayloadCodec
+import com.example.data.model.AvatarFramePreset
+import com.example.data.model.CachedAuthSession
 import com.example.data.model.CallRecord
+import com.example.data.model.Chat
+import com.example.data.model.ChatType
+import com.example.data.model.ContactRecord
 import com.example.data.model.CustomFolder
+import com.example.data.model.DirectoryUser
 import com.example.data.model.EmailPolicy
 import com.example.data.model.GroupActivity
 import com.example.data.model.GroupActivityType
 import com.example.data.model.InChatSearchFilter
+import com.example.data.model.Message
 import com.example.data.model.MessageType
 import com.example.data.model.NotificationTonePreset
 import com.example.data.model.OutboxMessage
 import com.example.data.model.OutboxStatus
+import com.example.data.model.PrivateUser
+import com.example.data.model.ProfileBadgePreset
 import com.example.data.model.ProfileThemePreset
 import com.example.data.model.RsvpResponse
 import com.example.data.model.ScheduleTimeValidator
 import com.example.data.model.ScheduleValidationResult
 import com.example.data.model.StatusItem
+import com.example.data.model.StatusType
 import com.example.data.model.StoryPrivacy
 import com.example.data.model.UsernamePolicy
 import com.example.data.model.UsernameValidationResult
+import com.google.firebase.Timestamp
 import com.example.data.webrtc.CallNetworkStats
 import com.example.data.webrtc.NetworkQuality
 import com.example.data.webrtc.WebRtcConnectionState
@@ -157,8 +169,9 @@ class WesalDomainModelsTest {
         assertFalse(UsernamePolicy.looksLikeUsernameQuery("a"))
         assertFalse(UsernamePolicy.looksLikeUsernameQuery("مرحبا"))
 
-        assertTrue(UsernamePolicy.looksLikePrefixSearchable("@s"))
+        assertTrue(UsernamePolicy.looksLikePrefixSearchable("@sa"))
         assertTrue(UsernamePolicy.looksLikePrefixSearchable("sa"))
+        assertFalse(UsernamePolicy.looksLikePrefixSearchable("@s"))
         assertFalse(UsernamePolicy.looksLikePrefixSearchable("s"))
         assertFalse(UsernamePolicy.looksLikePrefixSearchable("سارة"))
     }
@@ -297,7 +310,77 @@ class WesalDomainModelsTest {
     @Test
     fun `outboxRetryClassifier detects storage bucket config and auth failures cleanly`() {
         assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IllegalStateException("Storage bucket not found")))
-        assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IllegalStateException("HTTP 403 Permission denied")))
+        assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IllegalStateException("Firebase Storage HTTP 403 Permission denied")))
+        assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IllegalStateException("App Check failed")))
         assertFalse(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IOException("Connection timed out")))
+    }
+
+    @Test
+    fun `profile badges and avatar frames resolve defaults and fallbacks deterministically`() {
+        assertEquals(ProfileBadgePreset.VERIFIED_CHECK, ProfileBadgePreset.fromRaw("VERIFIED_CHECK"))
+        assertEquals(ProfileBadgePreset.PREMIUM_STAR, ProfileBadgePreset.fromRaw("PREMIUM_STAR"))
+        assertEquals(ProfileBadgePreset.NONE, ProfileBadgePreset.fromRaw("UNKNOWN_BADGE"))
+        assertEquals(ProfileBadgePreset.NONE, ProfileBadgePreset.fromRaw(null))
+
+        assertEquals(AvatarFramePreset.ROYAL_GOLD, AvatarFramePreset.fromRaw("ROYAL_GOLD"))
+        assertEquals(AvatarFramePreset.TELEGRAM_BLUE, AvatarFramePreset.fromRaw("TELEGRAM_BLUE"))
+        assertEquals(AvatarFramePreset.CLASSIC, AvatarFramePreset.fromRaw("UNKNOWN_FRAME"))
+        assertEquals(AvatarFramePreset.CLASSIC, AvatarFramePreset.fromRaw(null))
+
+        val defaultPrivate = PrivateUser(uid = "u1", displayName = "سارة")
+        assertEquals(ProfileBadgePreset.NONE, defaultPrivate.resolvedProfileBadge())
+        assertEquals(AvatarFramePreset.CLASSIC, defaultPrivate.resolvedAvatarFrame())
+
+        val customizedDir = DirectoryUser(
+            uid = "u2",
+            displayName = "خالد",
+            profileBadge = ProfileBadgePreset.CROWN_GOLD.name,
+            avatarFrame = AvatarFramePreset.AURORA_PRISM.name,
+        )
+        assertEquals(ProfileBadgePreset.CROWN_GOLD, customizedDir.resolvedProfileBadge())
+        assertEquals(AvatarFramePreset.AURORA_PRISM, customizedDir.resolvedAvatarFrame())
+    }
+
+    @Test
+    fun `backupPayloadCodec merges lists and folders non-destructively without losing new entries`() {
+        val mergedIds = BackupPayloadCodec.mergeUniqueOrdered(
+            current = listOf("chat_new", "chat_shared"),
+            restored = listOf("chat_shared", "chat_old"),
+            maxItems = 10,
+        )
+        assertEquals(listOf("chat_new", "chat_shared", "chat_old"), mergedIds)
+
+        val currentFolder = CustomFolder(id = "f1", name = "العمل", chatIds = listOf("chat_new"))
+        val restoredFolderSameId = CustomFolder(id = "f1", name = "العمل", chatIds = listOf("chat_new", "chat_old"))
+        val restoredFolderOnlyInBackup = CustomFolder(id = "f2", name = "العائلة", chatIds = listOf("chat_fam"))
+
+        val mergedRaw = BackupPayloadCodec.mergeFolders(
+            currentRaw = listOf(currentFolder.encode()),
+            restoredRaw = listOf(restoredFolderSameId.encode(), restoredFolderOnlyInBackup.encode()),
+        )
+        val mergedDecoded = mergedRaw.mapNotNull { CustomFolder.decode(it) }
+        assertEquals(2, mergedDecoded.size)
+        assertEquals(listOf("chat_new", "chat_old"), mergedDecoded[0].chatIds)
+        assertEquals("العائلة", mergedDecoded[1].name)
+        assertEquals(listOf("chat_fam"), mergedDecoded[1].chatIds)
+    }
+
+    @Test
+    fun `cachedAuthSession builds claimed fallback profile`() {
+        val session = CachedAuthSession(
+            uid = "u_cached",
+            displayName = "أحمد",
+            username = "ahmed_99",
+            normalizedUsername = "ahmed_99",
+            email = "ahmed@example.com",
+            profileBadge = ProfileBadgePreset.VERIFIED_CHECK.name,
+            avatarFrame = AvatarFramePreset.TELEGRAM_BLUE.name,
+            profileTheme = ProfileThemePreset.EMERALD_GOLD.name,
+        )
+        val fallback = session.toPrivateUserFallback()
+        assertTrue(fallback.hasClaimedUsername())
+        assertEquals("ahmed_99", fallback.normalizedUsername)
+        assertEquals(ProfileBadgePreset.VERIFIED_CHECK, fallback.resolvedProfileBadge())
+        assertEquals(AvatarFramePreset.TELEGRAM_BLUE, fallback.resolvedAvatarFrame())
     }
 }

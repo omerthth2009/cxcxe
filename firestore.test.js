@@ -2183,3 +2183,225 @@ test("Voice note durationMs <= 120000, Storage FILE uploads/forwards, outbox fil
   );
 });
 
+test("Profile badge and avatar frame customization updates obey owner-only and bounded-string rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "أحمد",
+      about: "متاح على وصال",
+      profileTheme: "DEFAULT",
+      profileBadge: "VERIFIED_CHECK",
+      avatarFrame: "EMERALD_HALO",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("directory").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "أحمد",
+      searchName: "أحمد",
+      about: "متاح على وصال",
+      avatarColorIndex: 1,
+      online: true,
+      profileTheme: "DEFAULT",
+      profileBadge: "VERIFIED_CHECK",
+      avatarFrame: "EMERALD_HALO",
+      discoverable: true,
+      lastSeenAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      profileTheme: "MIDNIGHT_AURORA",
+      profileBadge: "CROWN_GOLD",
+      avatarFrame: "ROYAL_GOLD",
+      profileLinks: ["https://wesal.example"],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("directory").doc(ALICE_UID).update({
+      profileTheme: "MIDNIGHT_AURORA",
+      profileBadge: "CROWN_GOLD",
+      avatarFrame: "ROYAL_GOLD",
+      profileLinks: ["https://wesal.example"],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Oversized badge string (>40 chars) or non-owner updates are rejected
+  await assertFails(
+    aliceDb.collection("directory").doc(ALICE_UID).update({
+      profileBadge: "X".repeat(41),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("directory").doc(ALICE_UID).update({
+      profileBadge: "PREMIUM_STAR",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Cloud backup chunks and restoredMessages enforce owner-only access, size limits, and backward compatibility", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+  const backupId = "bk_full_1";
+  const legacyBackupId = "bk_legacy_1";
+
+  // Legacy backup format without new optional fields still succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc(legacyBackupId).set({
+      accountEmail: "alice@example.com",
+      displayName: "أحمد",
+      chatCount: 2,
+      messageCount: 24,
+      storyCount: 1,
+      folderCount: 1,
+      wallpaperPreset: "OBSIDIAN_EMERALD",
+      snapshotSummary: "{}",
+      status: "COMPLETED",
+      createdAt: past,
+    })
+  );
+
+  // New backup chunk write succeeds for owner before manifest creation
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID)
+      .collection("backups").doc(backupId)
+      .collection("chunks").doc("chunk_0")
+      .set({
+        chunkIndex: 0,
+        itemCount: 5,
+        payloadJson: JSON.stringify({
+          contacts: [{ uid: BOB_UID, displayName: "سارة" }],
+          chats: [{ id: "dm_1", type: "DIRECT", title: "سارة" }],
+          messages: [{ id: "m_1", chatId: "dm_1", senderId: BOB_UID, text: "أهلاً" }],
+        }),
+        createdAt: past,
+      })
+  );
+
+  // Full backup manifest write with customization metadata & backupType AUTO succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc(backupId).set({
+      accountEmail: "alice@example.com",
+      displayName: "أحمد",
+      backupType: "AUTO",
+      chatCount: 1,
+      messageCount: 1,
+      contactCount: 1,
+      storyCount: 0,
+      folderCount: 2,
+      chunkCount: 1,
+      wallpaperPreset: "MIDNIGHT_SAPPHIRE",
+      profileBadge: "VERIFIED_CHECK",
+      avatarFrame: "EMERALD_HALO",
+      profileTheme: "MIDNIGHT_AURORA",
+      snapshotSummary: JSON.stringify({ version: 2 }),
+      status: "COMPLETED",
+      createdAt: past,
+    })
+  );
+
+  // Invalid backupType or oversized chunk (>200,000 chars) is rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("bk_bad_type").set({
+      displayName: "أحمد",
+      backupType: "UNKNOWN_MODE",
+      chatCount: 1,
+      messageCount: 1,
+      storyCount: 0,
+      folderCount: 0,
+      wallpaperPreset: "OBSIDIAN_EMERALD",
+      status: "COMPLETED",
+      createdAt: past,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID)
+      .collection("backups").doc(backupId)
+      .collection("chunks").doc("chunk_oversized")
+      .set({
+        chunkIndex: 1,
+        itemCount: 1,
+        payloadJson: "x".repeat(200001),
+        createdAt: past,
+      })
+  );
+
+  // Outsider Bob cannot read or write Alice's backup chunks
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID)
+      .collection("backups").doc(backupId)
+      .collection("chunks").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID)
+      .collection("backups").doc(backupId)
+      .collection("chunks").doc("chunk_9").set({
+        chunkIndex: 9,
+        itemCount: 1,
+        payloadJson: "{}",
+        createdAt: past,
+      })
+  );
+
+  // Restored peer message archive succeeds for owner Alice and is denied for Bob
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("restoredMessages").doc("dm_1__m_1").set({
+      originalMessageId: "m_1",
+      chatId: "dm_1",
+      chatTitle: "سارة",
+      senderId: BOB_UID,
+      senderName: "سارة",
+      type: "TEXT",
+      text: "رسالة مستعادة من النسخة الاحتياطية",
+      sentAtMillis: Date.now() - 10000,
+      backupId,
+      createdAt: past,
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("restoredMessages").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("restoredMessages").doc("dm_1__m_2").set({
+      originalMessageId: "m_2",
+      chatId: "dm_1",
+      senderId: BOB_UID,
+      senderName: "سارة",
+      type: "TEXT",
+      text: "محاولة حقن",
+      backupId,
+      createdAt: past,
+    })
+  );
+
+  // Owner can delete chunks and restoredMessages cleanly
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID)
+      .collection("backups").doc(backupId)
+      .collection("chunks").doc("chunk_0").delete()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc(backupId).delete()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("restoredMessages").doc("dm_1__m_1").delete()
+  );
+});
+
+
+

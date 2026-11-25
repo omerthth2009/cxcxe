@@ -71,10 +71,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.AvatarFramePreset
 import com.example.data.model.Chat
 import com.example.data.model.ChatType
 import com.example.data.model.CustomFolder
 import com.example.data.model.DirectoryUser
+import com.example.data.model.ProfileBadgePreset
 import com.example.data.model.UiState
 import com.example.data.model.UsernameLookupState
 import com.example.ui.components.AuroraGlassBackground
@@ -84,6 +86,7 @@ import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalHeaderContainer
+import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSearchField
 import com.example.ui.components.formatChatListTime
 import com.example.ui.theme.LocalWesalColors
@@ -270,14 +273,33 @@ fun GlobalSearchScreen(
                                     isGroup = chat.resolvedType() != ChatType.DIRECT,
                                     isSavedMessages = peerId == null && chat.resolvedType() == ChatType.DIRECT,
                                     photoBase64 = if (chat.resolvedType() == ChatType.DIRECT) peerDir?.visiblePhotoBase64() else null,
+                                    framePreset = if (chat.resolvedType() == ChatType.DIRECT) {
+                                        peerDir?.resolvedAvatarFrame() ?: AvatarFramePreset.CLASSIC
+                                    } else {
+                                        AvatarFramePreset.CLASSIC
+                                    },
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = chatTitle,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Text(
+                                            text = chatTitle,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        if (chat.resolvedType() == ChatType.DIRECT) {
+                                            WesalProfileBadgeIcon(
+                                                badge = peerDir?.resolvedProfileBadge() ?: ProfileBadgePreset.NONE,
+                                                size = 16.dp,
+                                            )
+                                        }
+                                    }
                                     val peerHandle = peerDir?.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
                                     val subtitleText = listOfNotNull(
                                         peerHandle,
@@ -372,13 +394,30 @@ fun GlobalSearchScreen(
                                     size = 44.dp,
                                     online = person.online && person.showOnlineStatus,
                                     photoBase64 = person.visiblePhotoBase64(),
+                                    framePreset = person.resolvedAvatarFrame(),
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .clickable { onOpenContactInfo(person.uid) },
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(person.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Text(
+                                            text = person.displayName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        WesalProfileBadgeIcon(
+                                            badge = person.resolvedProfileBadge(),
+                                            size = 16.dp,
+                                        )
+                                    }
                                     val sub = if (!person.username.isNullOrBlank()) "@${person.username} • ${person.about}" else person.about
                                     Text(
                                         text = sub.ifBlank { "مستخدم على وصال" },

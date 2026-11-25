@@ -1,0 +1,154 @@
+package com.example.data.work
+
+import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.example.data.firestore.FirestoreProvider
+import com.example.data.model.PrivateUser
+import com.example.data.preferences.ThemePreferencesRepository
+import com.example.data.repository.AuthRepository
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import java.util.concurrent.TimeUnit
+
+class CloudBackupWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val currentUser = Firebase.auth.currentUser ?: return Result.success()
+        val themePrefs = ThemePreferencesRepository(applicationContext)
+        val autoEnabled = runCatching { themePrefs.autoBackupEnabledFlow.first() }.getOrDefault(true)
+        if (!autoEnabled) return Result.success()
+
+        val db = FirestoreProvider.getInstance(applicationContext)
+        val authRepository = AuthRepository(db, Firebase.auth)
+        val profile = runCatching {
+            val snap = FirestoreProvider.getDocumentWithCacheFallback(
+                db.collection("users").document(currentUser.uid),
+                timeoutMs = 2_500L,
+            )
+            snap?.toObject(PrivateUser::class.java)
+        }.getOrNull()
+
+        val appearancePrefs = runCatching { themePrefs.currentAppearancePrefs() }.getOrNull()
+
+        return try {
+            val result = authRepository.createCloudBackup(
+                profile = profile,
+                backupType = "AUTO",
+                appearancePrefs = appearancePrefs,
+            )
+            val saved = result.getOrElse { err ->
+                return if (OutboxRetryClassifier.isRetryableFailure(err) && runAttemptCount < MAX_RETRY_ATTEMPTS) {
+                    Result.retry()
+                } else {
+                    Result.failure()
+                }
+            }
+            themePrefs.setLastBackupMeta(
+                millis = System.currentTimeMillis(),
+                backupType = "AUTO",
+                chatCount = saved.chatCount,
+                messageCount = saved.messageCount,
+            )
+            Result.success()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (OutboxRetryClassifier.isRetryableFailure(e) && runAttemptCount < MAX_RETRY_ATTEMPTS) {
+                Result.retry()
+            } else {
+                Result.failure()
+            }
+        }
+    }
+
+    companion object {
+        private const val MAX_RETRY_ATTEMPTS = 4
+    }
+}
+
+object CloudBackupScheduler {
+    const val UNIQUE_PERIODIC_BACKUP_WORK = "wesal_periodic_cloud_backup"
+    const val UNIQUE_ONE_TIME_BACKUP_WORK = "wesal_immediate_cloud_backup"
+    const val TAG_CLOUD_BACKUP = "wesal_cloud_backup"
+    private const val AUTO_BACKUP_INTERVAL_HOURS = 12L
+
+    fun syncAutoBackupSchedule(context: Context, enabled: Boolean) {
+        val wm = runCatching { WorkManager.getInstance(context.applicationContext) }.getOrNull() ?: return
+        if (!enabled) {
+            runCatching { wm.cancelUniqueWork(UNIQUE_PERIODIC_BACKUP_WORK) }
+            return
+        }
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val request = PeriodicWorkRequestBuilder<CloudBackupWorker>(
+            AUTO_BACKUP_INTERVAL_HOURS,
+            TimeUnit.HOURS,
+        )
+            .setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5L, TimeUnit.MINUTES)
+            .addTag(TAG_CLOUD_BACKUP)
+            .build()
+
+        runCatching {
+            wm.enqueueUniquePeriodicWork(
+                UNIQUE_PERIODIC_BACKUP_WORK,
+                ExistingPeriodicWorkPolicy.KEEP,
+                request,
+            )
+        }
+    }
+
+    suspend fun triggerAutoBackupIfDue(
+        context: Context,
+        themePreferencesRepository: ThemePreferencesRepository,
+        minIntervalMillis: Long = AUTO_BACKUP_INTERVAL_HOURS * 3_600_000L,
+    ) {
+        if (Firebase.auth.currentUser == null) return
+        val enabled = runCatching { themePreferencesRepository.autoBackupEnabledFlow.first() }.getOrDefault(true)
+        if (!enabled) return
+        val lastMillis = runCatching { themePreferencesRepository.lastBackupMillisFlow.first() }.getOrDefault(0L)
+        val now = System.currentTimeMillis()
+        if (lastMillis > 0L && (now - lastMillis) < minIntervalMillis) return
+
+        val wm = runCatching { WorkManager.getInstance(context.applicationContext) }.getOrNull() ?: return
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val request = OneTimeWorkRequestBuilder<CloudBackupWorker>()
+            .setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 2L, TimeUnit.MINUTES)
+            .addTag(TAG_CLOUD_BACKUP)
+            .build()
+
+        runCatching {
+            wm.enqueueUniqueWork(
+                UNIQUE_ONE_TIME_BACKUP_WORK,
+                ExistingWorkPolicy.KEEP,
+                request,
+            )
+        }
+    }
+
+    fun cancelAll(context: Context) {
+        runCatching {
+            val wm = WorkManager.getInstance(context.applicationContext)
+            wm.cancelUniqueWork(UNIQUE_PERIODIC_BACKUP_WORK)
+            wm.cancelUniqueWork(UNIQUE_ONE_TIME_BACKUP_WORK)
+        }
+    }
+}

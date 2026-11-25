@@ -85,6 +85,8 @@ service cloud.firestore {
              (!('presenceStatus' in data) || data.presenceStatus in ['AVAILABLE', 'BUSY', 'STUDYING', 'WORKING', 'AWAY', 'INVISIBLE']) &&
              (!('customStatusText' in data) || (data.customStatusText is string && data.customStatusText.size() <= 60)) &&
              (!('profileTheme' in data) || (data.profileTheme is string && data.profileTheme.size() <= 40)) &&
+             (!('profileBadge' in data) || (data.profileBadge is string && data.profileBadge.size() <= 40)) &&
+             (!('avatarFrame' in data) || (data.avatarFrame is string && data.avatarFrame.size() <= 40)) &&
              (!('profileCoverBase64' in data) || (data.profileCoverBase64 is string && data.profileCoverBase64.size() <= 250000)) &&
              (!('profileLinks' in data) || isBoundedStringList(data.profileLinks, 3)) &&
              (!('lastSeen' in data) || (data.lastSeen is timestamp && data.lastSeen <= request.time)) &&
@@ -95,13 +97,41 @@ service cloud.firestore {
     function isValidBackup(data) {
       return (!('accountEmail' in data) || (data.accountEmail is string && data.accountEmail.size() <= 254)) &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             (!('backupType' in data) || data.backupType in ['MANUAL', 'AUTO']) &&
              data.chatCount is int && data.chatCount >= 0 && data.chatCount <= 10000 &&
              data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 500000 &&
+             (!('contactCount' in data) || (data.contactCount is int && data.contactCount >= 0 && data.contactCount <= 10000)) &&
              data.storyCount is int && data.storyCount >= 0 && data.storyCount <= 10000 &&
              data.folderCount is int && data.folderCount >= 0 && data.folderCount <= 50 &&
+             (!('chunkCount' in data) || (data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 500)) &&
              data.wallpaperPreset is string && data.wallpaperPreset.size() <= 32 &&
+             (!('profileBadge' in data) || (data.profileBadge is string && data.profileBadge.size() <= 40)) &&
+             (!('avatarFrame' in data) || (data.avatarFrame is string && data.avatarFrame.size() <= 40)) &&
+             (!('profileTheme' in data) || (data.profileTheme is string && data.profileTheme.size() <= 40)) &&
              (!('snapshotSummary' in data) || (data.snapshotSummary is string && data.snapshotSummary.size() <= 200000)) &&
              data.status is string && data.status.size() <= 32 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidBackupChunk(data) {
+      return data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 500 &&
+             data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 10000 &&
+             data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 200000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidRestoredMessage(data) {
+      return data.originalMessageId is string && isValidId(data.originalMessageId) &&
+             data.chatId is string && isValidId(data.chatId) &&
+             (!('chatTitle' in data) || (data.chatTitle is string && data.chatTitle.size() <= 80)) &&
+             data.senderId is string && isValidId(data.senderId) &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+             data.type in ['TEXT', 'IMAGE', 'VIDEO', 'AUDIO', 'FILE', 'POLL', 'LOCATION', 'SYSTEM'] &&
+             data.text is string && data.text.size() <= 4000 &&
+             (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 1000)) &&
+             (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 160)) &&
+             (!('sentAtMillis' in data) || (data.sentAtMillis is int && data.sentAtMillis >= 0)) &&
+             data.backupId is string && isValidId(data.backupId) &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
@@ -131,6 +161,8 @@ service cloud.firestore {
              (!('presenceStatus' in data) || data.presenceStatus in ['AVAILABLE', 'BUSY', 'STUDYING', 'WORKING', 'AWAY', 'INVISIBLE']) &&
              (!('customStatusText' in data) || (data.customStatusText is string && data.customStatusText.size() <= 60)) &&
              (!('profileTheme' in data) || (data.profileTheme is string && data.profileTheme.size() <= 40)) &&
+             (!('profileBadge' in data) || (data.profileBadge is string && data.profileBadge.size() <= 40)) &&
+             (!('avatarFrame' in data) || (data.avatarFrame is string && data.avatarFrame.size() <= 40)) &&
              (!('profileCoverBase64' in data) || (data.profileCoverBase64 is string && data.profileCoverBase64.size() <= 250000)) &&
              (!('profileLinks' in data) || isBoundedStringList(data.profileLinks, 3)) &&
              data.discoverable is bool &&
@@ -444,7 +476,7 @@ service cloud.firestore {
                          'mutedStoryAuthorIds', 'customFolders', 'lastSeenPrivacy',
                          'profilePhotoPrivacy', 'storyPrivacyDefault', 'storyExcludedIds',
                          'readReceiptsEnabled', 'wallpaperPreset', 'fcmToken', 'onlineStatus',
-                         'presenceStatus', 'customStatusText', 'profileTheme', 'profileCoverBase64', 'profileLinks',
+                         'presenceStatus', 'customStatusText', 'profileTheme', 'profileBadge', 'avatarFrame', 'profileCoverBase64', 'profileLinks',
                          'lastSeen', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidPrivateUser(incoming(), userId) &&
@@ -464,7 +496,7 @@ service cloud.firestore {
                          'mutedStoryAuthorIds', 'customFolders', 'lastSeenPrivacy',
                          'profilePhotoPrivacy', 'storyPrivacyDefault', 'storyExcludedIds',
                          'readReceiptsEnabled', 'wallpaperPreset', 'fcmToken', 'onlineStatus',
-                         'presenceStatus', 'customStatusText', 'profileTheme', 'profileCoverBase64', 'profileLinks',
+                         'presenceStatus', 'customStatusText', 'profileTheme', 'profileBadge', 'avatarFrame', 'profileCoverBase64', 'profileLinks',
                          'lastSeen', 'updatedAt'
                        ]) &&
                        (!('normalizedUsername' in incoming()) ||
@@ -481,10 +513,47 @@ service cloud.firestore {
                          isValidId(backupId) &&
                          request.auth.uid == userId &&
                          incoming().keys().hasAll(['displayName', 'chatCount', 'messageCount', 'storyCount', 'folderCount', 'wallpaperPreset', 'status', 'createdAt']) &&
-                         incoming().keys().hasOnly(['accountEmail', 'displayName', 'chatCount', 'messageCount', 'storyCount', 'folderCount', 'wallpaperPreset', 'snapshotSummary', 'status', 'createdAt']) &&
+                         incoming().keys().hasOnly([
+                           'accountEmail', 'displayName', 'backupType',
+                           'chatCount', 'messageCount', 'contactCount', 'storyCount', 'folderCount', 'chunkCount',
+                           'wallpaperPreset', 'profileBadge', 'avatarFrame', 'profileTheme',
+                           'snapshotSummary', 'status', 'createdAt'
+                         ]) &&
                          isValidBackup(incoming());
         allow update: if false;
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(backupId) && request.auth.uid == userId;
+
+        match /chunks/{chunkId} {
+          allow get: if isSignedIn() && isValidId(userId) && isValidId(backupId) && isValidId(chunkId) && request.auth.uid == userId;
+          allow list: if isSignedIn() && isValidId(userId) && isValidId(backupId) && request.auth.uid == userId;
+          allow create: if isSignedIn() &&
+                           isValidId(userId) &&
+                           isValidId(backupId) &&
+                           isValidId(chunkId) &&
+                           request.auth.uid == userId &&
+                           incoming().keys().hasAll(['chunkIndex', 'itemCount', 'payloadJson', 'createdAt']) &&
+                           incoming().keys().hasOnly(['chunkIndex', 'itemCount', 'payloadJson', 'createdAt']) &&
+                           isValidBackupChunk(incoming());
+          allow update: if false;
+          allow delete: if isSignedIn() && isValidId(userId) && isValidId(backupId) && isValidId(chunkId) && request.auth.uid == userId;
+        }
+      }
+
+      match /restoredMessages/{messageId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(messageId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(messageId) &&
+                         request.auth.uid == userId &&
+                         incoming().keys().hasAll(['originalMessageId', 'chatId', 'senderId', 'senderName', 'type', 'text', 'backupId', 'createdAt']) &&
+                         incoming().keys().hasOnly([
+                           'originalMessageId', 'chatId', 'chatTitle', 'senderId', 'senderName',
+                           'type', 'text', 'mediaUrl', 'fileName', 'sentAtMillis', 'backupId', 'createdAt'
+                         ]) &&
+                         isValidRestoredMessage(incoming());
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(messageId) && request.auth.uid == userId;
       }
 
       match /sessions/{sessionId} {
@@ -645,7 +714,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'uid', 'displayName', 'searchName', 'username', 'normalizedUsername', 'searchUsername',
                          'about', 'avatarColorIndex', 'photoUrl', 'photoBase64', 'online',
-                         'presenceStatus', 'customStatusText', 'profileTheme', 'profileCoverBase64', 'profileLinks',
+                         'presenceStatus', 'customStatusText', 'profileTheme', 'profileBadge', 'avatarFrame', 'profileCoverBase64', 'profileLinks',
                          'discoverable', 'showOnlineStatus', 'showPhoto', 'lastSeenAt', 'updatedAt'
                        ]) &&
                        isValidDirectoryUser(incoming(), userId) &&
@@ -660,7 +729,7 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'displayName', 'searchName', 'username', 'normalizedUsername', 'searchUsername',
                          'about', 'avatarColorIndex', 'photoUrl', 'photoBase64', 'online',
-                         'presenceStatus', 'customStatusText', 'profileTheme', 'profileCoverBase64', 'profileLinks',
+                         'presenceStatus', 'customStatusText', 'profileTheme', 'profileBadge', 'avatarFrame', 'profileCoverBase64', 'profileLinks',
                          'discoverable', 'showOnlineStatus', 'showPhoto', 'lastSeenAt', 'updatedAt'
                        ]) &&
                        (!('normalizedUsername' in incoming()) ||

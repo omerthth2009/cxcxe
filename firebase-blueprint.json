@@ -32,6 +32,8 @@
         "presenceStatus": { "type": "string", "enum": ["AVAILABLE", "BUSY", "STUDYING", "WORKING", "AWAY", "INVISIBLE"] },
         "customStatusText": { "type": "string" },
         "profileTheme": { "type": "string" },
+        "profileBadge": { "type": "string" },
+        "avatarFrame": { "type": "string" },
         "profileCoverBase64": { "type": "string" },
         "profileLinks": { "type": "array" },
         "lastSeen": { "type": "string", "format": "date-time" },
@@ -54,21 +56,59 @@
     },
     "UserBackup": {
       "title": "UserBackup",
-      "description": "Cloud backup snapshot stored directly in Firestore per authenticated user.",
+      "description": "Cloud backup manifest snapshot stored directly in Firestore per authenticated user.",
       "type": "object",
       "properties": {
         "accountEmail": { "type": "string" },
         "displayName": { "type": "string" },
+        "backupType": { "type": "string", "enum": ["MANUAL", "AUTO"] },
         "chatCount": { "type": "integer" },
         "messageCount": { "type": "integer" },
+        "contactCount": { "type": "integer" },
         "storyCount": { "type": "integer" },
         "folderCount": { "type": "integer" },
+        "chunkCount": { "type": "integer" },
         "wallpaperPreset": { "type": "string" },
+        "profileBadge": { "type": "string" },
+        "avatarFrame": { "type": "string" },
+        "profileTheme": { "type": "string" },
         "snapshotSummary": { "type": "string" },
         "status": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["displayName", "chatCount", "messageCount", "storyCount", "folderCount", "wallpaperPreset", "status", "createdAt"]
+    },
+    "UserBackupChunk": {
+      "title": "UserBackupChunk",
+      "description": "Chunked JSON backup payload containing real contacts, chats, and messages.",
+      "type": "object",
+      "properties": {
+        "chunkIndex": { "type": "integer" },
+        "itemCount": { "type": "integer" },
+        "payloadJson": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chunkIndex", "itemCount", "payloadJson", "createdAt"]
+    },
+    "RestoredArchiveMessage": {
+      "title": "RestoredArchiveMessage",
+      "description": "Owner-scoped archive copy of peer-authored messages restored from cloud backup for seamless timeline merge.",
+      "type": "object",
+      "properties": {
+        "originalMessageId": { "type": "string" },
+        "chatId": { "type": "string" },
+        "chatTitle": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "type": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "FILE", "POLL", "LOCATION", "SYSTEM"] },
+        "text": { "type": "string" },
+        "mediaUrl": { "type": "string" },
+        "fileName": { "type": "string" },
+        "sentAtMillis": { "type": "integer" },
+        "backupId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["originalMessageId", "chatId", "senderId", "senderName", "type", "text", "backupId", "createdAt"]
     },
     "UserSession": {
       "title": "UserSession",
@@ -104,6 +144,8 @@
         "presenceStatus": { "type": "string", "enum": ["AVAILABLE", "BUSY", "STUDYING", "WORKING", "AWAY", "INVISIBLE"] },
         "customStatusText": { "type": "string" },
         "profileTheme": { "type": "string" },
+        "profileBadge": { "type": "string" },
+        "avatarFrame": { "type": "string" },
         "profileCoverBase64": { "type": "string" },
         "profileLinks": { "type": "array" },
         "discoverable": { "type": "boolean" },
@@ -466,6 +508,14 @@
     "/users/{userId}/backups/{backupId}": {
       "schema": { "$ref": "#/entities/UserBackup" },
       "description": "Per-user Firestore cloud backup snapshots."
+    },
+    "/users/{userId}/backups/{backupId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/UserBackupChunk" },
+      "description": "Per-backup chunked JSON payloads storing real contacts, chats, and messages."
+    },
+    "/users/{userId}/restoredMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/RestoredArchiveMessage" },
+      "description": "Owner-scoped restored archive of peer-authored messages merged into chat timelines."
     },
     "/users/{userId}/sessions/{sessionId}": {
       "schema": { "$ref": "#/entities/UserSession" },

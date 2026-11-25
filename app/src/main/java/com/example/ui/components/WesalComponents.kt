@@ -89,6 +89,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.res.painterResource
 import com.example.R
 import com.example.data.media.MediaCompressor
+import com.example.data.model.AvatarFramePreset
 import com.example.ui.theme.AvatarPalette
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WallpaperPreset
@@ -379,11 +380,17 @@ fun WesalAvatar(
     isSavedMessages: Boolean = false,
     photoBase64: String? = null,
     modifier: Modifier = Modifier,
+    framePreset: AvatarFramePreset = AvatarFramePreset.CLASSIC,
+    frameGapColor: Color? = null,
 ) {
     val primaryColor = if (isSavedMessages) MaterialTheme.colorScheme.primary else AvatarPalette[abs(colorIndex) % AvatarPalette.size]
     val secondaryColor = if (isSavedMessages) MaterialTheme.colorScheme.secondary else AvatarPalette[(abs(colorIndex) + 3) % AvatarPalette.size]
     val initials = rememberInitials(name, isGroup)
     val glass = LocalWesalColors.current
+    val resolvedGapColor = frameGapColor ?: glass.glassHigh
+    val hasCustomFrame = !isSavedMessages && framePreset != AvatarFramePreset.CLASSIC
+    val outerRingWidth = if (hasCustomFrame) (size.value * 0.062f).dp.coerceIn(2.2.dp, 4.5.dp) else 1.5.dp
+    val innerGapWidth = if (hasCustomFrame) (size.value * 0.032f).dp.coerceIn(1.2.dp, 2.5.dp) else 0.dp
     val avatarBitmap by androidx.compose.runtime.produceState(
         initialValue = if (isSavedMessages) null else MediaCompressor.getCachedBitmap(photoBase64),
         key1 = photoBase64,
@@ -410,17 +417,45 @@ fun WesalAvatar(
         scale
     } else 1f
 
+    val frameBrush = if (hasCustomFrame) {
+        Brush.sweepGradient(
+            colors = listOf(
+                Color(framePreset.startColorLong),
+                Color(framePreset.endColorLong),
+                Color(framePreset.startColorLong).copy(alpha = 0.88f),
+                Color(framePreset.endColorLong),
+                Color(framePreset.startColorLong),
+            )
+        )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(Color.White.copy(alpha = 0.82f), Color.White.copy(alpha = 0.42f))
+        )
+    }
+
     Box(modifier = modifier.size(size)) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
+                .border(outerRingWidth, frameBrush, CircleShape)
+                .then(
+                    if (hasCustomFrame) {
+                        Modifier
+                            .padding(outerRingWidth)
+                            .clip(CircleShape)
+                            .background(resolvedGapColor)
+                            .padding(innerGapWidth)
+                    } else {
+                        Modifier
+                    }
+                )
+                .clip(CircleShape)
                 .background(
                     Brush.linearGradient(
                         colors = listOf(primaryColor, secondaryColor),
                     )
-                )
-                .border(1.5.dp, Color.White.copy(alpha = 0.78f), CircleShape),
+                ),
             contentAlignment = Alignment.Center,
         ) {
             val bmp = avatarBitmap
@@ -469,7 +504,7 @@ fun WesalAvatar(
                     }
                     .clip(CircleShape)
                     .background(glass.onlinePulse)
-                    .border(2.dp, Color.White, CircleShape)
+                    .border(2.dp, resolvedGapColor, CircleShape)
             )
         }
     }

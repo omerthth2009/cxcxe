@@ -71,6 +71,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
+import com.example.data.model.CachedAuthSession
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.theme.LocalWesalColors
@@ -180,6 +181,7 @@ fun AuthScreen(
     onAuthSuccess: () -> Unit,
     onGuestSignIn: () -> Unit = {},
     allowAutoSignIn: Boolean = true,
+    cachedSessionHint: CachedAuthSession? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -188,13 +190,15 @@ fun AuthScreen(
     var isAutoChecking by remember { mutableStateOf(allowAutoSignIn) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(allowAutoSignIn) {
+    LaunchedEffect(allowAutoSignIn, cachedSessionHint?.uid) {
         if (!allowAutoSignIn) {
             isAutoChecking = false
             return@LaunchedEffect
         }
         isAutoChecking = true
-        kotlinx.coroutines.delay(350L)
+        if (cachedSessionHint == null) {
+            kotlinx.coroutines.delay(250L)
+        }
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManagerLazy.value,
@@ -322,6 +326,52 @@ fun AuthScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+
+                        if (cachedSessionHint != null) {
+                            Surface(
+                                color = glass.surfaceTierInner,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("cached_session_hint"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PersonOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "الحساب المحفوظ: ${cachedSessionHint.displayName.ifBlank { "مستخدم وصال" }}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        val sub = buildString {
+                                            if (cachedSessionHint.username.isNotBlank()) append("@${cachedSessionHint.username}")
+                                            if (cachedSessionHint.email.isNotBlank()) {
+                                                if (isNotEmpty()) append(" • ")
+                                                append(cachedSessionHint.email)
+                                            }
+                                        }
+                                        if (sub.isNotBlank()) {
+                                            Text(
+                                                text = sub,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         AnimatedVisibility(visible = isAutoChecking && !isLoading) {

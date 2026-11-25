@@ -103,6 +103,7 @@ import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.WesalActionIconButton
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.viewmodel.HomeViewModel
@@ -1175,11 +1176,12 @@ private fun UsernameLookupUserCard(
                     size = 50.dp,
                     online = peer.online && peer.showOnlineStatus,
                     photoBase64 = peer.visiblePhotoBase64(),
+                    framePreset = peer.resolvedAvatarFrame(),
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Text(
                             text = peer.displayName,
@@ -1187,6 +1189,11 @@ private fun UsernameLookupUserCard(
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        WesalProfileBadgeIcon(
+                            badge = peer.resolvedProfileBadge(),
+                            size = 17.dp,
                         )
                         if (isSelf) {
                             Text(
@@ -1292,19 +1299,30 @@ private fun ContactPersonRowCard(
                 size = 50.dp,
                 online = peer.online && peer.showOnlineStatus,
                 photoBase64 = peer.visiblePhotoBase64(),
+                framePreset = peer.resolvedAvatarFrame(),
                 modifier = Modifier
                     .clip(CircleShape)
                     .clickable(onClick = onOpenProfile),
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = peer.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = peer.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    WesalProfileBadgeIcon(
+                        badge = peer.resolvedProfileBadge(),
+                        size = 16.dp,
+                    )
+                }
                 val subtitle = when {
                     !peer.username.isNullOrBlank() -> "@${peer.username} • ${peer.about.ifBlank { "متاح على وصال" }}"
                     else -> peer.about.ifBlank { "متاح على وصال" }

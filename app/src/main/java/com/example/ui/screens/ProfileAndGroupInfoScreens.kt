@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -127,16 +128,19 @@ import com.example.data.media.ChatMediaManager
 import com.example.data.media.MediaCompressor
 import com.example.data.media.PlaybackState
 import com.example.data.media.VoiceNoteManager
+import com.example.data.model.AvatarFramePreset
 import com.example.data.model.CallType
 import com.example.data.model.Chat
 import com.example.data.model.ChatType
 import com.example.data.model.Message
 import com.example.data.model.MessageType
+import com.example.data.model.ProfileBadgePreset
 import com.example.data.model.ProfileThemePreset
 import com.example.data.model.UiState
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
+import com.example.ui.components.FullscreenAvatarViewerDialog
 import com.example.ui.components.FullscreenVideoPlayerDialog
 import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GroupActivitiesBottomSheet
@@ -144,6 +148,7 @@ import com.example.ui.components.SegmentedStatusRing
 import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.WesalActionIconButton
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.components.ZoomableFullscreenImageDialog
 import com.example.ui.components.formatDurationMillis
@@ -163,6 +168,7 @@ fun ContactProfileScreen(
     sharedVoiceManager: VoiceNoteManager? = null,
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val appName = stringResource(id = R.string.app_name)
     val scope = rememberCoroutineScope()
     val peer by viewModel.peerUser.collectAsStateWithLifecycle()
@@ -196,6 +202,7 @@ fun ContactProfileScreen(
     var showPeerStoryViewer by remember { mutableStateOf(false) }
     var fullscreenStoryVideo by remember { mutableStateOf<com.example.data.model.StatusItem?>(null) }
     var showPeerQrDialog by remember { mutableStateOf(false) }
+    var showFullscreenAvatar by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { snackbarHostState.showSnackbar(it) }
@@ -255,56 +262,66 @@ fun ContactProfileScreen(
                             val themePreset = remember(peer?.profileTheme) {
                                 ProfileThemePreset.fromRaw(peer?.profileTheme)
                             }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(124.dp)
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(
-                                                Color(themePreset.startColorLong),
-                                                Color(themePreset.endColorLong),
-                                            )
-                                        )
-                                    ),
-                            ) {
-                                if (coverBitmap != null) {
-                                    Image(
-                                        bitmap = coverBitmap.asImageBitmap(),
-                                        contentDescription = "صورة غلاف الملف",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
+                            val peerBadge = remember(peer?.profileBadge) {
+                                ProfileBadgePreset.fromRaw(peer?.profileBadge)
+                            }
+                            val peerFrame = remember(peer?.avatarFrame) {
+                                AvatarFramePreset.fromRaw(peer?.avatarFrame)
+                            }
+                            val activeStories = peerStories
+                            val currentPeer = peer
+                            val hasActiveStories = activeStories != null && activeStories.statuses.isNotEmpty()
+                            val heroBannerHeight = 122.dp
+                            val heroAvatarSize = if (hasActiveStories) 102.dp else 94.dp
+
+                            Box(modifier = Modifier.fillMaxWidth()) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxSize()
+                                        .fillMaxWidth()
+                                        .height(heroBannerHeight)
                                         .background(
-                                            Brush.verticalGradient(
+                                            Brush.linearGradient(
                                                 listOf(
-                                                    Color.Transparent,
-                                                    glass.glassHigh.copy(alpha = 0.55f),
+                                                    Color(themePreset.startColorLong),
+                                                    Color(themePreset.endColorLong),
                                                 )
                                             )
                                         ),
-                                )
-                            }
-
-                            // Overlapping avatar
-                            val activeStories = peerStories
-                            val currentPeer = peer
-                            Box(
-                                modifier = Modifier
-                                    .offset(y = (-48).dp)
-                                    .border(3.5.dp, glass.glassHigh, CircleShape)
-                                    .clip(CircleShape),
-                            ) {
-                                if (activeStories != null && activeStories.statuses.isNotEmpty()) {
+                                ) {
+                                    if (coverBitmap != null) {
+                                        Image(
+                                            bitmap = coverBitmap.asImageBitmap(),
+                                            contentDescription = "صورة غلاف الملف",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
                                     Box(
                                         modifier = Modifier
-                                            .clip(CircleShape)
-                                            .clickable { showPeerStoryViewer = true },
-                                    ) {
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(
+                                                        Color.Transparent,
+                                                        glass.glassHigh.copy(alpha = 0.52f),
+                                                    )
+                                                )
+                                            ),
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = heroBannerHeight - (heroAvatarSize / 2))
+                                        .border(3.dp, glass.glassHigh, CircleShape)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            if (hasActiveStories) showPeerStoryViewer = true
+                                            else showFullscreenAvatar = true
+                                        },
+                                ) {
+                                    if (hasActiveStories && activeStories != null) {
                                         SegmentedStatusRing(
                                             segmentCount = activeStories.statuses.size,
                                             hasUnseen = activeStories.hasUnseen,
@@ -316,28 +333,33 @@ fun ContactProfileScreen(
                                                 size = 88.dp,
                                                 online = currentPeer?.online == true && currentPeer.showOnlineStatus,
                                                 photoBase64 = currentPeer?.visiblePhotoBase64(),
+                                                framePreset = peerFrame,
+                                                frameGapColor = glass.glassHigh,
                                             )
                                         }
+                                    } else {
+                                        WesalAvatar(
+                                            name = displayName,
+                                            colorIndex = currentPeer?.avatarColorIndex?.toInt() ?: 0,
+                                            size = 94.dp,
+                                            online = currentPeer?.online == true && currentPeer.showOnlineStatus,
+                                            photoBase64 = currentPeer?.visiblePhotoBase64(),
+                                            framePreset = peerFrame,
+                                            frameGapColor = glass.glassHigh,
+                                        )
                                     }
-                                } else {
-                                    WesalAvatar(
-                                        name = displayName,
-                                        colorIndex = currentPeer?.avatarColorIndex?.toInt() ?: 0,
-                                        size = 94.dp,
-                                        online = currentPeer?.online == true && currentPeer.showOnlineStatus,
-                                        photoBase64 = currentPeer?.visiblePhotoBase64(),
-                                    )
                                 }
                             }
+
+                            Spacer(modifier = Modifier.height(10.dp))
 
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .offset(y = (-34).dp)
-                                    .padding(horizontal = 20.dp),
+                                    .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                if (activeStories != null && activeStories.statuses.isNotEmpty()) {
+                                if (hasActiveStories && activeStories != null) {
                                     Surface(
                                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                                         shape = RoundedCornerShape(14.dp),
@@ -355,24 +377,48 @@ fun ContactProfileScreen(
                                     }
                                     Spacer(modifier = Modifier.height(10.dp))
                                 }
-                                Text(
-                                    text = displayName,
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    textAlign = TextAlign.Center,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = displayName,
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    WesalProfileBadgeIcon(
+                                        badge = peerBadge,
+                                        size = 22.dp,
+                                        badgeTestTag = "contact_profile_badge",
+                                        onClick = {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("شارة: ${peerBadge.labelAr}")
+                                            }
+                                        },
+                                    )
+                                }
                                 if (!currentPeer?.username.isNullOrBlank()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Spacer(modifier = Modifier.height(5.dp))
+                                    val peerHandle = "@${currentPeer?.username}"
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f),
+                                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(peerHandle))
+                                            scope.launch { snackbarHostState.showSnackbar("تم نسخ المعرّف $peerHandle") }
+                                        },
                                     ) {
                                         Text(
-                                            text = "@${currentPeer?.username}",
+                                            text = peerHandle,
                                             style = MaterialTheme.typography.labelLarge,
                                             color = MaterialTheme.colorScheme.primary,
                                             fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                                         )
                                     }
                                 }
@@ -422,7 +468,7 @@ fun ContactProfileScreen(
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
                                     )
                                 }
                             }
@@ -826,6 +872,18 @@ fun ContactProfileScreen(
             onDismiss = { showPeerQrDialog = false },
         )
     }
+
+    if (showFullscreenAvatar) {
+        FullscreenAvatarViewerDialog(
+            displayName = displayName,
+            username = peer?.username,
+            photoBase64 = peer?.visiblePhotoBase64(),
+            colorIndex = peer?.avatarColorIndex?.toInt() ?: 0,
+            badge = peer?.resolvedProfileBadge() ?: ProfileBadgePreset.NONE,
+            frame = peer?.resolvedAvatarFrame() ?: AvatarFramePreset.CLASSIC,
+            onDismiss = { showFullscreenAvatar = false },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -934,54 +992,59 @@ fun GroupInfoScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(88.dp)
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(
-                                                    glass.sentBubbleStart.copy(alpha = 0.85f),
-                                                    glass.sentBubbleEnd.copy(alpha = 0.72f),
-                                                )
-                                            )
-                                        ),
-                                ) {
+                                val groupBannerHeight = 92.dp
+                                val groupAvatarSize = 88.dp
+                                Box(modifier = Modifier.fillMaxWidth()) {
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxSize()
+                                            .fillMaxWidth()
+                                            .height(groupBannerHeight)
                                             .background(
-                                                Brush.verticalGradient(
+                                                Brush.linearGradient(
                                                     listOf(
-                                                        Color.Transparent,
-                                                        glass.glassHigh.copy(alpha = 0.55f),
+                                                        glass.sentBubbleStart.copy(alpha = 0.85f),
+                                                        glass.sentBubbleEnd.copy(alpha = 0.72f),
                                                     )
                                                 )
                                             ),
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .offset(y = (-44).dp)
-                                        .border(3.5.dp, glass.glassHigh, CircleShape)
-                                        .clip(CircleShape),
-                                ) {
-                                    if (isChannel) {
-                                        GlassIconContainer(
-                                            icon = Icons.Rounded.Campaign,
-                                            containerSize = 88.dp,
-                                            iconSize = 44.dp,
-                                            shape = CircleShape,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        listOf(
+                                                            Color.Transparent,
+                                                            glass.glassHigh.copy(alpha = 0.55f),
+                                                        )
+                                                    )
+                                                ),
                                         )
-                                    } else {
-                                        WesalAvatar(name = chat.title, size = 88.dp, isGroup = true)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .padding(top = groupBannerHeight - (groupAvatarSize / 2))
+                                            .border(3.5.dp, glass.glassHigh, CircleShape)
+                                            .clip(CircleShape),
+                                    ) {
+                                        if (isChannel) {
+                                            GlassIconContainer(
+                                                icon = Icons.Rounded.Campaign,
+                                                containerSize = groupAvatarSize,
+                                                iconSize = 44.dp,
+                                                shape = CircleShape,
+                                            )
+                                        } else {
+                                            WesalAvatar(name = chat.title, size = groupAvatarSize, isGroup = true)
+                                        }
                                     }
                                 }
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .offset(y = (-30).dp)
-                                        .padding(horizontal = 22.dp),
+                                        .padding(start = 22.dp, end = 22.dp, bottom = 20.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
                                     Text(
@@ -1228,13 +1291,28 @@ fun GroupInfoScreen(
                                             size = 46.dp,
                                             online = dirMember?.online == true && dirMember.showOnlineStatus,
                                             photoBase64 = dirMember?.visiblePhotoBase64(),
+                                            framePreset = dirMember?.resolvedAvatarFrame() ?: AvatarFramePreset.CLASSIC,
                                         )
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = if (memberId == viewModel.currentUserId) "$memberName (أنت)" else memberName,
-                                                style = MaterialTheme.typography.titleSmall,
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (memberId == viewModel.currentUserId) "$memberName (أنت)" else memberName,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false),
+                                                )
+                                                if (dirMember != null) {
+                                                    WesalProfileBadgeIcon(
+                                                        badge = dirMember.resolvedProfileBadge(),
+                                                        size = 16.dp,
+                                                    )
+                                                }
+                                            }
                                             val memberHandle = dirMember?.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
                                             val roleText = if (memberIsAdmin) {
                                                 if (isChannel) "مشرف القناة" else "مشرف المجموعة"
@@ -1422,10 +1500,26 @@ fun GroupInfoScreen(
                                     size = 46.dp,
                                     online = candidate.online && candidate.showOnlineStatus,
                                     photoBase64 = candidate.visiblePhotoBase64(),
+                                    framePreset = candidate.resolvedAvatarFrame(),
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(candidate.displayName, style = MaterialTheme.typography.titleMedium)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Text(
+                                            candidate.displayName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        WesalProfileBadgeIcon(
+                                            badge = candidate.resolvedProfileBadge(),
+                                            size = 16.dp,
+                                        )
+                                    }
                                     val candidateMeta = listOfNotNull(
                                         candidate.username?.takeIf { it.isNotBlank() }?.let { "@$it" },
                                         candidate.about.takeIf { it.isNotBlank() },

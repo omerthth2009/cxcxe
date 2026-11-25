@@ -108,6 +108,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -130,6 +131,7 @@ import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.backup.BackupPayloadCodec
 import com.example.data.media.MediaCompressor
 import com.example.data.media.VoiceNoteManager
 import com.example.data.media.WesalSoundPlayer
@@ -169,6 +171,9 @@ import com.example.ui.components.formatDurationMillis
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WallpaperPreset
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -236,6 +241,39 @@ fun GuestAppShell(
     }
     val localStatuses = remember { mutableStateListOf<StatusItem>() }
     val localVideoDurations = remember { mutableStateMapOf<String, Long>() }
+    var guestStateHydrated by remember { mutableStateOf(false) }
+
+    LaunchedEffect(themePreferencesRepository) {
+        val rawSaved = themePreferencesRepository.guestStateFlow.first()
+        if (rawSaved.isNotBlank()) {
+            val decoded = BackupPayloadCodec.decodeGuestState(rawSaved)
+            if (decoded.chats.isNotEmpty()) {
+                localChats.clear()
+                localChats.addAll(decoded.chats)
+            }
+            if (decoded.messages.isNotEmpty()) {
+                localMessages.clear()
+                localMessages.addAll(decoded.messages)
+            }
+            if (decoded.statuses.isNotEmpty()) {
+                localStatuses.clear()
+                localStatuses.addAll(decoded.statuses)
+            }
+        }
+        guestStateHydrated = true
+    }
+
+    LaunchedEffect(guestStateHydrated, themePreferencesRepository) {
+        if (!guestStateHydrated) return@LaunchedEffect
+        snapshotFlow {
+            Triple(localChats.toList(), localMessages.toList(), localStatuses.toList())
+        }.collectLatest { (chats, msgs, statuses) ->
+            delay(150L)
+            themePreferencesRepository.saveGuestState(
+                BackupPayloadCodec.encodeGuestState(chats, msgs, statuses)
+            )
+        }
+    }
 
     var activeChatId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }

@@ -72,7 +72,9 @@ import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.TopBarOverflowAction
+import com.example.data.model.AvatarFramePreset
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatDurationSeconds
@@ -689,17 +691,30 @@ private fun GlassCallLogCard(
                 online = !isGroup && peerDir?.online == true && peerDir.showOnlineStatus,
                 isGroup = isGroup,
                 photoBase64 = if (isGroup) null else peerDir?.visiblePhotoBase64(),
+                framePreset = if (isGroup) AvatarFramePreset.CLASSIC else peerDir?.resolvedAvatarFrame() ?: AvatarFramePreset.CLASSIC,
             )
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = peerName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isMissed) glass.missedCallRed else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = peerName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isMissed) glass.missedCallRed else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (!isGroup && peerDir != null) {
+                        WesalProfileBadgeIcon(
+                            badge = peerDir.resolvedProfileBadge(),
+                            size = 16.dp,
+                        )
+                    }
+                }
                 if (!isGroup && !peerDir?.username.isNullOrBlank()) {
                     Text(
                         text = "@${peerDir?.username}",

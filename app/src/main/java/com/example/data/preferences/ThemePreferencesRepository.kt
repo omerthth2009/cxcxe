@@ -10,9 +10,13 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.BackupAppearancePrefs
+import com.example.data.model.CachedAuthSession
 import com.example.data.model.ChatNotifMode
+import com.example.data.model.LastBackupMeta
 import com.example.data.model.MessageReminder
 import com.example.data.model.NotificationTonePreset
+import com.example.data.model.PrivateUser
 import com.example.ui.theme.AppAccentPalette
 import com.example.ui.theme.BubbleStylePreset
 import com.example.ui.theme.WallpaperPreset
@@ -42,6 +46,12 @@ class ThemePreferencesRepository(private val context: Context) {
     private val callDefaultVideoKey = booleanPreferencesKey("call_default_video")
     private val callAlertsEnabledKey = booleanPreferencesKey("call_alerts_enabled")
     private val callSpeakerDefaultKey = booleanPreferencesKey("call_speaker_default")
+    private val cachedSessionJsonKey = stringPreferencesKey("cached_auth_session_json")
+    private val guestModeActiveKey = booleanPreferencesKey("guest_mode_active")
+    private val guestStateJsonKey = stringPreferencesKey("guest_local_state_json")
+    private val lastBackupTypeKey = stringPreferencesKey("last_backup_type")
+    private val lastBackupChatCountKey = longPreferencesKey("last_backup_chat_count")
+    private val lastBackupMessageCountKey = longPreferencesKey("last_backup_message_count")
 
     val allDraftsFlow: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
         buildMap {
@@ -111,6 +121,27 @@ class ThemePreferencesRepository(private val context: Context) {
 
     val callSpeakerDefaultFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[callSpeakerDefaultKey] ?: false
+    }
+
+    val cachedSessionFlow: Flow<CachedAuthSession?> = context.dataStore.data.map { prefs ->
+        decodeCachedSession(prefs[cachedSessionJsonKey].orEmpty())
+    }
+
+    val guestModeActiveFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[guestModeActiveKey] ?: false
+    }
+
+    val guestStateFlow: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[guestStateJsonKey].orEmpty()
+    }
+
+    val lastBackupMetaFlow: Flow<LastBackupMeta> = context.dataStore.data.map { prefs ->
+        LastBackupMeta(
+            lastBackupMillis = prefs[lastBackupMillisKey] ?: 0L,
+            backupType = prefs[lastBackupTypeKey] ?: "MANUAL",
+            chatCount = prefs[lastBackupChatCountKey] ?: 0L,
+            messageCount = prefs[lastBackupMessageCountKey] ?: 0L,
+        )
     }
 
     fun chatWallpaperFlow(chatId: String): Flow<WallpaperPreset?> =
@@ -247,6 +278,95 @@ class ThemePreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setLastBackupMeta(
+        millis: Long,
+        backupType: String,
+        chatCount: Long,
+        messageCount: Long,
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[lastBackupMillisKey] = millis
+            prefs[lastBackupTypeKey] = backupType.ifBlank { "MANUAL" }
+            prefs[lastBackupChatCountKey] = chatCount.coerceAtLeast(0L)
+            prefs[lastBackupMessageCountKey] = messageCount.coerceAtLeast(0L)
+        }
+    }
+
+    suspend fun saveCachedAuthSession(user: PrivateUser) {
+        if (user.uid.isBlank()) return
+        val encoded = JSONObject().apply {
+            put("uid", user.uid)
+            put("displayName", user.displayName)
+            put("username", user.username ?: "")
+            put("normalizedUsername", user.normalizedUsername ?: "")
+            put("about", user.about)
+            put("email", user.email ?: "")
+            put("profileBadge", user.profileBadge)
+            put("avatarFrame", user.avatarFrame)
+            put("profileTheme", user.profileTheme)
+            put("hasClaimedUsername", user.hasClaimedUsername())
+        }.toString()
+        context.dataStore.edit { prefs ->
+            prefs[cachedSessionJsonKey] = encoded
+            prefs[guestModeActiveKey] = false
+        }
+    }
+
+    suspend fun clearCachedAuthSession() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(cachedSessionJsonKey)
+        }
+    }
+
+    suspend fun setGuestModeActive(active: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[guestModeActiveKey] = active
+        }
+    }
+
+    suspend fun saveGuestState(json: String) {
+        context.dataStore.edit { prefs ->
+            prefs[guestStateJsonKey] = json
+        }
+    }
+
+    suspend fun currentAppearancePrefs(): BackupAppearancePrefs {
+        val prefs = context.dataStore.data.first()
+        return BackupAppearancePrefs(
+            wallpaperPreset = WallpaperPreset.fromRaw(prefs[wallpaperPresetKey]).name,
+            accentPalette = AppAccentPalette.fromRaw(prefs[accentPaletteKey]).name,
+            bubbleStyle = BubbleStylePreset.fromRaw(prefs[bubbleStyleKey]).name,
+            fontScale = (prefs[fontScaleKey] ?: 1f).coerceIn(0.85f, 1.3f),
+            notificationTone = NotificationTonePreset.fromRaw(prefs[notificationToneKey]).name,
+        )
+    }
+
+    suspend fun applyAppearanceFromBackup(
+        wallpaperPreset: String?,
+        accentPalette: String?,
+        bubbleStyle: String?,
+        fontScale: Float?,
+        notificationTone: String?,
+    ) {
+        context.dataStore.edit { prefs ->
+            wallpaperPreset?.takeIf { it.isNotBlank() }?.let {
+                prefs[wallpaperPresetKey] = WallpaperPreset.fromRaw(it).name
+            }
+            accentPalette?.takeIf { it.isNotBlank() }?.let {
+                prefs[accentPaletteKey] = AppAccentPalette.fromRaw(it).name
+            }
+            bubbleStyle?.takeIf { it.isNotBlank() }?.let {
+                prefs[bubbleStyleKey] = BubbleStylePreset.fromRaw(it).name
+            }
+            fontScale?.let {
+                prefs[fontScaleKey] = it.coerceIn(0.85f, 1.3f)
+            }
+            notificationTone?.takeIf { it.isNotBlank() }?.let {
+                prefs[notificationToneKey] = NotificationTonePreset.fromRaw(it).name
+            }
+        }
+    }
+
     suspend fun saveChatDraft(chatId: String, text: String) {
         if (chatId.isBlank()) return
         val key = stringPreferencesKey("draft_$chatId")
@@ -347,5 +467,25 @@ class ThemePreferencesRepository(private val context: Context) {
             )
         }
         return arr.toString()
+    }
+
+    private fun decodeCachedSession(raw: String): CachedAuthSession? {
+        if (raw.isBlank()) return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val uid = obj.optString("uid").takeIf { it.isNotBlank() } ?: return@runCatching null
+            CachedAuthSession(
+                uid = uid,
+                displayName = obj.optString("displayName"),
+                username = obj.optString("username"),
+                normalizedUsername = obj.optString("normalizedUsername"),
+                about = obj.optString("about"),
+                email = obj.optString("email"),
+                profileBadge = obj.optString("profileBadge", "NONE"),
+                avatarFrame = obj.optString("avatarFrame", "CLASSIC"),
+                profileTheme = obj.optString("profileTheme", "DEFAULT"),
+                hasClaimedUsername = obj.optBoolean("hasClaimedUsername", false),
+            )
+        }.getOrNull()
     }
 }

@@ -147,23 +147,25 @@ val ComposerEmojiPalette = listOf(
 
 @Composable
 fun GlassDateSeparator(label: String, modifier: Modifier = Modifier) {
+    val glass = LocalWesalColors.current
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        FrostedGlassSurface(
-            shape = RoundedCornerShape(18.dp),
-            containerColor = LocalWesalColors.current.glassHigh,
-            elevation = 3.dp,
+        Surface(
+            shape = CircleShape,
+            color = glass.glassHigh.copy(alpha = if (glass.isDark) 0.84f else 0.90f),
+            border = BorderStroke(0.75.dp, glass.glassBorderSubtle.copy(alpha = 0.45f)),
+            shadowElevation = 2.dp,
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
             )
         }
     }
@@ -467,6 +469,11 @@ fun GlassMessageBubble(
                     resolvedMsgType in listOf(MessageType.IMAGE, MessageType.VIDEO, MessageType.AUDIO)
                 val isEphemeralConsumedByMe = isEphemeralMedia && !isMine && (currentUserId in message.revealedBy)
 
+                val isMediaFrame = (resolvedMsgType == MessageType.IMAGE || resolvedMsgType == MessageType.VIDEO) &&
+                    !message.deleted &&
+                    !(isEphemeralMedia && !isMine)
+                val innerTextPad = if (isMediaFrame) Modifier.padding(horizontal = 9.dp) else Modifier
+
                 Box(
                     modifier = bubbleModifier
                         .widthIn(min = 112.dp, max = 312.dp)
@@ -503,12 +510,17 @@ fun GlassMessageBubble(
                             },
                         ),
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Column(
+                        modifier = Modifier.padding(
+                            horizontal = if (isMediaFrame) 5.dp else 14.dp,
+                            vertical = if (isMediaFrame) 5.dp else 10.dp,
+                        ),
+                    ) {
                         if (!message.forwardedFrom.isNullOrBlank() && !message.deleted) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier.padding(bottom = 4.dp),
+                                modifier = innerTextPad.padding(bottom = 4.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.Forward,
@@ -531,6 +543,7 @@ fun GlassMessageBubble(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold,
+                                modifier = innerTextPad,
                             )
                             Spacer(modifier = Modifier.height(3.dp))
                         }
@@ -543,7 +556,7 @@ fun GlassMessageBubble(
                                     0.7.dp,
                                     if (isMine) Color.White.copy(alpha = 0.22f) else glass.glassBorderSubtle,
                                 ),
-                                modifier = Modifier
+                                modifier = innerTextPad
                                     .fillMaxWidth()
                                     .padding(bottom = 6.dp)
                                     .clickable(onClick = onReplyPreviewClick),
@@ -657,7 +670,7 @@ fun GlassMessageBubble(
                                 Surface(
                                     color = Color.White.copy(alpha = 0.22f),
                                     shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.padding(bottom = 6.dp),
+                                    modifier = innerTextPad.padding(bottom = 6.dp),
                                 ) {
                                     Text(
                                         text = "✨ وسائط مؤقتة (عرض لمرة واحدة)",
@@ -682,7 +695,12 @@ fun GlassMessageBubble(
                                             .fillMaxWidth()
                                             .aspectRatio(ratio)
                                             .clip(RoundedCornerShape(16.dp))
-                                            .background(Color(0xFF0F172A)),
+                                            .background(Color(0xFF0B1220))
+                                            .border(
+                                                1.dp,
+                                                Color.White.copy(alpha = 0.22f),
+                                                RoundedCornerShape(16.dp),
+                                            ),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         when {
@@ -740,10 +758,22 @@ fun GlassMessageBubble(
                                                 )
                                             }
                                         }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(52.dp)
+                                                .align(Alignment.BottomCenter)
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.44f))
+                                                    )
+                                                )
+                                        )
                                         if ((message.fileSizeBytes ?: 0L) > 0L) {
                                             Surface(
-                                                color = Color.Black.copy(alpha = 0.58f),
+                                                color = Color.Black.copy(alpha = 0.64f),
                                                 shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.18f)),
                                                 modifier = Modifier
                                                     .align(Alignment.BottomStart)
                                                     .padding(8.dp),
@@ -763,6 +793,7 @@ fun GlassMessageBubble(
                                             text = message.text,
                                             style = MaterialTheme.typography.bodyLarge,
                                             color = textColor,
+                                            modifier = Modifier.padding(horizontal = 9.dp),
                                         )
                                     }
                                 }
@@ -1076,7 +1107,9 @@ fun GlassMessageBubble(
 
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(
-                            modifier = Modifier.align(Alignment.End),
+                            modifier = innerTextPad
+                                .then(if (isMediaFrame) Modifier.padding(bottom = 3.dp) else Modifier)
+                                .align(Alignment.End),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
@@ -1753,7 +1786,7 @@ fun FloatingGlassComposer(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FrostedGlassSurface(
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(28.dp),
                 containerColor = glass.glassHigh,
                 elevation = 8.dp,
                 modifier = Modifier
@@ -1860,17 +1893,17 @@ fun FloatingGlassComposer(
                     .size(52.dp)
                     .shadow(
                         elevation = 10.dp,
-                        shape = RoundedCornerShape(18.dp),
+                        shape = CircleShape,
                         ambientColor = glass.emeraldGlow.copy(alpha = 0.50f),
                         spotColor = glass.emeraldGlow.copy(alpha = 0.50f),
                     )
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
                             colors = listOf(glass.sentBubbleStart, glass.sentBubbleEnd),
                         )
                     )
-                    .border(1.dp, Color.White.copy(alpha = 0.34f), RoundedCornerShape(18.dp)),
+                    .border(1.1.dp, Color.White.copy(alpha = 0.36f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 IconButton(

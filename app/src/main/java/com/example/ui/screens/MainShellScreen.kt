@@ -81,6 +81,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -110,6 +111,7 @@ import com.example.data.repository.AuthRepository
 import com.example.data.repository.CallRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.StatusRepository
+import com.example.data.work.CloudBackupScheduler
 import com.example.data.work.MessageOutboxScheduler
 import com.example.data.work.ScheduledMessageScheduler
 import com.example.ui.components.AuroraGlassBackground
@@ -248,6 +250,7 @@ fun MainAppNavHost(
                     statusRepository = statusRepository,
                     themePreferencesRepository = themePreferencesRepository,
                     currentUserId = currentUserId,
+                    appContext = app,
                 )
             }
         },
@@ -304,6 +307,28 @@ fun MainAppNavHost(
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             WesalNotificationHelper.ensureChannels(app)
+        }
+    }
+
+    val autoBackupEnabled by themePreferencesRepository.autoBackupEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
+    LaunchedEffect(app, currentUserId, autoBackupEnabled) {
+        CloudBackupScheduler.syncAutoBackupSchedule(app, autoBackupEnabled)
+        if (autoBackupEnabled) {
+            withContext(Dispatchers.IO) {
+                CloudBackupScheduler.triggerAutoBackupIfDue(app, themePreferencesRepository)
+            }
+        }
+    }
+
+    val currentSessionId by settingsVm.currentSessionId.collectAsStateWithLifecycle()
+    val signOutCredentialManager = remember(context) { CredentialManager.create(context) }
+    LaunchedEffect(currentUserId, currentSessionId, authRepository) {
+        if (currentSessionId.isNotBlank()) {
+            authRepository.observeSessionRevoked(currentUserId, currentSessionId).collect { revoked ->
+                if (revoked) {
+                    settingsVm.signOut(signOutCredentialManager)
+                }
+            }
         }
     }
 

@@ -17,6 +17,7 @@ import com.example.data.media.StagedChatMedia
 import com.example.data.media.VoiceNoteManager
 import com.example.data.media.WesalSoundPlayer
 import com.example.data.model.AuthorStatusGroup
+import com.example.data.model.BackupProgressState
 import com.example.data.model.BackupRecord
 import com.example.data.model.CallPeerSignal
 import com.example.data.model.CallRecord
@@ -34,6 +35,7 @@ import com.example.data.model.DirectoryUser
 import com.example.data.model.GroupActivity
 import com.example.data.model.GroupActivityType
 import com.example.data.model.InChatSearchFilter
+import com.example.data.model.LastBackupMeta
 import com.example.data.model.Message
 import com.example.data.model.MessageReminder
 import com.example.data.model.MessageTranslationUiState
@@ -42,6 +44,7 @@ import com.example.data.model.NotificationTonePreset
 import com.example.data.model.OutboxMessage
 import com.example.data.model.PresenceStatus
 import com.example.data.model.PrivateUser
+import com.example.data.model.RestoreMergeSummary
 import com.example.data.model.RsvpResponse
 import com.example.data.model.ScheduledMessage
 import com.example.data.model.SessionRecord
@@ -65,6 +68,7 @@ import com.example.data.webrtc.AudioRoute
 import com.example.data.webrtc.CallNetworkStats
 import com.example.data.webrtc.WebRtcCallManager
 import com.example.data.webrtc.WebRtcConnectionState
+import com.example.data.work.CloudBackupScheduler
 import com.example.data.work.MessageOutboxScheduler
 import com.example.data.work.OutboxRetryClassifier
 import com.example.data.work.ScheduledMessageScheduler
@@ -815,15 +819,33 @@ class ChatRoomViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     private val liveMessagesFlow = chatRepository.observeMessages(chatId, currentUserId, PAGE_SIZE.toLong())
+    private val restoredMessagesFlow = authRepository.observeRestoredMessagesForChat(currentUserId, chatId)
+        .catch { emit(emptyList()) }
 
     val messagesState: StateFlow<UiState<List<Message>>> = combine(
         liveMessagesFlow,
         _olderMessages,
-    ) { live, older ->
+        restoredMessagesFlow,
+    ) { live, older, restored ->
         if (!paginationExhausted && live.size >= PAGE_SIZE) {
             _hasMoreHistory.value = true
         }
+        val activeKeys = HashSet<String>()
+        older.forEach { msg ->
+            if (msg.id.isNotBlank()) activeKeys.add(msg.id)
+            msg.messageId?.takeIf { it.isNotBlank() }?.let { activeKeys.add(it) }
+        }
+        live.forEach { msg ->
+            if (msg.id.isNotBlank()) activeKeys.add(msg.id)
+            msg.messageId?.takeIf { it.isNotBlank() }?.let { activeKeys.add(it) }
+        }
         val merged = LinkedHashMap<String, Message>()
+        restored.forEach { r ->
+            val key = r.effectiveMessageId()
+            if (key.isNotBlank() && !r.deleted && key !in activeKeys && r.id !in activeKeys) {
+                merged[key] = r
+            }
+        }
         older.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
         live.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
         val sorted = merged.values.sortedWith(
@@ -3323,6 +3345,7 @@ class SettingsViewModel(
     private val statusRepository: StatusRepository,
     private val themePreferencesRepository: ThemePreferencesRepository,
     val currentUserId: String,
+    private val appContext: Context? = null,
 ) : ViewModel() {
 
     private val _events = MutableSharedFlow<String>()
@@ -3330,6 +3353,9 @@ class SettingsViewModel(
 
     private val _isBackingUp = MutableStateFlow(false)
     val isBackingUp: StateFlow<Boolean> = _isBackingUp.asStateFlow()
+
+    private val _backupProgressState = MutableStateFlow<BackupProgressState>(BackupProgressState.Idle)
+    val backupProgressState: StateFlow<BackupProgressState> = _backupProgressState.asStateFlow()
 
     private val _cacheSizeBytes = MutableStateFlow(0L)
     val cacheSizeBytes: StateFlow<Long> = _cacheSizeBytes.asStateFlow()
@@ -3411,6 +3437,14 @@ class SettingsViewModel(
 
     val lastBackupMillis: StateFlow<Long> = themePreferencesRepository.lastBackupMillisFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0L)
+
+    val lastBackupMeta: StateFlow<LastBackupMeta> = themePreferencesRepository.lastBackupMetaFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), LastBackupMeta())
+
+    val restoredMessagesCount: StateFlow<Int> = authRepository.observeRestoredMessages(currentUserId)
+        .map { it.size }
+        .catch { emit(0) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
 
     init {
         viewModelScope.launch {
@@ -3537,13 +3571,22 @@ class SettingsViewModel(
         profileCoverBase64: String? = null,
         clearCover: Boolean = false,
         profileLinks: List<String> = emptyList(),
+        profileBadge: String = "NONE",
+        avatarFrame: String = "CLASSIC",
         onError: (String) -> Unit = {},
         onSaved: () -> Unit = {},
     ) {
         viewModelScope.launch {
-            authRepository.updateAdvancedProfile(profileTheme, profileCoverBase64, clearCover, profileLinks)
+            authRepository.updateAdvancedProfile(
+                profileTheme = profileTheme,
+                profileCoverBase64 = profileCoverBase64,
+                clearCover = clearCover,
+                profileLinks = profileLinks,
+                profileBadge = profileBadge,
+                avatarFrame = avatarFrame,
+            )
                 .onSuccess {
-                    _events.emit("تم حفظ تخصيص الملف المتقدم")
+                    _events.emit("تم حفظ تخصيص الملف والشارة والإطار")
                     onSaved()
                 }
                 .onFailure { err ->
@@ -3631,42 +3674,95 @@ class SettingsViewModel(
     fun setAutoBackupEnabled(enabled: Boolean) {
         viewModelScope.launch {
             themePreferencesRepository.setAutoBackupEnabled(enabled)
+            appContext?.let { CloudBackupScheduler.syncAutoBackupSchedule(it, enabled) }
         }
     }
 
+    fun dismissBackupProgress() {
+        _backupProgressState.value = BackupProgressState.Idle
+    }
+
     fun createCloudBackup() {
-        if (_isBackingUp.value) return
+        if (_isBackingUp.value || _backupProgressState.value is BackupProgressState.Restoring) return
         val profile = (profileState.value as? UiState.Success)?.data
         val chats = userChats.value
         val stories = userStories.value
         viewModelScope.launch {
             _isBackingUp.value = true
+            _backupProgressState.value = BackupProgressState.BackingUp(
+                stepLabel = "جاري تجهيز البيانات للنسخ الاحتياطي…",
+                current = 0,
+                total = 5,
+            )
+            val appearancePrefs = themePreferencesRepository.currentAppearancePrefs()
             authRepository.createCloudBackup(
                 profile = profile,
-                chatCount = chats.size,
-                estimatedMessageCount = chats.size * 12,
-                storyCount = stories.size,
-            ).onSuccess {
-                themePreferencesRepository.setLastBackupMillis(System.currentTimeMillis())
-                _events.emit("تم إنشاء نسخة احتياطية سحابية عبر Firestore بنجاح")
+                backupType = "MANUAL",
+                appearancePrefs = appearancePrefs,
+                chatCountHint = chats.size,
+                storyCountHint = stories.size,
+                onProgress = { label, cur, total ->
+                    _backupProgressState.value = BackupProgressState.BackingUp(label, cur, total)
+                },
+            ).onSuccess { record ->
+                themePreferencesRepository.setLastBackupMeta(
+                    millis = System.currentTimeMillis(),
+                    backupType = "MANUAL",
+                    chatCount = record.chatCount,
+                    messageCount = record.messageCount,
+                )
+                val msg = "تم حفظ النسخة الاحتياطية: ${record.chatCount} محادثات و${record.messageCount} رسالة"
+                _backupProgressState.value = BackupProgressState.Completed(msg)
+                _events.emit(msg)
             }.onFailure { err ->
-                _events.emit(err.localizedMessage ?: "تعذر إنشاء النسخة الاحتياطية")
+                val msg = err.localizedMessage ?: "تعذر إنشاء النسخة الاحتياطية"
+                _backupProgressState.value = BackupProgressState.Error(msg)
+                _events.emit(msg)
             }
             _isBackingUp.value = false
         }
     }
 
     fun restoreCloudBackup(backup: BackupRecord) {
+        if (_isBackingUp.value || _backupProgressState.value is BackupProgressState.Restoring) return
         viewModelScope.launch {
-            authRepository.restoreCloudBackup(backup)
-                .onSuccess {
-                    val preset = WallpaperPreset.fromRaw(backup.wallpaperPreset)
-                    themePreferencesRepository.setWallpaperPreset(preset)
-                    _events.emit("تمت استعادة الإعدادات والمجلدات والمحادثات المثبتة")
+            _backupProgressState.value = BackupProgressState.Restoring(
+                stepLabel = "جاري تحضير الاستعادة والدمج…",
+                current = 0,
+                total = 6,
+            )
+            authRepository.restoreCloudBackup(
+                backup = backup,
+                themePreferencesRepository = themePreferencesRepository,
+                onProgress = { label, cur, total ->
+                    _backupProgressState.value = BackupProgressState.Restoring(label, cur, total)
+                },
+            )
+                .onSuccess { summary ->
+                    val msg = formatRestoreSummary(summary)
+                    _backupProgressState.value = BackupProgressState.Completed(msg)
+                    _events.emit(msg)
                 }
                 .onFailure { err ->
-                    _events.emit(err.localizedMessage ?: "تعذر استعادة النسخة")
+                    val msg = err.localizedMessage ?: "تعذر استعادة النسخة"
+                    _backupProgressState.value = BackupProgressState.Error(msg)
+                    _events.emit(msg)
                 }
+        }
+    }
+
+    private fun formatRestoreSummary(summary: RestoreMergeSummary): String {
+        val parts = buildList {
+            if (summary.mergedChats > 0) add("${summary.mergedChats} محادثة")
+            if (summary.restoredOwnMessages > 0) add("${summary.restoredOwnMessages} رسالة")
+            if (summary.archivedPeerMessages > 0) add("${summary.archivedPeerMessages} رسالة مؤرشفة")
+            if (summary.mergedContacts > 0) add("${summary.mergedContacts} جهة اتصال")
+            if (summary.mergedFolders > 0) add("${summary.mergedFolders} مجلد")
+        }
+        return if (parts.isEmpty()) {
+            "تم الدمج السحابي وتحديث الإعدادات والمظهر دون حذف البيانات الحالية"
+        } else {
+            "تم الدمج بنجاح: ${parts.joinToString(" • ")}"
         }
     }
 
@@ -3683,6 +3779,16 @@ class SettingsViewModel(
             authRepository.revokeDeviceSession(sessionId)
                 .onSuccess { _events.emit("تم إنهاء الجلسة بنجاح") }
                 .onFailure { err -> _events.emit(err.localizedMessage ?: "تعذر إنهاء الجلسة") }
+        }
+    }
+
+    fun signOut(credentialManager: CredentialManager) {
+        viewModelScope.launch {
+            appContext?.let {
+                CloudBackupScheduler.cancelAll(it)
+                MessageOutboxScheduler.cancelAll(it)
+            }
+            authRepository.signOut(credentialManager, themePreferencesRepository)
         }
     }
 
@@ -3707,7 +3813,14 @@ class SettingsViewModel(
 
     fun deleteUserAccount(credentialManager: CredentialManager) {
         viewModelScope.launch {
+            appContext?.let {
+                CloudBackupScheduler.cancelAll(it)
+                MessageOutboxScheduler.cancelAll(it)
+            }
             authRepository.deleteAccount(credentialManager)
+                .onSuccess {
+                    themePreferencesRepository.clearCachedAuthSession()
+                }
                 .onFailure { err ->
                     _events.emit(err.localizedMessage ?: "يرجى إعادة تسجيل الدخول ثم المحاولة لحذف الحساب")
                 }

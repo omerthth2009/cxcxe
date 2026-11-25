@@ -241,6 +241,48 @@ enum class ProfileThemePreset(
     }
 }
 
+enum class ProfileBadgePreset(
+    val labelAr: String,
+    val startColorLong: Long,
+    val endColorLong: Long,
+) {
+    NONE("بدون شارة", 0xFF64748B, 0xFF94A3B8),
+    VERIFIED_CHECK("موثّق", 0xFF2AABEE, 0xFF0088CC),
+    PREMIUM_STAR("نجمة بريميوم", 0xFF8B5CF6, 0xFFEC4899),
+    CROWN_GOLD("تاج ملكي", 0xFFFDE047, 0xFFD97706),
+    DIAMOND_GEM("جوهرة", 0xFF38BDF8, 0xFF2563EB),
+    FLAME_STREAK("شعلة", 0xFFFB923C, 0xFFEF4444),
+    HEART_PULSE("قلب", 0xFFF472B6, 0xFFE11D48),
+    BOLT_FLASH("برق", 0xFFFACC15, 0xFFEA580C),
+    CRESCENT_NIGHT("هلال", 0xFF6366F1, 0xFF14B8A6),
+    ROCKET_PRO("صاروخ", 0xFF0EA5E9, 0xFF7C3AED),
+    SHIELD_TRUST("درع الأمان", 0xFF34D399, 0xFF047857),
+    COFFEE_CHILL("قهوة", 0xFFD97706, 0xFF78350F);
+
+    companion object {
+        fun fromRaw(raw: String?): ProfileBadgePreset =
+            entries.firstOrNull { it.name == raw } ?: NONE
+    }
+}
+
+enum class AvatarFramePreset(
+    val labelAr: String,
+    val startColorLong: Long,
+    val endColorLong: Long,
+) {
+    CLASSIC("كلاسيكي", 0xFFFFFFFF, 0xFFE2E8F0),
+    EMERALD_HALO("هالة زمردية", 0xFF10B981, 0xFF2DD4BF),
+    ROYAL_GOLD("ذهبي ملكي", 0xFFF59E0B, 0xFFFDE047),
+    TELEGRAM_BLUE("أزرق سماوي", 0xFF2AABEE, 0xFF38BDF8),
+    AURORA_PRISM("أورورا قزحي", 0xFF8B5CF6, 0xFFEC4899),
+    ROSE_VELVET("مخملي وردي", 0xFFF43F5E, 0xFFFB7185);
+
+    companion object {
+        fun fromRaw(raw: String?): AvatarFramePreset =
+            entries.firstOrNull { it.name == raw } ?: CLASSIC
+    }
+}
+
 enum class RsvpResponse(val labelAr: String) {
     GOING("سأحضر"),
     MAYBE("ربما"),
@@ -365,6 +407,8 @@ data class PrivateUser(
     val presenceStatus: String = "AVAILABLE",
     val customStatusText: String = "",
     val profileTheme: String = "DEFAULT",
+    val profileBadge: String = "NONE",
+    val avatarFrame: String = "CLASSIC",
     val profileCoverBase64: String? = null,
     val profileLinks: List<String> = emptyList(),
     @ServerTimestamp val lastSeen: Timestamp? = null,
@@ -379,7 +423,66 @@ data class PrivateUser(
     fun resolvedPhotoPrivacy(): VisibilityLevel = VisibilityLevel.fromRaw(profilePhotoPrivacy)
     fun resolvedStoryPrivacy(): StoryPrivacy = StoryPrivacy.fromRaw(storyPrivacyDefault)
     fun resolvedPresenceStatus(): PresenceStatus = PresenceStatus.fromRaw(presenceStatus)
+    fun resolvedProfileBadge(): ProfileBadgePreset = ProfileBadgePreset.fromRaw(profileBadge)
+    fun resolvedAvatarFrame(): AvatarFramePreset = AvatarFramePreset.fromRaw(avatarFrame)
 }
+
+data class CachedAuthSession(
+    val uid: String = "",
+    val displayName: String = "",
+    val username: String = "",
+    val normalizedUsername: String = "",
+    val about: String = "",
+    val email: String = "",
+    val profileBadge: String = "NONE",
+    val avatarFrame: String = "CLASSIC",
+    val profileTheme: String = "DEFAULT",
+    val hasClaimedUsername: Boolean = false,
+) {
+    fun toPrivateUserFallback(): PrivateUser = PrivateUser(
+        id = uid,
+        uid = uid,
+        displayName = displayName.ifBlank { "مستخدم وصال" },
+        username = username.takeIf { it.isNotBlank() },
+        normalizedUsername = normalizedUsername.takeIf { it.isNotBlank() },
+        email = email.takeIf { it.isNotBlank() },
+        about = about.ifBlank { "متاح على وصال" },
+        profileBadge = profileBadge.ifBlank { "NONE" },
+        avatarFrame = avatarFrame.ifBlank { "CLASSIC" },
+        profileTheme = profileTheme.ifBlank { "DEFAULT" },
+    )
+}
+
+data class LastBackupMeta(
+    val lastBackupMillis: Long = 0L,
+    val backupType: String = "MANUAL",
+    val chatCount: Long = 0L,
+    val messageCount: Long = 0L,
+)
+
+data class BackupAppearancePrefs(
+    val wallpaperPreset: String = "OBSIDIAN_EMERALD",
+    val accentPalette: String = "SOFT_DARK_GLASS",
+    val bubbleStyle: String = "GLASS_PILL",
+    val fontScale: Float = 1f,
+    val notificationTone: String = "SYSTEM_DEFAULT",
+)
+
+sealed interface BackupProgressState {
+    data object Idle : BackupProgressState
+    data class BackingUp(val stepLabel: String, val current: Int = 0, val total: Int = 0) : BackupProgressState
+    data class Restoring(val stepLabel: String, val current: Int = 0, val total: Int = 0) : BackupProgressState
+    data class Completed(val summary: String) : BackupProgressState
+    data class Error(val message: String) : BackupProgressState
+}
+
+data class RestoreMergeSummary(
+    val mergedChats: Int = 0,
+    val restoredOwnMessages: Int = 0,
+    val archivedPeerMessages: Int = 0,
+    val mergedContacts: Int = 0,
+    val mergedFolders: Int = 0,
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -387,13 +490,47 @@ data class BackupRecord(
     @DocumentId val id: String = "",
     val accountEmail: String? = null,
     val displayName: String = "",
+    val backupType: String = "MANUAL",
     val chatCount: Long = 0L,
     val messageCount: Long = 0L,
+    val contactCount: Long = 0L,
     val storyCount: Long = 0L,
     val folderCount: Long = 0L,
+    val chunkCount: Long = 0L,
     val wallpaperPreset: String = "AURORA_LAVENDER",
+    val profileBadge: String = "NONE",
+    val avatarFrame: String = "CLASSIC",
+    val profileTheme: String = "DEFAULT",
     val snapshotSummary: String = "",
     val status: String = "COMPLETED",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BackupChunkRecord(
+    @DocumentId val id: String = "",
+    val chunkIndex: Long = 0L,
+    val itemCount: Long = 0L,
+    val payloadJson: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RestoredArchiveMessage(
+    @DocumentId val id: String = "",
+    val originalMessageId: String = "",
+    val chatId: String = "",
+    val chatTitle: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val type: String = "TEXT",
+    val text: String = "",
+    val mediaUrl: String? = null,
+    val fileName: String? = null,
+    val sentAtMillis: Long = 0L,
+    val backupId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
 )
 
@@ -428,6 +565,8 @@ data class DirectoryUser(
     val presenceStatus: String = "AVAILABLE",
     val customStatusText: String = "",
     val profileTheme: String = "DEFAULT",
+    val profileBadge: String = "NONE",
+    val avatarFrame: String = "CLASSIC",
     val profileCoverBase64: String? = null,
     val profileLinks: List<String> = emptyList(),
     val discoverable: Boolean = true,
@@ -443,6 +582,8 @@ data class DirectoryUser(
         if (!showOnlineStatus) null else resolvedPresenceStatus().takeIf { it != PresenceStatus.INVISIBLE }
     fun visibleCustomStatusText(): String =
         if (!showOnlineStatus || resolvedPresenceStatus() == PresenceStatus.INVISIBLE) "" else customStatusText.trim()
+    fun resolvedProfileBadge(): ProfileBadgePreset = ProfileBadgePreset.fromRaw(profileBadge)
+    fun resolvedAvatarFrame(): AvatarFramePreset = AvatarFramePreset.fromRaw(avatarFrame)
 }
 
 enum class ContactRequestStatus(val labelAr: String) {
