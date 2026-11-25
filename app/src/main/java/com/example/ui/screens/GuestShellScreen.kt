@@ -74,6 +74,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
@@ -136,6 +137,7 @@ import com.example.R
 import com.example.data.auth.AuthenticationManager
 import com.example.data.auth.GoogleSignInOutcome
 import com.example.data.backup.BackupPayloadCodec
+import com.example.data.media.ApkShareHelper
 import com.example.data.media.MediaCompressor
 import com.example.data.media.VoiceNoteManager
 import com.example.data.media.WesalSoundPlayer
@@ -549,6 +551,15 @@ fun GuestAppShell(
                                     overflowActions = listOf(
                                         TopBarOverflowAction("مفكرة محلية جديدة", Icons.Rounded.AddComment) {
                                             showNewLocalChatDialog = true
+                                        },
+                                        TopBarOverflowAction(stringResource(R.string.share_app_apk_short), Icons.Rounded.Share) {
+                                            scope.launch {
+                                                ApkShareHelper.shareAppApk(context).onFailure { err ->
+                                                    snackbarHostState.showSnackbar(
+                                                        err.localizedMessage ?: context.getString(R.string.share_app_apk_failed)
+                                                    )
+                                                }
+                                            }
                                         },
                                         TopBarOverflowAction("تسجيل الدخول بحساب Google", Icons.Rounded.Lock, onClick = triggerGoogleUpgrade),
                                     ),
@@ -1163,6 +1174,51 @@ fun GuestAppShell(
                                                 Text(preset.displayName, style = MaterialTheme.typography.labelSmall)
                                             }
                                         }
+                                    }
+                                }
+                            }
+
+                            FrostedGlassSurface(
+                                shape = RoundedCornerShape(24.dp),
+                                containerColor = glass.glassHigh,
+                                elevation = 4.dp,
+                                onClick = {
+                                    scope.launch {
+                                        ApkShareHelper.shareAppApk(context).onFailure { err ->
+                                            snackbarHostState.showSnackbar(
+                                                err.localizedMessage ?: context.getString(R.string.share_app_apk_failed)
+                                            )
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("guest_share_apk_button"),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    GlassIconContainer(
+                                        icon = Icons.Rounded.Share,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        containerSize = 44.dp,
+                                        iconSize = 22.dp,
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(id = R.string.share_app_apk_title),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = stringResource(id = R.string.share_app_apk_subtitle),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
                                 }
                             }

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Unarchive
@@ -92,6 +93,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -100,6 +102,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.media.ApkShareHelper
 import com.example.data.model.Chat
 import com.example.data.model.ChatSortOrder
 import com.example.data.model.ChatType
@@ -160,6 +163,7 @@ fun ChatsTabScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val pendingSyncChatCount = remember(allChats) { allChats.count { it.pendingSync } }
     val glass = LocalWesalColors.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -286,6 +290,15 @@ fun ChatsTabScreen(
                     viewModel.openSavedMessages(onOpenChat)
                 },
                 TopBarOverflowAction("الرسائل المميزة بنجمة", Icons.Rounded.Star, onClick = onOpenBookmarks),
+                TopBarOverflowAction(stringResource(id = R.string.share_app_apk_short), Icons.Rounded.Share) {
+                    scope.launch {
+                        ApkShareHelper.shareAppApk(context).onFailure { err ->
+                            snackbarHostState.showSnackbar(
+                                err.localizedMessage ?: context.getString(R.string.share_app_apk_failed)
+                            )
+                        }
+                    }
+                },
             ),
         )
 

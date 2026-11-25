@@ -104,6 +104,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.media.ApkShareHelper
 import com.example.data.media.MediaCompressor
 import com.example.data.model.AvatarFramePreset
 import com.example.data.model.EmailPolicy
@@ -172,6 +173,7 @@ fun SettingsTabScreen(
     var showAdvancedProfileDialog by remember { mutableStateOf(false) }
     var showFullscreenOwnAvatar by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
+    var isSharingApk by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { msg ->
@@ -704,6 +706,26 @@ fun SettingsTabScreen(
                     subtitle = "وصال الإصدار 2.0 • العربية (RTL)",
                     tint = glass.sentBubbleEnd,
                     onClick = onOpenAboutLanguage,
+                )
+                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f), modifier = Modifier.padding(horizontal = 16.dp))
+                SettingsListRow(
+                    icon = Icons.Rounded.Share,
+                    title = stringResource(id = R.string.share_app_apk_title),
+                    subtitle = stringResource(id = R.string.share_app_apk_subtitle),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("settings_share_apk_row"),
+                    onClick = {
+                        if (!isSharingApk) {
+                            isSharingApk = true
+                            scope.launch {
+                                ApkShareHelper.shareAppApk(context)
+                                    .onFailure { err ->
+                                        onShowMessage(err.localizedMessage ?: context.getString(R.string.share_app_apk_failed))
+                                    }
+                                isSharingApk = false
+                            }
+                        }
+                    },
                 )
             }
         }
@@ -1546,9 +1568,10 @@ private fun SettingsListRow(
     subtitle: String,
     tint: Color,
     onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 16.dp, vertical = 13.dp),

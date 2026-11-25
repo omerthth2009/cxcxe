@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -75,9 +76,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import com.example.R
+import com.example.data.media.ApkShareHelper
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -1089,7 +1094,10 @@ fun StorageAndDataScreen(
 
 @Composable
 fun AboutAndLanguageScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val glass = LocalWesalColors.current
+    var isSharingApk by remember { mutableStateOf(false) }
     BackHandler(onBack = onBack)
 
     AuroraGlassBackground {
@@ -1140,6 +1148,35 @@ fun AboutAndLanguageScreen(onBack: () -> Unit) {
                         )
                     }
                 }
+
+                GlassGradientButton(
+                    text = if (isSharingApk) {
+                        stringResource(id = R.string.share_app_apk_preparing)
+                    } else {
+                        stringResource(id = R.string.share_app_apk_title)
+                    },
+                    icon = Icons.Rounded.Share,
+                    enabled = !isSharingApk,
+                    onClick = {
+                        if (!isSharingApk) {
+                            isSharingApk = true
+                            scope.launch {
+                                ApkShareHelper.shareAppApk(context)
+                                    .onFailure { err ->
+                                        Toast.makeText(
+                                            context,
+                                            err.localizedMessage ?: context.getString(R.string.share_app_apk_failed),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                isSharingApk = false
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("about_share_apk_button"),
+                )
             }
         }
     }

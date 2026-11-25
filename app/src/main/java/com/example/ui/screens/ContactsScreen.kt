@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.media.ApkShareHelper
 import com.example.data.model.ChatType
 import com.example.data.model.DirectoryUser
 import com.example.data.model.UiState
@@ -290,6 +291,15 @@ fun ContactsScreen(
                         TopBarOverflowAction("استكشاف القنوات", Icons.Rounded.Campaign, onClick = onOpenChannels),
                         TopBarOverflowAction("الرسائل المحفوظة", Icons.Rounded.Bookmark) {
                             viewModel.openSavedMessages(onOpenChat)
+                        },
+                        TopBarOverflowAction(stringResource(id = R.string.share_app_apk_short), Icons.Rounded.Share) {
+                            scope.launch {
+                                ApkShareHelper.shareAppApk(context).onFailure { err ->
+                                    snackbarHostState.showSnackbar(
+                                        err.localizedMessage ?: context.getString(R.string.share_app_apk_failed)
+                                    )
+                                }
+                            }
                         },
                     ),
                 )
