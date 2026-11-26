@@ -54,10 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -226,37 +222,22 @@ fun AuthScreen(
     }
 
     val glass = LocalWesalColors.current
-    val primaryGlow = MaterialTheme.colorScheme.primary
-    val secondaryGlow = MaterialTheme.colorScheme.secondary
 
     AuroraGlassBackground {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .drawBehind {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                primaryGlow.copy(alpha = if (glass.isDark) 0.16f else 0.11f),
-                                secondaryGlow.copy(alpha = if (glass.isDark) 0.07f else 0.04f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.5f, size.height * 0.18f),
-                            radius = size.maxDimension * 0.58f,
-                        )
-                    )
-                }
                 .systemBarsPadding(),
             contentAlignment = Alignment.Center,
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 520.dp)
+                    .widthIn(max = 480.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 22.dp, vertical = 24.dp),
+                    .padding(horizontal = 20.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
             ) {
                 // Editorial Brand Hero
                 Column(
@@ -268,13 +249,13 @@ fun AuthScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(92.dp)
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                            .size(84.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(glass.glassHigh)
                             .border(
-                                1.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                                RoundedCornerShape(26.dp),
+                                0.8.dp,
+                                glass.glassBorderSubtle,
+                                RoundedCornerShape(20.dp),
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -283,8 +264,8 @@ fun AuthScreen(
                             contentDescription = stringResource(id = R.string.app_name),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(74.dp)
-                                .clip(RoundedCornerShape(20.dp)),
+                                .size(68.dp)
+                                .clip(RoundedCornerShape(16.dp)),
                         )
                     }
 
@@ -306,20 +287,43 @@ fun AuthScreen(
                     @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.padding(top = 2.dp),
                     ) {
-                        AuthCapabilityPill(Icons.Rounded.Bolt, "مراسلة فورية")
-                        AuthCapabilityPill(Icons.Rounded.Mic, "رسائل صوتية نقية")
-                        AuthCapabilityPill(Icons.Rounded.AlternateEmail, "معرّف @username")
+                        Text(
+                            text = "مراسلة فورية",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "•",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                        Text(
+                            text = "رسائل صوتية نقية",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "•",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                        Text(
+                            text = "معرّف @username",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
 
                 // Elevated Sign-In Surface
                 FrostedGlassSurface(
-                    shape = RoundedCornerShape(26.dp),
+                    shape = RoundedCornerShape(16.dp),
                     containerColor = glass.glassHigh,
-                    elevation = 4.dp,
+                    elevation = 0.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -574,38 +578,6 @@ fun AuthScreen(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun AuthCapabilityPill(
-    icon: ImageVector,
-    label: String,
-) {
-    val glass = LocalWesalColors.current
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = glass.surfaceTierInner,
-        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(14.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.SemiBold,
-            )
         }
     }
 }

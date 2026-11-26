@@ -51,9 +51,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -67,9 +64,9 @@ import com.example.data.model.UsernamePolicy
 import com.example.data.model.UsernameValidationResult
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.FrostedGlassSurface
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.WesalAvatar
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -129,7 +126,7 @@ fun UsernameSetupScreen(
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 540.dp)
+                    .widthIn(max = 500.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 20.dp),
@@ -140,12 +137,20 @@ fun UsernameSetupScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    GlassIconContainer(
-                        icon = Icons.Rounded.AlternateEmail,
-                        containerSize = 64.dp,
-                        iconSize = 32.dp,
+                    Surface(
                         shape = CircleShape,
-                    )
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(56.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.AlternateEmail,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                    }
                     Text(
                         text = "اختر اسم المستخدم",
                         style = MaterialTheme.typography.headlineSmall,
@@ -161,9 +166,9 @@ fun UsernameSetupScreen(
                 }
 
                 FrostedGlassSurface(
-                    shape = RoundedCornerShape(26.dp),
+                    shape = RoundedCornerShape(WesalDimens.RadiusLg),
                     containerColor = glass.glassHigh,
-                    elevation = 6.dp,
+                    elevation = 0.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -241,7 +246,7 @@ fun UsernameSetupScreen(
                                 isError = availability is UsernameAvailability.Invalid ||
                                     availability is UsernameAvailability.Taken ||
                                     availability is UsernameAvailability.Error,
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusMd),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("username_setup_input"),
@@ -264,7 +269,7 @@ fun UsernameSetupScreen(
                             onValueChange = { displayNameInput = it.take(60) },
                             label = { Text("الاسم الظاهر في المحادثات") },
                             singleLine = true,
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("username_setup_name_input"),
@@ -275,7 +280,7 @@ fun UsernameSetupScreen(
                             onValueChange = { aboutInput = it.take(140) },
                             label = { Text("النبذة التعريفية (اختياري)") },
                             maxLines = 2,
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("username_setup_bio_input"),

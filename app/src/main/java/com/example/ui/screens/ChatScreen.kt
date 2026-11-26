@@ -2,6 +2,9 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -74,6 +77,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
@@ -99,7 +104,6 @@ import com.example.ui.components.ChatAuroraWallpaper
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassDateSeparator
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalConversationHeader
@@ -554,18 +558,29 @@ fun ChatScreenContent(
                                         key = { idx, msg -> msg.id.ifBlank { "${msg.senderId}_$idx" } },
                                     ) { index, message ->
                                         val prev = displayedMessages.getOrNull(index - 1)
-                                        if (prev == null || !isSameMessageDay(prev, message)) {
-                                            GlassDateSeparator(
-                                                label = formatDateSeparator(message.createdAt),
-                                                modifier = Modifier.testTag("chat_screen_date_${message.id}"),
+                                        Column(
+                                            modifier = Modifier.animateItem(
+                                                fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                                placementSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                                    stiffness = Spring.StiffnessMediumLow,
+                                                ),
+                                                fadeOutSpec = tween(140),
+                                            ),
+                                        ) {
+                                            if (prev == null || !isSameMessageDay(prev, message)) {
+                                                GlassDateSeparator(
+                                                    label = formatDateSeparator(message.createdAt),
+                                                    modifier = Modifier.testTag("chat_screen_date_${message.id}"),
+                                                )
+                                            }
+                                            ChatScreenMessageBubble(
+                                                message = message,
+                                                isMine = !isChannel && message.senderId == currentUserId,
+                                                isGroupChat = isGroup,
+                                                currentUserId = currentUserId,
                                             )
                                         }
-                                        ChatScreenMessageBubble(
-                                            message = message,
-                                            isMine = !isChannel && message.senderId == currentUserId,
-                                            isGroupChat = isGroup,
-                                            currentUserId = currentUserId,
-                                        )
                                     }
                                 }
                             }
@@ -592,7 +607,7 @@ fun ChatScreenContent(
                                 }
                             },
                             modifier = Modifier
-                                .size(46.dp)
+                                .size(48.dp)
                                 .testTag("chat_screen_scroll_bottom_button"),
                         ) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -721,6 +736,7 @@ fun ChatScreenContent(
                         }
                     }
                 } else {
+                    val haptics = LocalHapticFeedback.current
                     val isSending = sendState is ChatSendState.Sending
                     val canSend = draftText.isNotBlank() && !isSending
                     Column(
@@ -741,12 +757,12 @@ fun ChatScreenContent(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(22.dp),
+                                shape = RoundedCornerShape(24.dp),
                                 color = glass.surfaceTierInner,
                                 border = BorderStroke(0.8.dp, glass.glassBorderSubtle),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .defaultMinSize(minHeight = 46.dp),
+                                    .defaultMinSize(minHeight = 48.dp),
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -777,6 +793,7 @@ fun ChatScreenContent(
                                         keyboardActions = KeyboardActions(
                                             onSend = {
                                                 if (canSend) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     onSendMessage(draftText) { draftText = "" }
                                                 }
                                             },
@@ -802,6 +819,7 @@ fun ChatScreenContent(
                                 IconButton(
                                     onClick = {
                                         if (canSend) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onSendMessage(draftText) { draftText = "" }
                                         }
                                     },
@@ -866,15 +884,11 @@ private fun ChatScreenMessageBubble(
                 .clip(bubbleShape)
                 .then(
                     if (isMine) {
-                        Modifier.background(
-                            Brush.linearGradient(
-                                colors = listOf(glass.sentBubbleStart, glass.sentBubbleEnd),
-                            )
-                        )
+                        Modifier.background(glass.sentBubbleStart)
                     } else {
                         Modifier
-                            .background(glass.glassHigh)
-                            .border(0.8.dp, glass.glassBorderSubtle, bubbleShape)
+                            .background(glass.receivedBubble)
+                            .border(0.7.dp, glass.receivedBubbleBorder, bubbleShape)
                     }
                 )
                 .padding(horizontal = 12.dp, vertical = 8.dp),

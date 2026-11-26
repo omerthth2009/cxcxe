@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -60,7 +61,7 @@ import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonAddAlt1
@@ -142,7 +143,6 @@ import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.FullscreenAvatarViewerDialog
 import com.example.ui.components.FullscreenVideoPlayerDialog
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GroupActivitiesBottomSheet
 import com.example.ui.components.SegmentedStatusRing
 import com.example.ui.components.SupabaseStorageAsyncImage
@@ -156,6 +156,7 @@ import com.example.ui.components.formatDurationMillis
 import com.example.ui.components.formatFileSize
 import com.example.ui.components.formatLastSeen
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.ChatRoomViewModel
 import com.example.ui.viewmodel.ContactProfileViewModel
 import kotlinx.coroutines.launch
@@ -237,20 +238,25 @@ fun ContactProfileScreen(
             },
         ) { innerPadding ->
             var selectedGalleryTab by remember { mutableIntStateOf(0) }
-            LazyColumn(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = innerPadding.calculateTopPadding())
                     .navigationBarsPadding(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                // Hero Profile Card with gradient ribbon header
+            LazyColumn(
+                modifier = Modifier
+                    .widthIn(max = WesalDimens.MaxContentWidth)
+                    .fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Clean Editorial Contact Header
                 item {
                     FrostedGlassSurface(
-                        shape = RoundedCornerShape(28.dp),
+                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
                         containerColor = glass.glassHigh,
-                        elevation = 6.dp,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -259,9 +265,6 @@ fun ContactProfileScreen(
                         ) {
                             val coverBitmap = remember(peer?.profileCoverBase64) {
                                 MediaCompressor.decodeBase64ToBitmap(peer?.profileCoverBase64)
-                            }
-                            val themePreset = remember(peer?.profileTheme) {
-                                ProfileThemePreset.fromRaw(peer?.profileTheme)
                             }
                             val peerBadge = remember(peer?.profileBadge) {
                                 ProfileBadgePreset.fromRaw(peer?.profileBadge)
@@ -272,50 +275,26 @@ fun ContactProfileScreen(
                             val activeStories = peerStories
                             val currentPeer = peer
                             val hasActiveStories = activeStories != null && activeStories.statuses.isNotEmpty()
-                            val heroBannerHeight = 122.dp
-                            val heroAvatarSize = if (hasActiveStories) 102.dp else 94.dp
 
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                Box(
+                            if (coverBitmap != null) {
+                                Image(
+                                    bitmap = coverBitmap.asImageBitmap(),
+                                    contentDescription = "صورة غلاف الملف",
+                                    contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(heroBannerHeight)
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(
-                                                    Color(themePreset.startColorLong),
-                                                    Color(themePreset.endColorLong),
-                                                )
-                                            )
-                                        ),
-                                ) {
-                                    if (coverBitmap != null) {
-                                        Image(
-                                            bitmap = coverBitmap.asImageBitmap(),
-                                            contentDescription = "صورة غلاف الملف",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    listOf(
-                                                        Color.Transparent,
-                                                        glass.glassHigh.copy(alpha = 0.52f),
-                                                    )
-                                                )
-                                            ),
-                                    )
-                                }
+                                        .height(84.dp),
+                                )
+                            }
 
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
                                 Box(
                                     modifier = Modifier
-                                        .align(Alignment.TopCenter)
-                                        .padding(top = heroBannerHeight - (heroAvatarSize / 2))
-                                        .border(3.dp, glass.glassHigh, CircleShape)
                                         .clip(CircleShape)
                                         .clickable {
                                             if (hasActiveStories) showPeerStoryViewer = true
@@ -326,12 +305,12 @@ fun ContactProfileScreen(
                                         SegmentedStatusRing(
                                             segmentCount = activeStories.statuses.size,
                                             hasUnseen = activeStories.hasUnseen,
-                                            size = 102.dp,
+                                            size = 86.dp,
                                         ) {
                                             WesalAvatar(
                                                 name = displayName,
                                                 colorIndex = currentPeer?.avatarColorIndex?.toInt() ?: 0,
-                                                size = 88.dp,
+                                                size = WesalDimens.AvatarProfile,
                                                 online = currentPeer?.online == true && currentPeer.showOnlineStatus,
                                                 photoBase64 = currentPeer?.visiblePhotoBase64(),
                                                 photoUrl = currentPeer?.visiblePhotoUrl(),
@@ -343,7 +322,7 @@ fun ContactProfileScreen(
                                         WesalAvatar(
                                             name = displayName,
                                             colorIndex = currentPeer?.avatarColorIndex?.toInt() ?: 0,
-                                            size = 94.dp,
+                                            size = WesalDimens.AvatarProfile,
                                             online = currentPeer?.online == true && currentPeer.showOnlineStatus,
                                             photoBase64 = currentPeer?.visiblePhotoBase64(),
                                             photoUrl = currentPeer?.visiblePhotoUrl(),
@@ -352,42 +331,34 @@ fun ContactProfileScreen(
                                         )
                                     }
                                 }
-                            }
 
-                            Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
 
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
                                 if (hasActiveStories && activeStories != null) {
                                     Surface(
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .clickable { showPeerStoryViewer = true },
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        shape = RoundedCornerShape(WesalDimens.RadiusSm),
+                                        onClick = { showPeerStoryViewer = true },
                                     ) {
                                         Text(
                                             text = "عرض القصة النشطة (${activeStories.statuses.size})",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            fontWeight = FontWeight.SemiBold,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                         )
                                     }
-                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
                                 }
+
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Text(
                                         text = displayName,
-                                        style = MaterialTheme.typography.headlineMedium,
-                                        fontWeight = FontWeight.ExtraBold,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
                                         textAlign = TextAlign.Center,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -395,7 +366,7 @@ fun ContactProfileScreen(
                                     )
                                     WesalProfileBadgeIcon(
                                         badge = peerBadge,
-                                        size = 22.dp,
+                                        size = 20.dp,
                                         badgeTestTag = "contact_profile_badge",
                                         onClick = {
                                             scope.launch {
@@ -404,28 +375,27 @@ fun ContactProfileScreen(
                                         },
                                     )
                                 }
+
                                 if (!currentPeer?.username.isNullOrBlank()) {
-                                    Spacer(modifier = Modifier.height(5.dp))
+                                    Spacer(modifier = Modifier.height(3.dp))
                                     val peerHandle = "@${currentPeer?.username}"
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f),
-                                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                                        onClick = {
-                                            clipboard.setText(AnnotatedString(peerHandle))
-                                            scope.launch { snackbarHostState.showSnackbar("تم نسخ المعرّف $peerHandle") }
-                                        },
-                                    ) {
-                                        Text(
-                                            text = peerHandle,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                                        )
-                                    }
+                                    Text(
+                                        text = peerHandle,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                clipboard.setText(AnnotatedString(peerHandle))
+                                                scope.launch { snackbarHostState.showSnackbar("تم نسخ المعرّف $peerHandle") }
+                                            }
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
                                 }
-                                Spacer(modifier = Modifier.height(6.dp))
+
+                                Spacer(modifier = Modifier.height(4.dp))
+
                                 Text(
                                     text = when {
                                         currentPeer == null -> "متصل عبر وصال"
@@ -435,13 +405,14 @@ fun ContactProfileScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (currentPeer?.online == true && currentPeer.showOnlineStatus) glass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+
                                 val visiblePresence = currentPeer?.visiblePresenceStatus()
                                 val visibleCustomText = currentPeer?.visibleCustomStatusText().orEmpty()
                                 if (visiblePresence != null || visibleCustomText.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
                                     Surface(
-                                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f),
-                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                                        shape = RoundedCornerShape(WesalDimens.RadiusSm),
                                     ) {
                                         Text(
                                             text = buildString {
@@ -454,26 +425,21 @@ fun ContactProfileScreen(
                                                 }
                                             },
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.secondary,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Surface(
-                                    color = glass.surfaceTierInner,
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        text = about,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
-                                    )
-                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                Text(
+                                    text = about,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
                             }
                         }
                     }
@@ -484,25 +450,22 @@ fun ContactProfileScreen(
                 if (peerLinks.isNotEmpty()) {
                     item {
                         FrostedGlassSurface(
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
                             containerColor = glass.glassHigh,
-                            elevation = 4.dp,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     text = "روابط الملف الشخصي",
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
                                 )
-                                peerLinks.forEach { linkUrl ->
+                                peerLinks.forEachIndexed { idx, linkUrl ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
                                             .clickable {
                                                 runCatching {
                                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(linkUrl)))
@@ -510,15 +473,15 @@ fun ContactProfileScreen(
                                                     scope.launch { snackbarHostState.showSnackbar("تعذر فتح الرابط") }
                                                 }
                                             }
-                                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                                            .padding(vertical = 10.dp, horizontal = 16.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
-                                        GlassIconContainer(
-                                            icon = Icons.Rounded.Link,
+                                        Icon(
+                                            imageVector = Icons.Rounded.Link,
+                                            contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
-                                            containerSize = 34.dp,
-                                            iconSize = 18.dp,
+                                            modifier = Modifier.size(20.dp),
                                         )
                                         Text(
                                             text = linkUrl,
@@ -529,10 +492,17 @@ fun ContactProfileScreen(
                                             modifier = Modifier.weight(1f),
                                         )
                                         Icon(
-                                            imageVector = Icons.Rounded.OpenInNew,
+                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                             contentDescription = "فتح الرابط",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    if (idx < peerLinks.lastIndex) {
+                                        HorizontalDivider(
+                                            thickness = WesalDimens.DividerThickness,
+                                            color = MaterialTheme.colorScheme.outlineVariant,
+                                            modifier = Modifier.padding(horizontal = 16.dp),
                                         )
                                     }
                                 }
@@ -541,8 +511,9 @@ fun ContactProfileScreen(
                     }
                 }
 
-                // Quick Glass Actions
+                // Primary Actions Row (Message + Contact Request)
                 item {
+                    val peerUsername = peer?.username?.takeIf { it.isNotBlank() }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -550,229 +521,159 @@ fun ContactProfileScreen(
                         ProfileQuickActionCard(
                             icon = Icons.Rounded.ChatBubble,
                             label = "مراسلة",
+                            active = true,
                             onClick = { viewModel.openOrCreateDirectChat(onOpenChat) },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("profile_message_button"),
                         )
-                        if (false) {
+                        if (viewModel.peerId != viewModel.currentUserId) {
+                            val actionLabel = when {
+                                isSavedContact -> "في جهاتك"
+                                incomingRequest != null -> "قبول الطلب"
+                                outgoingRequest != null -> "بانتظار القبول"
+                                else -> "طلب تواصل"
+                            }
                             ProfileQuickActionCard(
-                                icon = Icons.Rounded.Call,
-                                label = "صوتية",
-                                onClick = { viewModel.startCall(CallType.AUDIO, onStartCall) },
-                                modifier = Modifier.weight(1f),
-                            )
-                            ProfileQuickActionCard(
-                                icon = Icons.Rounded.Videocam,
-                                label = "مرئية",
-                                onClick = { viewModel.startCall(CallType.VIDEO, onStartCall) },
-                                modifier = Modifier.weight(1f),
+                                icon = if (isSavedContact) Icons.Rounded.PersonRemove else Icons.Rounded.PersonAddAlt1,
+                                label = actionLabel,
+                                onClick = { viewModel.toggleSavedContact() },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_save_contact_button"),
                             )
                         }
                     }
                 }
 
-                // Save Contact & Share @username Actions
+                // Grouped Secondary & Safety Actions (Share / QR / Block / Report)
                 val peerUsername = peer?.username?.takeIf { it.isNotBlank() }
-                if (viewModel.peerId != viewModel.currentUserId || peerUsername != null) {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            if (viewModel.peerId != viewModel.currentUserId) {
-                                val actionLabel = when {
-                                    isSavedContact -> "في جهاتك"
-                                    incomingRequest != null -> "قبول الطلب"
-                                    outgoingRequest != null -> "بانتظار القبول"
-                                    else -> "طلب تواصل"
-                                }
-                                FrostedGlassSurface(
-                                    shape = RoundedCornerShape(22.dp),
-                                    containerColor = glass.glassHigh,
-                                    elevation = 4.dp,
-                                    onClick = { viewModel.toggleSavedContact() },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("profile_save_contact_button"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .defaultMinSize(minHeight = 48.dp)
-                                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        GlassIconContainer(
-                                            icon = if (isSavedContact) Icons.Rounded.PersonRemove else Icons.Rounded.PersonAddAlt1,
-                                            tint = if (isSavedContact) glass.onlinePulse else MaterialTheme.colorScheme.primary,
-                                            containerSize = 38.dp,
-                                            iconSize = 20.dp,
-                                        )
-                                        Text(
-                                            text = actionLabel,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = if (isSavedContact) glass.onlinePulse else MaterialTheme.colorScheme.onSurface,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-
+                item {
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                        containerColor = glass.glassHigh,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             if (peerUsername != null) {
-                                FrostedGlassSurface(
-                                    shape = RoundedCornerShape(22.dp),
-                                    containerColor = glass.glassHigh,
-                                    elevation = 4.dp,
-                                    onClick = {
-                                        val shareText = "حساب $displayName على $appName: @$peerUsername"
-                                        val intent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, shareText)
-                                        }
-                                        val chooser = Intent.createChooser(intent, "مشاركة المعرّف @$peerUsername").apply {
-                                            if (context !is android.app.Activity) {
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
-                                        }
-                                        runCatching { context.startActivity(chooser) }
-                                            .onFailure {
-                                                scope.launch { snackbarHostState.showSnackbar("لا يوجد تطبيق متاح للمشاركة") }
-                                            }
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("profile_share_username_button"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .defaultMinSize(minHeight = 48.dp)
-                                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        GlassIconContainer(
-                                            icon = Icons.Rounded.Share,
-                                            tint = MaterialTheme.colorScheme.secondary,
-                                            containerSize = 38.dp,
-                                            iconSize = 20.dp,
-                                        )
-                                        Text(
-                                            text = "مشاركة @$peerUsername",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        if (peerUsername != null) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            FrostedGlassSurface(
-                                shape = RoundedCornerShape(22.dp),
-                                containerColor = glass.glassHigh,
-                                elevation = 4.dp,
-                                onClick = { showPeerQrDialog = true },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("profile_show_qr_button"),
-                            ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 48.dp)
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                        .clickable {
+                                            val shareText = "حساب $displayName على $appName: @$peerUsername"
+                                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, shareText)
+                                            }
+                                            val chooser = Intent.createChooser(intent, "مشاركة المعرّف @$peerUsername").apply {
+                                                if (context !is android.app.Activity) {
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                            }
+                                            runCatching { context.startActivity(chooser) }
+                                                .onFailure {
+                                                    scope.launch { snackbarHostState.showSnackbar("لا يوجد تطبيق متاح للمشاركة") }
+                                                }
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                        .testTag("profile_share_username_button"),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
-                                    GlassIconContainer(
-                                        icon = Icons.Rounded.QrCode2,
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
-                                        containerSize = 38.dp,
-                                        iconSize = 20.dp,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text(
+                                        text = "مشاركة @$peerUsername",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                HorizontalDivider(
+                                    thickness = WesalDimens.DividerThickness,
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                    modifier = Modifier.padding(start = 50.dp, end = 16.dp),
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                        .clickable { showPeerQrDialog = true }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                        .testTag("profile_show_qr_button"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.QrCode2,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
                                     )
                                     Text(
                                         text = "عرض بطاقة QR لـ @$peerUsername",
                                         style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.Medium,
                                     )
                                 }
+                                HorizontalDivider(
+                                    thickness = WesalDimens.DividerThickness,
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                    modifier = Modifier.padding(start = 50.dp, end = 16.dp),
+                                )
                             }
-                        }
-                    }
-                }
-
-                // Block & Report Actions
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        FrostedGlassSurface(
-                            shape = RoundedCornerShape(22.dp),
-                            containerColor = glass.glassHigh,
-                            elevation = 4.dp,
-                            onClick = { viewModel.toggleBlock() },
-                            modifier = Modifier.weight(1f),
-                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                                    .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                    .clickable { viewModel.toggleBlock() }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                GlassIconContainer(
-                                    icon = Icons.Rounded.Block,
+                                Icon(
+                                    imageVector = Icons.Rounded.Block,
+                                    contentDescription = null,
                                     tint = MaterialTheme.colorScheme.error,
-                                    containerSize = 38.dp,
-                                    iconSize = 20.dp,
+                                    modifier = Modifier.size(20.dp),
                                 )
                                 Text(
-                                    text = if (isBlocked) "إلغاء الحظر" else "حظر المستخدم",
+                                    text = if (isBlocked) "إلغاء حظر المستخدم" else "حظر المستخدم",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.error,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.Medium,
                                 )
                             }
-                        }
-
-                        FrostedGlassSurface(
-                            shape = RoundedCornerShape(22.dp),
-                            containerColor = glass.glassHigh,
-                            elevation = 4.dp,
-                            onClick = { showReportDialog = true },
-                            modifier = Modifier.weight(1f),
-                        ) {
+                            HorizontalDivider(
+                                thickness = WesalDimens.DividerThickness,
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                modifier = Modifier.padding(start = 50.dp, end = 16.dp),
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                                    .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                    .clickable { showReportDialog = true }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                GlassIconContainer(
-                                    icon = Icons.Rounded.Flag,
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                    containerSize = 38.dp,
-                                    iconSize = 20.dp,
+                                Icon(
+                                    imageVector = Icons.Rounded.Flag,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
                                 )
                                 Text(
                                     text = "إبلاغ عن إساءة",
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.Medium,
                                 )
                             }
                         }
@@ -805,6 +706,7 @@ fun ContactProfileScreen(
                         onOpenVideo = { msg -> fullscreenVideoMessage = msg },
                     )
                 }
+            }
             }
         }
     }
@@ -986,110 +888,80 @@ fun GroupInfoScreen(
                 )
             },
         ) { innerPadding ->
-            LazyColumn(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = innerPadding.calculateTopPadding())
                     .navigationBarsPadding(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+            LazyColumn(
+                modifier = Modifier
+                    .widthIn(max = WesalDimens.MaxContentWidth)
+                    .fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (chat != null) {
                     item {
                         FrostedGlassSurface(
-                            shape = RoundedCornerShape(28.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
                             containerColor = glass.glassHigh,
-                            elevation = 6.dp,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 16.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                val groupBannerHeight = 92.dp
-                                val groupAvatarSize = 88.dp
-                                Box(modifier = Modifier.fillMaxWidth()) {
+                                if (isChannel) {
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(groupBannerHeight)
-                                            .background(
-                                                Brush.linearGradient(
-                                                    listOf(
-                                                        glass.sentBubbleStart.copy(alpha = 0.85f),
-                                                        glass.sentBubbleEnd.copy(alpha = 0.72f),
-                                                    )
-                                                )
-                                            ),
+                                            .size(WesalDimens.AvatarProfile)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(
-                                                    Brush.verticalGradient(
-                                                        listOf(
-                                                            Color.Transparent,
-                                                            glass.glassHigh.copy(alpha = 0.55f),
-                                                        )
-                                                    )
-                                                ),
+                                        Icon(
+                                            imageVector = Icons.Rounded.Campaign,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(34.dp),
                                         )
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopCenter)
-                                            .padding(top = groupBannerHeight - (groupAvatarSize / 2))
-                                            .border(3.5.dp, glass.glassHigh, CircleShape)
-                                            .clip(CircleShape),
-                                    ) {
-                                        if (isChannel) {
-                                            GlassIconContainer(
-                                                icon = Icons.Rounded.Campaign,
-                                                containerSize = groupAvatarSize,
-                                                iconSize = 44.dp,
-                                                shape = CircleShape,
-                                            )
-                                        } else {
-                                            WesalAvatar(name = chat.title, size = groupAvatarSize, isGroup = true)
-                                        }
-                                    }
+                                } else {
+                                    WesalAvatar(name = chat.title, size = WesalDimens.AvatarProfile, isGroup = true)
                                 }
                                 Spacer(modifier = Modifier.height(10.dp))
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 22.dp, end = 22.dp, bottom = 20.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
+                                Text(
+                                    text = chat.title,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                )
+                                if (isChannel && !chat.channelHandle.isNullOrBlank()) {
                                     Text(
-                                        text = chat.title,
-                                        style = MaterialTheme.typography.headlineMedium,
-                                        fontWeight = FontWeight.ExtraBold,
+                                        text = "@${chat.channelHandle}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = if (isChannel) "${chat.effectiveMemberCount()} مشترك" else "${chat.participantIds.size} أعضاء",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (!chat.description.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = chat.description,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center,
                                     )
-                                    if (isChannel && !chat.channelHandle.isNullOrBlank()) {
-                                        Text(
-                                            text = "@${chat.channelHandle}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.secondary,
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = if (isChannel) "${chat.effectiveMemberCount()} مشترك" else "${chat.participantIds.size} أعضاء",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    if (!chat.description.isNullOrBlank()) {
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        Text(
-                                            text = chat.description,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            textAlign = TextAlign.Center,
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -1139,9 +1011,9 @@ fun GroupInfoScreen(
                         val activeActivityCount = (groupActivitiesState as? UiState.Success)?.data?.size ?: 0
                         item {
                             FrostedGlassSurface(
-                                shape = RoundedCornerShape(22.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 containerColor = glass.glassHigh,
-                                elevation = 4.dp,
+                                elevation = 0.dp,
                                 onClick = { showGroupActivitiesSheet = true },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1155,11 +1027,11 @@ fun GroupInfoScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    GlassIconContainer(
-                                        icon = Icons.Rounded.Event,
+                                    Icon(
+                                        imageVector = Icons.Rounded.Event,
+                                        contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
-                                        containerSize = 42.dp,
-                                        iconSize = 21.dp,
+                                        modifier = Modifier.size(22.dp),
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -1175,7 +1047,7 @@ fun GroupInfoScreen(
                                         )
                                     }
                                     Icon(
-                                        imageVector = Icons.Rounded.OpenInNew,
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                         contentDescription = "فتح",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp),
@@ -1190,9 +1062,9 @@ fun GroupInfoScreen(
                     if (!code.isNullOrBlank()) {
                         item {
                             FrostedGlassSurface(
-                                shape = RoundedCornerShape(22.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 containerColor = glass.glassHigh,
-                                elevation = 4.dp,
+                                elevation = 0.dp,
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -1200,7 +1072,12 @@ fun GroupInfoScreen(
                                         .padding(horizontal = 16.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    GlassIconContainer(icon = Icons.Rounded.Key, containerSize = 42.dp, iconSize = 21.dp)
+                                    Icon(
+                                        imageVector = Icons.Rounded.Key,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp),
+                                    )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("رمز الدعوة للانضمام", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1231,9 +1108,9 @@ fun GroupInfoScreen(
                         val addMembers = chat.memberPermissions["addMembers"] ?: false
                         item {
                             FrostedGlassSurface(
-                                shape = RoundedCornerShape(24.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 containerColor = glass.glassHigh,
-                                elevation = 5.dp,
+                                elevation = 0.dp,
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -1243,7 +1120,12 @@ fun GroupInfoScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        GlassIconContainer(icon = Icons.Rounded.Security, containerSize = 40.dp, iconSize = 21.dp)
+                                        Icon(
+                                            imageVector = Icons.Rounded.Security,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp),
+                                        )
                                         Text("صلاحيات الأعضاء", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     }
                                     PermissionToggleRow(
@@ -1269,9 +1151,9 @@ fun GroupInfoScreen(
                     // Members List Card
                     item {
                         FrostedGlassSurface(
-                            shape = RoundedCornerShape(24.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
                             containerColor = glass.glassHigh,
-                            elevation = 6.dp,
+                            elevation = 0.dp,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(modifier = Modifier.padding(18.dp)) {
@@ -1411,21 +1293,22 @@ fun GroupInfoScreen(
                                 containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
                                 contentColor = MaterialTheme.colorScheme.error,
                             ),
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(52.dp),
+                                .height(WesalDimens.TouchMin),
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = if (isChannel) "مغادرة القناة" else "مغادرة المجموعة",
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -1694,32 +1577,34 @@ private fun ProfileQuickActionCard(
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalWesalColors.current
-    FrostedGlassSurface(
-        modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
-        containerColor = if (active) MaterialTheme.colorScheme.primary else glass.glassHigh,
-        elevation = 4.dp,
+    Surface(
+        modifier = modifier.defaultMinSize(minHeight = WesalDimens.TouchMin),
+        shape = RoundedCornerShape(WesalDimens.RadiusMd),
+        color = if (active) MaterialTheme.colorScheme.primary else glass.glassHigh,
+        border = if (active) null else BorderStroke(WesalDimens.HairlineWidth, MaterialTheme.colorScheme.outlineVariant),
         onClick = onClick,
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 14.dp, horizontal = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(vertical = 12.dp, horizontal = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) Color.White else MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp),
+                tint = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
             )
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -1776,31 +1661,34 @@ private fun SharedContentSection(
     }
 
     FrostedGlassSurface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(WesalDimens.RadiusLg),
         containerColor = glass.glassHigh,
-        elevation = 6.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 itemsIndexed(tabs) { idx, title ->
                     val sel = selectedTab == idx
-                    FrostedGlassSurface(
-                        shape = RoundedCornerShape(14.dp),
-                        containerColor = if (sel) MaterialTheme.colorScheme.primary else glass.glassLow,
-                        elevation = if (sel) 4.dp else 0.dp,
+                    Surface(
+                        shape = RoundedCornerShape(WesalDimens.RadiusSm),
+                        color = if (sel) MaterialTheme.colorScheme.primaryContainer else glass.surfaceTierInner,
                         onClick = { onSelectTab(idx) },
+                        modifier = Modifier.defaultMinSize(minHeight = 40.dp),
                     ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.padding(vertical = 9.dp, horizontal = 14.dp),
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 14.dp),
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                            )
+                        }
                     }
                 }
             }
@@ -1938,11 +1826,11 @@ private fun SharedContentSection(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    GlassIconContainer(
-                                        icon = Icons.Rounded.Description,
+                                    Icon(
+                                        imageVector = Icons.Rounded.Description,
+                                        contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
-                                        containerSize = 40.dp,
-                                        iconSize = 21.dp,
+                                        modifier = Modifier.size(22.dp),
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(file.fileName ?: "مستند", style = MaterialTheme.typography.titleSmall, maxLines = 1)
@@ -1963,18 +1851,17 @@ private fun SharedContentSection(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                                         .clickable { onToggleAudio(audio) }
                                         .padding(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    GlassIconContainer(
-                                        icon = if (isPlayingThis) Icons.Rounded.Pause else Icons.Rounded.GraphicEq,
+                                    Icon(
+                                        imageVector = if (isPlayingThis) Icons.Rounded.Pause else Icons.Rounded.GraphicEq,
+                                        contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
-                                        containerSize = 40.dp,
-                                        iconSize = 21.dp,
-                                        shape = CircleShape,
+                                        modifier = Modifier.size(22.dp),
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("رسالة صوتية من ${audio.senderName}", style = MaterialTheme.typography.titleSmall, maxLines = 1)
@@ -1996,11 +1883,11 @@ private fun SharedContentSection(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    GlassIconContainer(
-                                        icon = Icons.Rounded.Link,
+                                    Icon(
+                                        imageVector = Icons.Rounded.Link,
+                                        contentDescription = null,
                                         tint = MaterialTheme.colorScheme.secondary,
-                                        containerSize = 38.dp,
-                                        iconSize = 20.dp,
+                                        modifier = Modifier.size(20.dp),
                                     )
                                     Text(
                                         text = msg.text,

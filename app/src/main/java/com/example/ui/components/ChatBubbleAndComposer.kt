@@ -3,15 +3,18 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -23,6 +26,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -126,6 +130,8 @@ import com.example.data.model.MessageTranslationUiState
 import com.example.data.model.MessageType
 import com.example.data.model.VoiceTranscriptUiState
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.SemanticWarning
+import com.example.ui.theme.WesalDimens
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -339,16 +345,12 @@ fun GlassMessageBubble(
     )
     val alignment = if (isMine) Alignment.CenterEnd else Alignment.CenterStart
     val isImportant = message.important && !message.deleted
-    val goldAccent = Color(0xFFF59E0B)
+    val goldAccent = SemanticWarning
 
     val bubbleModifier = if (isMine) {
         Modifier
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(glass.sentBubbleStart, glass.sentBubbleEnd),
-                )
-            )
+            .background(glass.sentBubbleStart)
             .then(
                 when {
                     isImportant -> Modifier.border(1.4.dp, goldAccent, shape)
@@ -361,7 +363,7 @@ fun GlassMessageBubble(
             .clip(shape)
             .background(glass.receivedBubble)
             .border(
-                width = if (isImportant || isHighlighted) 1.4.dp else 0.8.dp,
+                width = if (isImportant || isHighlighted) 1.4.dp else 0.7.dp,
                 color = when {
                     isImportant -> goldAccent
                     isHighlighted -> MaterialTheme.colorScheme.primary
@@ -380,7 +382,7 @@ fun GlassMessageBubble(
             .then(
                 if (isSelected) Modifier.background(
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                    RoundedCornerShape(16.dp),
+                    RoundedCornerShape(12.dp),
                 ) else Modifier
             )
             .padding(horizontal = 4.dp, vertical = 2.dp),
@@ -389,13 +391,13 @@ fun GlassMessageBubble(
         if (selectionMode) {
             IconButton(
                 onClick = onSelectToggle,
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(48.dp),
             ) {
                 Icon(
                     imageVector = if (isSelected) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
                     contentDescription = "تحديد",
                     tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
@@ -466,7 +468,7 @@ fun GlassMessageBubble(
                 val isAudioFrame = resolvedMsgType == MessageType.AUDIO && !message.deleted && !(isEphemeralMedia && !isMine)
                 Box(
                     modifier = bubbleModifier
-                        .widthIn(min = 104.dp, max = 308.dp)
+                        .widthIn(min = if (isAudioFrame) 232.dp else 104.dp, max = 308.dp)
                         .combinedClickable(
                             onClick = {
                                 if (selectionMode) {
@@ -504,12 +506,12 @@ fun GlassMessageBubble(
                         modifier = Modifier.padding(
                             horizontal = when {
                                 isMediaFrame -> 4.dp
-                                isAudioFrame -> 10.dp
+                                isAudioFrame -> 8.dp
                                 else -> 12.dp
                             },
                             vertical = when {
                                 isMediaFrame -> 4.dp
-                                isAudioFrame -> 5.dp
+                                isAudioFrame -> 4.dp
                                 else -> 8.dp
                             },
                         ),
@@ -547,40 +549,33 @@ fun GlassMessageBubble(
                         }
 
                         if (!message.replyPreview.isNullOrBlank() && !message.deleted) {
-                            Surface(
-                                color = if (isMine) Color.White.copy(alpha = 0.18f) else glass.surfaceTierInner,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(
-                                    0.7.dp,
-                                    if (isMine) Color.White.copy(alpha = 0.22f) else glass.glassBorderSubtle,
-                                ),
+                            Row(
                                 modifier = innerTextPad
                                     .fillMaxWidth()
                                     .padding(bottom = 6.dp)
-                                    .clickable(onClick = onReplyPreviewClick),
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isMine) Color.White.copy(alpha = 0.14f) else glass.surfaceTierInner)
+                                    .clickable(onClick = onReplyPreviewClick)
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(3.dp)
-                                            .height(28.dp)
-                                            .background(
-                                                if (isMine) Color.White else MaterialTheme.colorScheme.primary,
-                                                RoundedCornerShape(2.dp),
-                                            )
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = message.replyPreview,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (isMine) Color.White.copy(alpha = 0.94f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.5.dp)
+                                        .height(24.dp)
+                                        .background(
+                                            if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                            RoundedCornerShape(2.dp),
+                                        )
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = message.replyPreview,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isMine) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
 
@@ -807,12 +802,12 @@ fun GlassMessageBubble(
                                         (!message.mediaUrl.isNullOrBlank() || !message.mediaBase64.isNullOrBlank())
 
                                     Column(
-                                        modifier = Modifier.widthIn(min = 216.dp, max = 276.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.widthIn(min = 224.dp, max = 288.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
                                             Box(
                                                 modifier = Modifier
@@ -833,21 +828,21 @@ fun GlassMessageBubble(
                                                         CircularProgressIndicator(
                                                             color = Color.White,
                                                             strokeWidth = 2.dp,
-                                                            modifier = Modifier.size(18.dp),
+                                                            modifier = Modifier.size(16.dp),
                                                         )
                                                     } else {
                                                         Icon(
                                                             imageVector = if (isPlayingThis) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                                             contentDescription = if (isPlayingThis) "إيقاف مؤقت" else "تشغيل الرسالة الصوتية",
                                                             tint = Color.White,
-                                                            modifier = Modifier.size(20.dp),
+                                                            modifier = Modifier.size(19.dp),
                                                         )
                                                     }
                                                 }
                                             }
                                             Column(
                                                 modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp),
                                             ) {
                                                 WaveformBars(
                                                     amplitudes = message.waveform ?: emptyList(),
@@ -855,8 +850,8 @@ fun GlassMessageBubble(
                                                     activeColor = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
                                                     inactiveColor = if (isMine) Color.White.copy(alpha = 0.34f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f),
                                                     isPlaying = isPlayingThis,
-                                                    height = 18.dp,
-                                                    maxBarHeightDp = 16f,
+                                                    height = 17.dp,
+                                                    maxBarHeightDp = 15f,
                                                     onSeek = if (isActiveAudio) onSeekAudio else null,
                                                 )
                                                 Row(
@@ -864,42 +859,46 @@ fun GlassMessageBubble(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                 ) {
-                                                    val totalMs = (message.durationMs ?: playbackState.durationMs).coerceAtLeast(0L)
-                                                    val posLabel = if (isActiveAudio && playbackState.positionMs > 0L) {
-                                                        "${formatDurationMillis(playbackState.positionMs)} / ${formatDurationMillis(totalMs)}"
-                                                    } else {
-                                                        formatDurationMillis(totalMs)
-                                                    }
-                                                    Text(
-                                                        text = posLabel,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = subTextColor,
-                                                        maxLines = 1,
-                                                    )
                                                     Row(
+                                                        modifier = Modifier.weight(1f, fill = false),
                                                         verticalAlignment = Alignment.CenterVertically,
                                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                                     ) {
+                                                        val totalMs = (message.durationMs ?: playbackState.durationMs).coerceAtLeast(0L)
+                                                        val posLabel = if (isActiveAudio && playbackState.positionMs > 0L) {
+                                                            formatDurationMillis(playbackState.positionMs)
+                                                        } else {
+                                                            formatDurationMillis(totalMs)
+                                                        }
+                                                        Text(
+                                                            text = posLabel,
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                                            color = subTextColor,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                        )
                                                         Box(
                                                             modifier = Modifier
-                                                                .height(22.dp)
-                                                                .clip(RoundedCornerShape(6.dp))
+                                                                .height(19.dp)
+                                                                .clip(RoundedCornerShape(5.dp))
                                                                 .background(if (isMine) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                                                                 .clickable(onClick = onCycleAudioSpeed)
-                                                                .padding(horizontal = 6.dp)
+                                                                .padding(horizontal = 5.dp)
                                                                 .testTag("audio_speed_button_${message.id}"),
                                                             contentAlignment = Alignment.Center,
                                                         ) {
                                                             Text(
                                                                 text = playbackState.speedLabel(),
-                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                                                 color = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
                                                                 fontWeight = FontWeight.Bold,
+                                                                maxLines = 1,
+                                                                softWrap = false,
                                                             )
                                                         }
                                                         Box(
                                                             modifier = Modifier
-                                                                .size(22.dp)
+                                                                .size(20.dp)
                                                                 .clip(CircleShape)
                                                                 .background(if (isMine) Color.White.copy(alpha = 0.14f) else glass.surfaceTierInner)
                                                                 .clickable(onClick = onDownloadAudio)
@@ -910,17 +909,17 @@ fun GlassMessageBubble(
                                                                 imageVector = Icons.Rounded.Download,
                                                                 contentDescription = "تنزيل الرسالة الصوتية",
                                                                 tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
-                                                                modifier = Modifier.size(14.dp),
+                                                                modifier = Modifier.size(13.dp),
                                                             )
                                                         }
                                                         if (inlineTranscript != null && voiceTranscriptState == null) {
                                                             Box(
                                                                 modifier = Modifier
-                                                                    .height(22.dp)
-                                                                    .clip(RoundedCornerShape(6.dp))
+                                                                    .height(19.dp)
+                                                                    .clip(RoundedCornerShape(5.dp))
                                                                     .background(if (isMine) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
                                                                     .clickable { showTranscript = !showTranscript }
-                                                                    .padding(horizontal = 6.dp),
+                                                                    .padding(horizontal = 5.dp),
                                                                 contentAlignment = Alignment.Center,
                                                             ) {
                                                                 Text(
@@ -928,24 +927,26 @@ fun GlassMessageBubble(
                                                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                                                     color = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
                                                                     fontWeight = FontWeight.SemiBold,
+                                                                    maxLines = 1,
+                                                                    softWrap = false,
                                                                 )
                                                             }
                                                         } else if (inlineTranscript == null && canTranscribe) {
                                                             Box(
                                                                 modifier = Modifier
-                                                                    .size(22.dp)
+                                                                    .size(20.dp)
                                                                     .clip(CircleShape)
                                                                     .background(if (isMine) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                                                                    .clickable(
-                                                                        enabled = voiceTranscriptState?.isLoading != true,
-                                                                        onClick = onTranscribeAudio,
-                                                                    )
-                                                                    .testTag("audio_transcribe_button_${message.id}"),
+                                                                .clickable(
+                                                                    enabled = voiceTranscriptState?.isLoading != true,
+                                                                    onClick = onTranscribeAudio,
+                                                                )
+                                                                .testTag("audio_transcribe_button_${message.id}"),
                                                                 contentAlignment = Alignment.Center,
                                                             ) {
                                                                 if (voiceTranscriptState?.isLoading == true) {
                                                                     CircularProgressIndicator(
-                                                                        modifier = Modifier.size(12.dp),
+                                                                        modifier = Modifier.size(11.dp),
                                                                         strokeWidth = 1.6.dp,
                                                                         color = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
                                                                     )
@@ -954,9 +955,73 @@ fun GlassMessageBubble(
                                                                         imageVector = Icons.Rounded.RecordVoiceOver,
                                                                         contentDescription = "تفريغ النص ذكياً",
                                                                         tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
-                                                                        modifier = Modifier.size(14.dp),
+                                                                        modifier = Modifier.size(13.dp),
                                                                     )
                                                                 }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // Inline timestamp and ticks so voice bubble stays compact single-strip height
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                        modifier = Modifier.padding(start = 4.dp),
+                                                    ) {
+                                                        if (isImportant) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Star,
+                                                                contentDescription = "رسالة مهمة",
+                                                                tint = SemanticWarning,
+                                                                modifier = Modifier.size(12.dp),
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = formatTimeShort(message.createdAt).ifBlank {
+                                                                if (message.pendingSync) "الآن" else ""
+                                                            },
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                                            color = subTextColor,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                        )
+                                                        if (isMine && !message.deleted && !isChannelChat) {
+                                                            val readByOther = message.readBy.any { it != currentUserId }
+                                                            val deliveredToOther = message.deliveredTo.any { it != currentUserId }
+                                                            val deliveryStage = when {
+                                                                message.pendingSync -> 0
+                                                                readByOther -> 2
+                                                                deliveredToOther -> 1
+                                                                else -> 3
+                                                            }
+                                                            AnimatedContent(
+                                                                targetState = deliveryStage,
+                                                                transitionSpec = {
+                                                                    (scaleIn(
+                                                                        initialScale = 0.78f,
+                                                                        animationSpec = spring(dampingRatio = 0.76f, stiffness = 500f),
+                                                                    ) + fadeIn(tween(130))) togetherWith fadeOut(tween(100))
+                                                                },
+                                                                label = "audioDeliveryStage",
+                                                            ) { stage ->
+                                                                Icon(
+                                                                    imageVector = when (stage) {
+                                                                        0 -> Icons.Rounded.Schedule
+                                                                        1, 2 -> Icons.Rounded.DoneAll
+                                                                        else -> Icons.Rounded.Done
+                                                                    },
+                                                                    contentDescription = when (stage) {
+                                                                        0 -> "في انتظار المزامنة"
+                                                                        2 -> "تمت القراءة"
+                                                                        1 -> "تم التسليم"
+                                                                        else -> "تم الإرسال"
+                                                                    },
+                                                                    tint = when (stage) {
+                                                                        2 -> glass.readCheckSky
+                                                                        else -> subTextColor
+                                                                    },
+                                                                    modifier = Modifier.size(14.dp),
+                                                                )
                                                             }
                                                         }
                                                     }
@@ -996,18 +1061,16 @@ fun GlassMessageBubble(
                                         }
 
                                         if ((showTranscript || voiceTranscriptState?.transcript?.isNotBlank() == true) && inlineTranscript != null) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = if (isMine) Color.White.copy(alpha = 0.14f) else glass.surfaceTierInner,
-                                                modifier = Modifier.fillMaxWidth(),
-                                            ) {
-                                                Text(
-                                                    text = inlineTranscript,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = textColor,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                                )
-                                            }
+                                            Text(
+                                                text = inlineTranscript,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = textColor,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(if (isMine) Color.White.copy(alpha = 0.12f) else glass.surfaceTierInner)
+                                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                            )
                                         } else if (voiceTranscriptState?.error != null && canTranscribe) {
                                             Surface(
                                                 onClick = onTranscribeAudio,
@@ -1027,44 +1090,40 @@ fun GlassMessageBubble(
                                 }
 
                                 MessageType.FILE -> {
-                                    Surface(
-                                        color = if (isMine) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.fillMaxWidth(),
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(11.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (isMine) Color.White.copy(alpha = 0.20f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                            contentAlignment = Alignment.Center,
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(42.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(if (isMine) Color.White.copy(alpha = 0.24f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Description,
-                                                    contentDescription = null,
-                                                    tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(23.dp),
-                                                )
-                                            }
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = message.fileName ?: "مستند",
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    color = textColor,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Text(
-                                                    text = formatFileSize(message.fileSizeBytes),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = subTextColor,
-                                                )
-                                            }
+                                            Icon(
+                                                imageVector = Icons.Rounded.Description,
+                                                contentDescription = null,
+                                                tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(21.dp),
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = message.fileName ?: "مستند",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = textColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = formatFileSize(message.fileSizeBytes),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = subTextColor,
+                                            )
                                         }
                                     }
                                 }
@@ -1093,7 +1152,7 @@ fun GlassMessageBubble(
                                     val lng = message.locationLng
                                     val locTitle = message.locationLabel?.takeIf { it.isNotBlank() } ?: "موقع مشارَك"
                                     Column(
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         if (lat != null && lng != null) {
@@ -1101,50 +1160,46 @@ fun GlassMessageBubble(
                                                 lat = lat,
                                                 lng = lng,
                                                 label = locTitle,
-                                                height = 134.dp,
+                                                height = 132.dp,
                                                 modifier = Modifier.testTag("message_location_map_preview_${message.id}"),
                                             )
                                         }
-                                        Surface(
-                                            color = if (isMine) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.fillMaxWidth(),
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 2.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            Row(
-                                                modifier = Modifier.padding(10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isMine) Color.White.copy(alpha = 0.20f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                                contentAlignment = Alignment.Center,
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(40.dp)
-                                                        .clip(CircleShape)
-                                                        .background(if (isMine) Color.White.copy(alpha = 0.24f) else MaterialTheme.colorScheme.primary),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.LocationOn,
-                                                        contentDescription = null,
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(22.dp),
-                                                    )
-                                                }
-                                                Column(modifier = Modifier.weight(1f)) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.LocationOn,
+                                                    contentDescription = null,
+                                                    tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = locTitle,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = textColor,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                if (lat != null && lng != null) {
                                                     Text(
-                                                        text = locTitle,
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        color = textColor,
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis,
+                                                        text = String.format(java.util.Locale.US, "%.4f, %.4f", lat, lng),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = subTextColor,
                                                     )
-                                                    if (lat != null && lng != null) {
-                                                        Text(
-                                                            text = String.format(java.util.Locale.US, "%.4f, %.4f • معاينة الخريطة", lat, lng),
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = subTextColor,
-                                                        )
-                                                    }
                                                 }
                                             }
                                         }
@@ -1161,113 +1216,127 @@ fun GlassMessageBubble(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(if (isAudioFrame) 1.dp else 3.dp))
-                        Row(
-                            modifier = innerTextPad
-                                .then(if (isMediaFrame) Modifier.padding(bottom = 3.dp) else Modifier)
-                                .align(Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            if (isImportant) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Star,
-                                    contentDescription = "رسالة مهمة",
-                                    tint = Color(0xFFF59E0B),
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
-                            if (message.expiresAt != null && !message.deleted) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Timer,
-                                    contentDescription = "رسالة مؤقتة",
-                                    tint = subTextColor,
-                                    modifier = Modifier.size(13.dp),
-                                )
-                            }
-                            if (isChannelChat && !message.deleted) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Visibility,
-                                    contentDescription = "المشاهدات",
-                                    tint = subTextColor,
-                                    modifier = Modifier.size(14.dp),
-                                )
+                        if (!isAudioFrame) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Row(
+                                modifier = innerTextPad
+                                    .then(if (isMediaFrame) Modifier.padding(bottom = 3.dp) else Modifier)
+                                    .align(Alignment.End),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                if (isImportant) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Star,
+                                        contentDescription = "رسالة مهمة",
+                                        tint = SemanticWarning,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                                if (message.expiresAt != null && !message.deleted) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Timer,
+                                        contentDescription = "رسالة مؤقتة",
+                                        tint = subTextColor,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                                if (isChannelChat && !message.deleted) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Visibility,
+                                        contentDescription = "المشاهدات",
+                                        tint = subTextColor,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "${message.effectiveViewCount()}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = subTextColor,
+                                    )
+                                }
+                                if (message.edited && !message.deleted) {
+                                    Text(
+                                        text = if (message.editHistory.isNotEmpty()) "معدّلة ⓘ" else "معدّلة",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = subTextColor.copy(alpha = 0.94f),
+                                        fontStyle = FontStyle.Italic,
+                                        modifier = if (message.editHistory.isNotEmpty()) {
+                                            Modifier.clickable(onClick = onViewEditHistory)
+                                        } else Modifier,
+                                    )
+                                }
                                 Text(
-                                    text = "${message.effectiveViewCount()}",
+                                    text = formatTimeShort(message.createdAt).ifBlank {
+                                        if (message.pendingSync) "الآن" else ""
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = subTextColor,
                                 )
-                            }
-                            if (message.edited && !message.deleted) {
-                                Text(
-                                    text = if (message.editHistory.isNotEmpty()) "معدّلة ⓘ" else "معدّلة",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = subTextColor.copy(alpha = 0.94f),
-                                    fontStyle = FontStyle.Italic,
-                                    modifier = if (message.editHistory.isNotEmpty()) {
-                                        Modifier.clickable(onClick = onViewEditHistory)
-                                    } else Modifier,
-                                )
-                            }
-                            Text(
-                                text = formatTimeShort(message.createdAt).ifBlank {
-                                    if (message.pendingSync) "الآن" else ""
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = subTextColor,
-                            )
-                            if (isMine && !message.deleted && !isChannelChat) {
-                                val readByOther = message.readBy.any { it != currentUserId }
-                                val deliveredToOther = message.deliveredTo.any { it != currentUserId }
-                                Icon(
-                                    imageVector = when {
-                                        message.pendingSync -> Icons.Rounded.Schedule
-                                        readByOther || deliveredToOther -> Icons.Rounded.DoneAll
-                                        else -> Icons.Rounded.Done
-                                    },
-                                    contentDescription = when {
-                                        message.pendingSync -> "في انتظار المزامنة"
-                                        readByOther -> "تمت القراءة"
-                                        deliveredToOther -> "تم التسليم"
-                                        else -> "تم الإرسال"
-                                    },
-                                    tint = when {
-                                        message.pendingSync -> subTextColor
-                                        readByOther -> glass.readCheckSky
-                                        else -> subTextColor
-                                    },
-                                    modifier = Modifier.size(16.dp),
-                                )
+                                if (isMine && !message.deleted && !isChannelChat) {
+                                    val readByOther = message.readBy.any { it != currentUserId }
+                                    val deliveredToOther = message.deliveredTo.any { it != currentUserId }
+                                    val deliveryStage = when {
+                                        message.pendingSync -> 0
+                                        readByOther -> 2
+                                        deliveredToOther -> 1
+                                        else -> 3
+                                    }
+                                    AnimatedContent(
+                                        targetState = deliveryStage,
+                                        transitionSpec = {
+                                            (scaleIn(
+                                                initialScale = 0.78f,
+                                                animationSpec = spring(dampingRatio = 0.76f, stiffness = 500f),
+                                            ) + fadeIn(tween(130))) togetherWith fadeOut(tween(100))
+                                        },
+                                        label = "textDeliveryStage",
+                                    ) { stage ->
+                                        Icon(
+                                            imageVector = when (stage) {
+                                                0 -> Icons.Rounded.Schedule
+                                                1, 2 -> Icons.Rounded.DoneAll
+                                                else -> Icons.Rounded.Done
+                                            },
+                                            contentDescription = when (stage) {
+                                                0 -> "في انتظار المزامنة"
+                                                2 -> "تمت القراءة"
+                                                1 -> "تم التسليم"
+                                                else -> "تم الإرسال"
+                                            },
+                                            tint = when (stage) {
+                                                2 -> glass.readCheckSky
+                                                else -> subTextColor
+                                            },
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
 
                         if (replyCount > 0 && !message.deleted) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isMine) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(onClick = onOpenThread),
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isMine) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                                    .clickable(onClick = onOpenThread)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Forum,
-                                        contentDescription = null,
-                                        tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    Text(
-                                        text = if (replyCount == 1) "رد واحد • عرض السلسلة" else "$replyCount ردود • عرض السلسلة",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Forum,
+                                    contentDescription = null,
+                                    tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = if (replyCount == 1) "رد واحد • عرض السلسلة" else "$replyCount ردود • عرض السلسلة",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
                             }
                         }
                     }
@@ -1687,7 +1756,7 @@ fun MessageContextOverlay(
                             ContextMenuItem(
                                 Icons.Rounded.Star,
                                 if (message.important) "إزالة تمييز الأهمية" else "تمييز كرسالة مهمة",
-                                Color(0xFFF59E0B),
+                                SemanticWarning,
                                 onClick = onToggleImportant,
                             )
                             HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
@@ -1778,9 +1847,26 @@ fun FloatingGlassComposer(
     showAttachButton: Boolean = true,
 ) {
     val glass = LocalWesalColors.current
+    val haptics = LocalHapticFeedback.current
     val hasText = text.isNotBlank()
     val canSend = hasText || hasAttachments
     val isEditing = editingMessage != null
+    val actionInteractionSource = remember { MutableInteractionSource() }
+    val isActionPressed by actionInteractionSource.collectIsPressedAsState()
+    val actionScale by animateFloatAsState(
+        targetValue = if (isActionPressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+        label = "sendActionScale",
+    )
+    val composerBorderColor by animateColorAsState(
+        targetValue = if (canSend || isEditing) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = tween(180),
+        label = "composerBorderTint",
+    )
 
     Column(
         modifier = Modifier
@@ -1788,16 +1874,18 @@ fun FloatingGlassComposer(
             .background(glass.canvasSecondary),
     ) {
         HorizontalDivider(
-            thickness = 0.6.dp,
+            thickness = WesalDimens.DividerThickness,
             color = MaterialTheme.colorScheme.outlineVariant,
         )
         AnimatedVisibility(
             visible = replyingTo != null || editingMessage != null,
-            enter = expandVertically(spring()) + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+            enter = expandVertically(
+                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+            ) + fadeIn(tween(150)),
+            exit = shrinkVertically(tween(140)) + fadeOut(tween(120)),
         ) {
             val title = if (isEditing) "تعديل الرسالة" else replyingTo?.senderName.orEmpty()
-            val body = if (isEditing) editingMessage?.text.orEmpty() else replyingTo?.text?.ifBlank { "مرفق وسائط" }.orEmpty()
+            val body = if (isEditing) editingMessage.text else replyingTo?.text?.ifBlank { "مرفق وسائط" }.orEmpty()
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
@@ -1832,7 +1920,7 @@ fun FloatingGlassComposer(
                     }
                 }
                 HorizontalDivider(
-                    thickness = 0.6.dp,
+                    thickness = WesalDimens.DividerThickness,
                     color = MaterialTheme.colorScheme.outlineVariant,
                 )
             }
@@ -1849,10 +1937,10 @@ fun FloatingGlassComposer(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .weight(1f)
-                    .defaultMinSize(minHeight = 46.dp)
+                    .defaultMinSize(minHeight = 48.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(glass.surfaceTierInner)
-                    .border(0.8.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp))
+                    .border(0.8.dp, composerBorderColor, RoundedCornerShape(24.dp))
                     .padding(horizontal = 4.dp, vertical = 1.dp),
             ) {
                 IconButton(
@@ -1948,12 +2036,20 @@ fun FloatingGlassComposer(
             Box(
                 modifier = Modifier
                     .size(48.dp)
+                    .graphicsLayer {
+                        scaleX = actionScale
+                        scaleY = actionScale
+                    }
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primary),
                 contentAlignment = Alignment.Center,
             ) {
                 IconButton(
-                    onClick = { if (canSend || isEditing) onSendOrSaveClick() else onMicClick() },
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (canSend || isEditing) onSendOrSaveClick() else onMicClick()
+                    },
+                    interactionSource = actionInteractionSource,
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag(if (canSend || isEditing) "send_message_button" else "record_voice_button"),
@@ -1962,7 +2058,13 @@ fun FloatingGlassComposer(
                         targetState = canSend || isEditing,
                         label = "MicOrSend",
                         transitionSpec = {
-                            ContentTransform(fadeIn(spring()), fadeOut(spring()))
+                            (scaleIn(
+                                initialScale = 0.78f,
+                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+                            ) + fadeIn(tween(140))) togetherWith (scaleOut(
+                                targetScale = 0.8f,
+                                animationSpec = tween(110),
+                            ) + fadeOut(tween(110)))
                         },
                     ) { sendMode ->
                         Icon(
@@ -1986,11 +2088,13 @@ fun FloatingGlassComposer(
 
         AnimatedVisibility(
             visible = showEmojiDrawer,
-            enter = expandVertically(spring()) + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+            enter = expandVertically(
+                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+            ) + fadeIn(tween(150)),
+            exit = shrinkVertically(tween(130)) + fadeOut(tween(110)),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(thickness = WesalDimens.DividerThickness, color = MaterialTheme.colorScheme.outlineVariant)
                 FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2004,7 +2108,10 @@ fun FloatingGlassComposer(
                             modifier = Modifier
                                 .size(42.dp)
                                 .clip(CircleShape)
-                                .clickable { onEmojiSelected(emoji) },
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onEmojiSelected(emoji)
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(text = emoji, fontSize = 22.sp)

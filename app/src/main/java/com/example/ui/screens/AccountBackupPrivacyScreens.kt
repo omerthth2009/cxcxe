@@ -18,13 +18,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Block
@@ -106,12 +108,12 @@ import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassGradientButton
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -166,20 +168,26 @@ fun AccountAndBackupScreen(
                 WesalSubScreenTopBar(title = "الحساب والنسخ الاحتياطي السحابي", onBack = onBack)
             },
         ) { innerPadding ->
-            LazyColumn(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = innerPadding.calculateTopPadding())
                     .navigationBarsPadding(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                item {
-                    FrostedGlassSurface(
-                        shape = RoundedCornerShape(26.dp),
-                        containerColor = glass.glassHigh,
-                        elevation = 6.dp,
-                    ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        FrostedGlassSurface(
+                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                            containerColor = glass.glassHigh,
+                            elevation = 0.dp,
+                        ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -225,7 +233,7 @@ fun AccountAndBackupScreen(
                                 IconButton(
                                     onClick = { showEditEmailDialog = true },
                                     modifier = Modifier
-                                        .size(48.dp)
+                                        .size(WesalDimens.TouchMin)
                                         .testTag("account_edit_email_button"),
                                 ) {
                                     Icon(
@@ -234,7 +242,12 @@ fun AccountAndBackupScreen(
                                         tint = MaterialTheme.colorScheme.primary,
                                     )
                                 }
-                                GlassIconContainer(icon = Icons.Rounded.CloudDone, tint = glass.onlinePulse, containerSize = 42.dp, iconSize = 22.dp)
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudDone,
+                                    contentDescription = null,
+                                    tint = glass.onlinePulse,
+                                    modifier = Modifier.size(22.dp),
+                                )
                             }
                             HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
                             Row(
@@ -361,6 +374,7 @@ fun AccountAndBackupScreen(
                         Text("حذف الحساب نهائياً", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     }
                 }
+            }
             }
         }
     }
@@ -593,9 +607,9 @@ fun CloudBackupRecordCard(
     val badgePreset = ProfileBadgePreset.fromRaw(backup.profileBadge)
     val themePreset = ProfileThemePreset.fromRaw(backup.profileTheme)
     FrostedGlassSurface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(WesalDimens.RadiusLg),
         containerColor = glass.glassHigh,
-        elevation = 4.dp,
+        elevation = 0.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
@@ -604,12 +618,21 @@ fun CloudBackupRecordCard(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlassIconContainer(
-                icon = if (isAuto) Icons.Rounded.Schedule else Icons.Rounded.CloudDone,
-                tint = if (isAuto) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                containerSize = 44.dp,
-                iconSize = 22.dp,
-            )
+            val iconTint = if (isAuto) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+            Surface(
+                shape = CircleShape,
+                color = iconTint.copy(alpha = 0.12f),
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isAuto) Icons.Rounded.Schedule else Icons.Rounded.CloudDone,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(
@@ -752,31 +775,42 @@ fun PrivacySecurityScreen(
                 WesalSubScreenTopBar(title = "الخصوصية والأمان والجلسات", onBack = onBack)
             },
         ) { innerPadding ->
-            LazyColumn(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = innerPadding.calculateTopPadding())
                     .navigationBarsPadding(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                item {
-                    FrostedGlassSurface(
-                        shape = RoundedCornerShape(24.dp),
-                        containerColor = glass.glassHigh,
-                        elevation = 6.dp,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                LazyColumn(
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        FrostedGlassSurface(
+                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                            containerColor = glass.glassHigh,
+                            elevation = 0.dp,
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                GlassIconContainer(icon = Icons.Rounded.Lock, containerSize = 42.dp, iconSize = 22.dp)
-                                Text("ضوابط الخصوصية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text("ضوابط الخصوصية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                }
 
                             VisibilityOptionSelector(
                                 label = "ظهور «متصل الآن / آخر ظهور»",
@@ -803,13 +837,15 @@ fun PrivacySecurityScreen(
                                     listOf(StoryPrivacy.EVERYONE, StoryPrivacy.CONTACTS, StoryPrivacy.CUSTOM).forEach { sp ->
                                         val sel = storyPrivacy == sp
                                         FrostedGlassSurface(
-                                            shape = RoundedCornerShape(14.dp),
+                                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                                             containerColor = if (sel) MaterialTheme.colorScheme.primary else glass.glassMedium,
                                             elevation = 0.dp,
                                             onClick = {
                                                 viewModel.updatePrivacySettings(lastSeen, photoPrivacy, sp, readReceipts)
                                             },
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .defaultMinSize(minHeight = WesalDimens.TouchMin),
                                         ) {
                                             Text(
                                                 text = sp.labelAr,
@@ -817,7 +853,7 @@ fun PrivacySecurityScreen(
                                                 color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier
                                                     .align(Alignment.Center)
-                                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                                    .padding(vertical = 10.dp, horizontal = 4.dp),
                                             )
                                         }
                                     }
@@ -848,15 +884,16 @@ fun PrivacySecurityScreen(
 
                 item {
                     FrostedGlassSurface(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
                         containerColor = glass.glassHigh,
-                        elevation = 4.dp,
+                        elevation = 0.dp,
                         onClick = { showBlockedDialog = true },
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -864,7 +901,12 @@ fun PrivacySecurityScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                GlassIconContainer(icon = Icons.Rounded.Block, tint = glass.missedCallRed, containerSize = 42.dp, iconSize = 21.dp)
+                                Icon(
+                                    imageVector = Icons.Rounded.Block,
+                                    contentDescription = null,
+                                    tint = glass.missedCallRed,
+                                    modifier = Modifier.size(21.dp),
+                                )
                                 Text("جهات الاتصال المحظورة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
                             Text(
@@ -895,9 +937,9 @@ fun PrivacySecurityScreen(
                         items(sState.data, key = { it.id }) { session ->
                             val isThisDevice = session.id == currentSessionId
                             FrostedGlassSurface(
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 containerColor = glass.glassHigh,
-                                elevation = 3.dp,
+                                elevation = 0.dp,
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -905,7 +947,20 @@ fun PrivacySecurityScreen(
                                         .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    GlassIconContainer(icon = Icons.Rounded.PhoneAndroid, containerSize = 44.dp, iconSize = 22.dp)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                        modifier = Modifier.size(40.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PhoneAndroid,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                    }
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -920,7 +975,10 @@ fun PrivacySecurityScreen(
                                         )
                                     }
                                     if (!isThisDevice) {
-                                        TextButton(onClick = { viewModel.revokeSession(session.id) }) {
+                                        TextButton(
+                                            onClick = { viewModel.revokeSession(session.id) },
+                                            modifier = Modifier.defaultMinSize(minHeight = WesalDimens.TouchMin),
+                                        ) {
                                             Text("إنهاء", color = MaterialTheme.colorScheme.error)
                                         }
                                     }
@@ -929,6 +987,7 @@ fun PrivacySecurityScreen(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -980,11 +1039,13 @@ private fun VisibilityOptionSelector(
             VisibilityLevel.entries.forEach { level ->
                 val isSel = selected == level
                 FrostedGlassSurface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(WesalDimens.RadiusMd),
                     containerColor = if (isSel) MaterialTheme.colorScheme.primary else glass.glassMedium,
                     elevation = 0.dp,
                     onClick = { onSelect(level) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = WesalDimens.TouchMin),
                 ) {
                     Text(
                         text = level.labelAr,
@@ -992,7 +1053,7 @@ private fun VisibilityOptionSelector(
                         color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                            .padding(vertical = 10.dp, horizontal = 4.dp),
                     )
                 }
             }
@@ -1025,66 +1086,87 @@ fun StorageAndDataScreen(
             contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = { WesalSubScreenTopBar(title = "التخزين والبيانات", onBack = onBack) },
         ) { innerPadding ->
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = innerPadding.calculateTopPadding(), start = 16.dp, end = 16.dp, bottom = 24.dp)
+                    .padding(top = innerPadding.calculateTopPadding())
                     .navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                Spacer(modifier = Modifier.height(4.dp))
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(26.dp),
-                    containerColor = glass.glassHigh,
-                    elevation = 6.dp,
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                        containerColor = glass.glassHigh,
+                        elevation = 0.dp,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            GlassIconContainer(icon = Icons.Rounded.Storage, containerSize = 46.dp, iconSize = 24.dp)
-                            Column {
-                                Text("الذاكرة المؤقتة للوسائط", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                val mbLabel = if (cacheBytes > 1024 * 1024) {
-                                    String.format(Locale.US, "%.2f ميجابايت", cacheBytes / (1024f * 1024f))
-                                } else {
-                                    "${cacheBytes / 1024L} كيلوبايت"
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(44.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Storage,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
                                 }
-                                Text(mbLabel, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Column {
+                                    Text("الذاكرة المؤقتة للوسائط", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    val mbLabel = if (cacheBytes > 1024 * 1024) {
+                                        String.format(Locale.US, "%.2f ميجابايت", cacheBytes / (1024f * 1024f))
+                                    } else {
+                                        "${cacheBytes / 1024L} كيلوبايت"
+                                    }
+                                    Text(mbLabel, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                }
                             }
+                            Text(
+                                text = "تشمل ملفات الفيديو المؤقتة والملفات المشتركة المفتوحة على الجهاز فقط؛ لا تؤثر إزالتها على رسائلك المحفوظة سحابياً.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            GlassGradientButton(
+                                text = "تنظيف الذاكرة المؤقتة الآن",
+                                icon = Icons.Rounded.Delete,
+                                onClick = { viewModel.clearCache(context) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
-                        Text(
-                            text = "تشمل ملفات الفيديو المؤقتة والملفات المشتركة المفتوحة على الجهاز فقط؛ لا تؤثر إزالتها على رسائلك المحفوظة سحابياً.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        GlassGradientButton(
-                            text = "تنظيف الذاكرة المؤقتة الآن",
-                            icon = Icons.Rounded.Delete,
-                            onClick = { viewModel.clearCache(context) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                     }
-                }
 
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(24.dp),
-                    containerColor = glass.glassHigh,
-                    elevation = 4.dp,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                        containerColor = glass.glassHigh,
+                        elevation = 0.dp,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("ضغط الوسائط تلقائياً", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text("تقليص حجم الصور ومقاطع الفيديو قبل الرفع لتسريع المزامنة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("ضغط الوسائط تلقائياً", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("تقليص حجم الصور ومقاطع الفيديو قبل الرفع لتسريع المزامنة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = autoBackup, onCheckedChange = viewModel::setAutoBackupEnabled)
                         }
-                        Switch(checked = autoBackup, onCheckedChange = viewModel::setAutoBackupEnabled)
                     }
                 }
             }
@@ -1107,76 +1189,110 @@ fun AboutAndLanguageScreen(onBack: () -> Unit) {
             contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = { WesalSubScreenTopBar(title = "اللغة وحول وصال", onBack = onBack) },
         ) { innerPadding ->
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = innerPadding.calculateTopPadding(), start = 16.dp, end = 16.dp, bottom = 24.dp)
+                    .padding(top = innerPadding.calculateTopPadding())
                     .navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                Spacer(modifier = Modifier.height(4.dp))
-                FrostedGlassSurface(shape = RoundedCornerShape(24.dp), containerColor = glass.glassHigh, elevation = 5.dp) {
-                    Row(
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    FrostedGlassSurface(shape = RoundedCornerShape(WesalDimens.RadiusLg), containerColor = glass.glassHigh, elevation = 0.dp) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Language,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("لغة الواجهة الحالية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("العربية (اتجاه من اليمين لليسار RTL)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+
+                    FrostedGlassSurface(shape = RoundedCornerShape(WesalDimens.RadiusLg), containerColor = glass.glassHigh, elevation = 0.dp) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(44.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Info,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+                                Column {
+                                    Text("تطبيق وصال — Wesal 2.0", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text("مراسلة ومكالمات فورية وآمنة • مبني على Firebase Firestore", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.35f), thickness = WesalDimens.DividerThickness)
+                            Text(
+                                text = "يدعم التطبيق الدردشات الفردية، المجموعات، القنوات العامة والخاصة، استطلاعات الرأي الحية، القصص المصورة والفيديو مع استوديو التحرير، المكالمات الصوتية والمرئية، والنسخ الاحتياطي السحابي المباشر.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    GlassGradientButton(
+                        text = if (isSharingApk) {
+                            stringResource(id = R.string.share_app_apk_preparing)
+                        } else {
+                            stringResource(id = R.string.share_app_apk_title)
+                        },
+                        icon = Icons.Rounded.Share,
+                        enabled = !isSharingApk,
+                        onClick = {
+                            if (!isSharingApk) {
+                                isSharingApk = true
+                                scope.launch {
+                                    ApkShareHelper.shareAppApk(context)
+                                        .onFailure { err ->
+                                            Toast.makeText(
+                                                context,
+                                                err.localizedMessage ?: context.getString(R.string.share_app_apk_failed),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    isSharingApk = false
+                                }
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        GlassIconContainer(icon = Icons.Rounded.Language, containerSize = 46.dp, iconSize = 24.dp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("لغة الواجهة الحالية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("العربية (اتجاه من اليمين لليسار RTL)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
+                            .testTag("about_share_apk_button"),
+                    )
                 }
-
-                FrostedGlassSurface(shape = RoundedCornerShape(24.dp), containerColor = glass.glassHigh, elevation = 5.dp) {
-                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            GlassIconContainer(icon = Icons.Rounded.Info, containerSize = 46.dp, iconSize = 24.dp)
-                            Column {
-                                Text("تطبيق وصال — Wesal 2.0", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text("مراسلة ومكالمات فورية وآمنة • مبني على Firebase Firestore", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
-                        Text(
-                            text = "يدعم التطبيق الدردشات الفردية، المجموعات، القنوات العامة والخاصة، استطلاعات الرأي الحية، القصص المصورة والفيديو مع استوديو التحرير، المكالمات الصوتية والمرئية، والنسخ الاحتياطي السحابي المباشر.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                GlassGradientButton(
-                    text = if (isSharingApk) {
-                        stringResource(id = R.string.share_app_apk_preparing)
-                    } else {
-                        stringResource(id = R.string.share_app_apk_title)
-                    },
-                    icon = Icons.Rounded.Share,
-                    enabled = !isSharingApk,
-                    onClick = {
-                        if (!isSharingApk) {
-                            isSharingApk = true
-                            scope.launch {
-                                ApkShareHelper.shareAppApk(context)
-                                    .onFailure { err ->
-                                        Toast.makeText(
-                                            context,
-                                            err.localizedMessage ?: context.getString(R.string.share_app_apk_failed),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
-                                isSharingApk = false
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("about_share_apk_button"),
-                )
             }
         }
     }

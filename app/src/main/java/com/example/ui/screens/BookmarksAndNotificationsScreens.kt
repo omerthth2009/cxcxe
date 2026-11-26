@@ -16,14 +16,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubble
@@ -31,12 +29,14 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,7 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,12 +57,13 @@ import com.example.data.model.UiState
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.SemanticWarning
+import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.BookmarksAndNotificationsViewModel
 
 @Composable
@@ -123,75 +123,99 @@ fun StarredMessagesScreen(
                                 )
                             }
                         } else {
-                            LazyColumn(
+                            Box(
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentAlignment = Alignment.TopCenter,
                             ) {
-                                items(state.data, key = { it.id }) { bm ->
-                                    FrostedGlassSurface(
-                                        shape = RoundedCornerShape(22.dp),
-                                        containerColor = glass.glassHigh,
-                                        elevation = 4.dp,
-                                        onClick = { onOpenMessage(bm.chatId, bm.messageId) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
+                                LazyColumn(
+                                    modifier = Modifier
+                                        .widthIn(max = 720.dp)
+                                        .fillMaxSize(),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                                ) {
+                                    item(key = "starred_grouped_card") {
+                                        FrostedGlassSurface(
+                                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                                            containerColor = glass.glassHigh,
+                                            elevation = 0.dp,
+                                            modifier = Modifier.fillMaxWidth(),
                                         ) {
-                                            GlassIconContainer(
-                                                icon = Icons.Rounded.Star,
-                                                tint = Color(0xFFF59E0B),
-                                                containerSize = 44.dp,
-                                                iconSize = 22.dp,
-                                                shape = CircleShape,
-                                            )
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    Text(
-                                                        text = bm.chatTitle.ifBlank { bm.senderName },
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        color = MaterialTheme.colorScheme.primary,
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f),
-                                                    )
-                                                    Text(
-                                                        text = formatChatListTime(bm.createdAt),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    )
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                state.data.forEachIndexed { idx, bm ->
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clickable { onOpenMessage(bm.chatId, bm.messageId) }
+                                                            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        Surface(
+                                                            shape = CircleShape,
+                                                            color = SemanticWarning.copy(alpha = 0.14f),
+                                                            modifier = Modifier.size(40.dp),
+                                                        ) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.Star,
+                                                                    contentDescription = null,
+                                                                    tint = SemanticWarning,
+                                                                    modifier = Modifier.size(20.dp),
+                                                                )
+                                                            }
+                                                        }
+                                                        Spacer(modifier = Modifier.width(12.dp))
+                                                        Column(
+                                                            modifier = Modifier.weight(1f),
+                                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                            ) {
+                                                                Text(
+                                                                    text = bm.chatTitle.ifBlank { bm.senderName },
+                                                                    style = MaterialTheme.typography.labelLarge,
+                                                                    color = MaterialTheme.colorScheme.primary,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                    modifier = Modifier.weight(1f),
+                                                                )
+                                                                Text(
+                                                                    text = formatChatListTime(bm.createdAt),
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                )
+                                                            }
+                                                            Text(
+                                                                text = "${bm.senderName}: ${bm.previewText}",
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                color = MaterialTheme.colorScheme.onSurface,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        }
+                                                        IconButton(
+                                                            onClick = { viewModel.removeBookmark(bm.id) },
+                                                            modifier = Modifier.size(WesalDimens.TouchMin),
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                                contentDescription = "إزالة من المفضلة",
+                                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                modifier = Modifier.size(20.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                    if (idx < state.data.lastIndex) {
+                                                        HorizontalDivider(
+                                                            thickness = WesalDimens.DividerThickness,
+                                                            color = glass.glassBorderSubtle.copy(alpha = 0.45f),
+                                                            modifier = Modifier.padding(start = 66.dp, end = 14.dp),
+                                                        )
+                                                    }
                                                 }
-                                                Text(
-                                                    text = "${bm.senderName}: ${bm.previewText}",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = { viewModel.removeBookmark(bm.id) },
-                                                modifier = Modifier.size(44.dp),
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.DeleteOutline,
-                                                    contentDescription = "إزالة من المفضلة",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
                                             }
                                         }
                                     }
@@ -270,107 +294,135 @@ fun NotificationsCenterScreen(
                                 )
                             }
                         } else {
-                            LazyColumn(
+                            Box(
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentAlignment = Alignment.TopCenter,
                             ) {
-                                items(state.data, key = { it.id }) { notif ->
-                                    val peerDir = notif.peerId.takeIf { it.isNotBlank() }?.let { directoryMap[it] }
-                                    val notifType = AppNotificationType.fromRaw(notif.type)
-                                    val badgeIcon = when (notifType) {
-                                        AppNotificationType.CALL -> Icons.Rounded.Call
-                                        AppNotificationType.STORY -> Icons.Rounded.AutoAwesome
-                                        else -> Icons.Rounded.ChatBubble
-                                    }
-                                    val tint = when (notifType) {
-                                        AppNotificationType.CALL -> glass.missedCallRed
-                                        AppNotificationType.STORY -> MaterialTheme.colorScheme.secondary
-                                        else -> MaterialTheme.colorScheme.primary
-                                    }
-
-                                    FrostedGlassSurface(
-                                        shape = RoundedCornerShape(22.dp),
-                                        containerColor = if (notif.read) glass.glassMedium else glass.glassHigh,
-                                        elevation = if (notif.read) 2.dp else 5.dp,
-                                        onClick = {
-                                            viewModel.markNotificationRead(notif)
-                                            when {
-                                                notif.chatId.isNotBlank() -> onOpenChat(notif.chatId, notif.messageId)
-                                                notif.peerId.isNotBlank() -> onOpenContact(notif.peerId)
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
+                                LazyColumn(
+                                    modifier = Modifier
+                                        .widthIn(max = 720.dp)
+                                        .fillMaxSize(),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                                ) {
+                                    item(key = "notifications_grouped_card") {
+                                        FrostedGlassSurface(
+                                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                                            containerColor = glass.glassHigh,
+                                            elevation = 0.dp,
+                                            modifier = Modifier.fillMaxWidth(),
                                         ) {
-                                            if (peerDir != null) {
-                                                WesalAvatar(
-                                                    name = peerDir.displayName,
-                                                    colorIndex = peerDir.avatarColorIndex.toInt(),
-                                                    size = 46.dp,
-                                                    online = peerDir.online && peerDir.showOnlineStatus,
-                                                    photoBase64 = peerDir.visiblePhotoBase64(),
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .clickable {
-                                                            viewModel.markNotificationRead(notif)
-                                                            onOpenContact(peerDir.uid)
-                                                        },
-                                                )
-                                            } else {
-                                                GlassIconContainer(
-                                                    icon = badgeIcon,
-                                                    tint = tint,
-                                                    containerSize = 46.dp,
-                                                    iconSize = 22.dp,
-                                                    shape = CircleShape,
-                                                )
-                                            }
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    Text(
-                                                        text = notif.title,
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = if (notif.read) FontWeight.SemiBold else FontWeight.Bold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f),
-                                                    )
-                                                    if (!notif.read) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .padding(horizontal = 6.dp)
-                                                                .size(9.dp)
-                                                                .clip(CircleShape)
-                                                                .background(MaterialTheme.colorScheme.primary),
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                state.data.forEachIndexed { idx, notif ->
+                                                    val peerDir = notif.peerId.takeIf { it.isNotBlank() }?.let { directoryMap[it] }
+                                                    val notifType = AppNotificationType.fromRaw(notif.type)
+                                                    val badgeIcon = when (notifType) {
+                                                        AppNotificationType.CALL -> Icons.Rounded.Call
+                                                        AppNotificationType.STORY -> Icons.Rounded.AutoAwesome
+                                                        else -> Icons.Rounded.ChatBubble
+                                                    }
+                                                    val tint = when (notifType) {
+                                                        AppNotificationType.CALL -> glass.missedCallRed
+                                                        AppNotificationType.STORY -> MaterialTheme.colorScheme.secondary
+                                                        else -> MaterialTheme.colorScheme.primary
+                                                    }
+
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .background(
+                                                                if (notif.read) Color.Transparent
+                                                                else MaterialTheme.colorScheme.primary.copy(alpha = 0.05f)
+                                                            )
+                                                            .clickable {
+                                                                viewModel.markNotificationRead(notif)
+                                                                when {
+                                                                    notif.chatId.isNotBlank() -> onOpenChat(notif.chatId, notif.messageId)
+                                                                    notif.peerId.isNotBlank() -> onOpenContact(notif.peerId)
+                                                                }
+                                                            }
+                                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        if (peerDir != null) {
+                                                            WesalAvatar(
+                                                                name = peerDir.displayName,
+                                                                colorIndex = peerDir.avatarColorIndex.toInt(),
+                                                                size = 44.dp,
+                                                                online = peerDir.online && peerDir.showOnlineStatus,
+                                                                photoBase64 = peerDir.visiblePhotoBase64(),
+                                                                modifier = Modifier
+                                                                    .clip(CircleShape)
+                                                                    .clickable {
+                                                                        viewModel.markNotificationRead(notif)
+                                                                        onOpenContact(peerDir.uid)
+                                                                    },
+                                                            )
+                                                        } else {
+                                                            Surface(
+                                                                shape = CircleShape,
+                                                                color = tint.copy(alpha = 0.12f),
+                                                                modifier = Modifier.size(44.dp),
+                                                            ) {
+                                                                Box(contentAlignment = Alignment.Center) {
+                                                                    Icon(
+                                                                        imageVector = badgeIcon,
+                                                                        contentDescription = null,
+                                                                        tint = tint,
+                                                                        modifier = Modifier.size(21.dp),
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                        Spacer(modifier = Modifier.width(12.dp))
+                                                        Column(
+                                                            modifier = Modifier.weight(1f),
+                                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                            ) {
+                                                                Text(
+                                                                    text = notif.title,
+                                                                    style = MaterialTheme.typography.titleSmall,
+                                                                    fontWeight = if (notif.read) FontWeight.SemiBold else FontWeight.Bold,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                    modifier = Modifier.weight(1f),
+                                                                )
+                                                                if (!notif.read) {
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .padding(horizontal = 6.dp)
+                                                                            .size(8.dp)
+                                                                            .clip(CircleShape)
+                                                                            .background(MaterialTheme.colorScheme.primary),
+                                                                    )
+                                                                }
+                                                                Text(
+                                                                    text = formatChatListTime(notif.createdAt),
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                )
+                                                            }
+                                                            Text(
+                                                                text = notif.body,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        }
+                                                    }
+                                                    if (idx < state.data.lastIndex) {
+                                                        HorizontalDivider(
+                                                            thickness = WesalDimens.DividerThickness,
+                                                            color = glass.glassBorderSubtle.copy(alpha = 0.45f),
+                                                            modifier = Modifier.padding(start = 70.dp, end = 14.dp),
                                                         )
                                                     }
-                                                    Text(
-                                                        text = formatChatListTime(notif.createdAt),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    )
                                                 }
-                                                Text(
-                                                    text = notif.body,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
                                             }
                                         }
                                     }

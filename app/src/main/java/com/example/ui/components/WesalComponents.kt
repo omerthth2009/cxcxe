@@ -426,11 +426,7 @@ fun WesalAvatar(
                     }
                 )
                 .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(primaryColor, secondaryColor),
-                    )
-                ),
+                .background(primaryColor),
             contentAlignment = Alignment.Center,
         ) {
             val bmp = avatarBitmap
@@ -562,38 +558,13 @@ fun ChatAuroraWallpaper(
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalWesalColors.current
-    val dotColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (glass.isDark) 0.032f else 0.035f)
+    val baseColor = remember(preset, glass.canvasBase, glass.isDark) {
+        if (glass.isDark == preset.isDarkWallpaper) preset.primaryTint else glass.canvasBase
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
-            .drawWithCache {
-                val bgBrush = Brush.verticalGradient(
-                    colors = listOf(
-                        glass.canvasBase,
-                        preset.primaryTint,
-                        preset.secondaryTint,
-                        glass.canvasBase,
-                    )
-                )
-                val step = 28.dp.toPx()
-                val radius = 1.1.dp.toPx()
-                onDrawBehind {
-                    drawRect(brush = bgBrush)
-                    var y = step / 2f
-                    while (y < size.height) {
-                        var x = step / 2f
-                        while (x < size.width) {
-                            drawCircle(
-                                color = dotColor,
-                                radius = radius,
-                                center = Offset(x, y),
-                            )
-                            x += step
-                        }
-                        y += step
-                    }
-                }
-            }
+            .background(baseColor),
     )
 }
 

@@ -98,11 +98,11 @@ import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.FullscreenAvatarViewerDialog
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.UserProfileSaveState
 import com.example.ui.viewmodel.UserProfileViewModel
 import kotlin.math.roundToInt
@@ -348,93 +348,43 @@ fun UserProfileContent(
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                // Hero Display Card: Avatar, Display Name, Status
+                                // Compact Editorial Profile Identity Card (no heavy gradient banner)
                                 FrostedGlassSurface(
-                                    shape = RoundedCornerShape(28.dp),
+                                    shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                     containerColor = glass.glassHigh,
-                                    elevation = 6.dp,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("user_profile_hero_card"),
                                 ) {
-                                    val bannerHeight = if (heroCoverBmp != null) 120.dp else 96.dp
-                                    val avatarSize = 104.dp
-
+                                    val avatarSize = WesalDimens.AvatarProfile
                                     Column(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
-                                        Box(modifier = Modifier.fillMaxWidth()) {
-                                            Box(
+                                        if (heroCoverBmp != null) {
+                                            Image(
+                                                bitmap = heroCoverBmp.asImageBitmap(),
+                                                contentDescription = "غلاف الملف الشخصي",
+                                                contentScale = ContentScale.Crop,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .height(bannerHeight)
-                                                    .background(
-                                                        Brush.linearGradient(
-                                                            listOf(
-                                                                Color(heroTheme.startColorLong).copy(alpha = 0.90f),
-                                                                Color(heroTheme.endColorLong).copy(alpha = 0.74f),
-                                                            )
-                                                        )
-                                                    ),
-                                            ) {
-                                                if (heroCoverBmp != null) {
-                                                    Image(
-                                                        bitmap = heroCoverBmp.asImageBitmap(),
-                                                        contentDescription = "غلاف الملف الشخصي",
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize(),
-                                                    )
-                                                }
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .background(
-                                                            Brush.verticalGradient(
-                                                                listOf(
-                                                                    Color.Transparent,
-                                                                    glass.glassHigh.copy(alpha = 0.54f),
-                                                                )
-                                                            )
-                                                        ),
-                                                )
-                                                Surface(
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    color = glass.canvasBase.copy(alpha = 0.85f),
-                                                    border = BorderStroke(0.8.dp, glass.glassBorderHighlight),
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopStart)
-                                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                                ) {
-                                                    Text(
-                                                        text = buildString {
-                                                            append("${presenceStatusInput.badgeEmoji} ${presenceStatusInput.labelAr}")
-                                                            if (customStatusInput.isNotBlank()) {
-                                                                append(" • ${customStatusInput.trim()}")
-                                                            }
-                                                        },
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurface,
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier
-                                                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                                                            .testTag("user_profile_presence_pill"),
-                                                    )
-                                                }
-                                            }
+                                                    .height(84.dp),
+                                            )
+                                        }
 
-                                            // Avatar with clickable fullscreen preview + camera badge
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 16.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
                                             Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopCenter)
-                                                    .padding(top = bannerHeight - (avatarSize / 2)),
+                                                modifier = Modifier.size(avatarSize + 10.dp),
+                                                contentAlignment = Alignment.Center,
                                             ) {
                                                 Box(
                                                     modifier = Modifier
                                                         .size(avatarSize)
-                                                        .border(3.dp, glass.glassHigh, CircleShape)
                                                         .clip(CircleShape)
                                                         .clickable(enabled = !isBusy) {
                                                             if (pendingAvatarUri != null) {
@@ -485,40 +435,32 @@ fun UserProfileContent(
                                                     shape = CircleShape,
                                                     color = MaterialTheme.colorScheme.primary,
                                                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                                                    shadowElevation = 4.dp,
-                                                    border = BorderStroke(2.dp, glass.glassHigh),
+                                                    border = BorderStroke(1.5.dp, glass.glassHigh),
                                                     modifier = Modifier
                                                         .align(Alignment.BottomStart)
-                                                        .size(48.dp)
+                                                        .size(WesalDimens.TouchMin)
                                                         .testTag("user_profile_pick_avatar_button"),
                                                 ) {
                                                     Box(contentAlignment = Alignment.Center) {
                                                         Icon(
                                                             imageVector = Icons.Rounded.CameraAlt,
                                                             contentDescription = "تغيير الصورة الشخصية",
-                                                            modifier = Modifier.size(20.dp),
+                                                            modifier = Modifier.size(18.dp),
                                                         )
                                                     }
                                                 }
                                             }
-                                        }
 
-                                        Spacer(modifier = Modifier.height(10.dp))
+                                            Spacer(modifier = Modifier.height(10.dp))
 
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                        ) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
                                                 Text(
                                                     text = displayNameInput.ifBlank { "مستخدم وصال" },
-                                                    style = MaterialTheme.typography.headlineSmall,
-                                                    fontWeight = FontWeight.ExtraBold,
+                                                    style = MaterialTheme.typography.titleLarge,
+                                                    fontWeight = FontWeight.Bold,
                                                     textAlign = TextAlign.Center,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
@@ -526,36 +468,55 @@ fun UserProfileContent(
                                                         .weight(1f, fill = false)
                                                         .testTag("user_profile_display_name_text"),
                                                 )
-                                                WesalProfileBadgeIcon(badge = heroBadge, size = 21.dp)
+                                                WesalProfileBadgeIcon(badge = heroBadge, size = 20.dp)
                                             }
 
                                             if (!user.username.isNullOrBlank()) {
-                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Spacer(modifier = Modifier.height(2.dp))
                                                 Text(
                                                     text = "@${user.username}",
                                                     style = MaterialTheme.typography.labelLarge,
                                                     color = MaterialTheme.colorScheme.primary,
-                                                    fontWeight = FontWeight.Bold,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            }
+
+                                            Spacer(modifier = Modifier.height(6.dp))
+
+                                            Surface(
+                                                shape = RoundedCornerShape(WesalDimens.RadiusSm),
+                                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                                            ) {
+                                                Text(
+                                                    text = buildString {
+                                                        append("${presenceStatusInput.badgeEmoji} ${presenceStatusInput.labelAr}")
+                                                        if (customStatusInput.isNotBlank()) {
+                                                            append(" • ${customStatusInput.trim()}")
+                                                        }
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier
+                                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                        .testTag("user_profile_presence_pill"),
                                                 )
                                             }
 
                                             Spacer(modifier = Modifier.height(8.dp))
 
-                                            Surface(
-                                                color = glass.surfaceTierInner,
-                                                shape = RoundedCornerShape(14.dp),
-                                                modifier = Modifier.fillMaxWidth(),
-                                            ) {
-                                                Text(
-                                                    text = statusBioInput.ifBlank { "متاح على وصال" },
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    textAlign = TextAlign.Center,
-                                                    modifier = Modifier
-                                                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                                                        .testTag("user_profile_status_bio_text"),
-                                                )
-                                            }
+                                            Text(
+                                                text = statusBioInput.ifBlank { "متاح على وصال" },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 8.dp)
+                                                    .testTag("user_profile_status_bio_text"),
+                                            )
 
                                             Spacer(modifier = Modifier.height(12.dp))
 
@@ -570,9 +531,9 @@ fun UserProfileContent(
                                                         )
                                                     },
                                                     enabled = !isBusy,
-                                                    shape = RoundedCornerShape(14.dp),
+                                                    shape = RoundedCornerShape(WesalDimens.RadiusMd),
                                                     modifier = Modifier
-                                                        .defaultMinSize(minHeight = 48.dp)
+                                                        .defaultMinSize(minHeight = WesalDimens.TouchMin)
                                                         .testTag("user_profile_change_photo_button"),
                                                 ) {
                                                     Icon(
@@ -593,7 +554,7 @@ fun UserProfileContent(
                                                         },
                                                         enabled = !isBusy,
                                                         modifier = Modifier
-                                                            .defaultMinSize(minHeight = 48.dp)
+                                                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
                                                             .testTag("user_profile_remove_avatar_button"),
                                                     ) {
                                                         Icon(
@@ -611,7 +572,7 @@ fun UserProfileContent(
                                             if (pendingAvatarUri != null) {
                                                 Spacer(modifier = Modifier.height(6.dp))
                                                 Text(
-                                                    text = "سيتم رفع الصورة الجديدة إلى Firebase Storage عند الحفظ",
+                                                    text = "سيتم رفع الصورة الجديدة إلى السحابة عند الحفظ",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.primary,
                                                     textAlign = TextAlign.Center,
@@ -634,9 +595,9 @@ fun UserProfileContent(
                                     when (saveState) {
                                         is UserProfileSaveState.UploadingAvatar -> {
                                             FrostedGlassSurface(
-                                                shape = RoundedCornerShape(20.dp),
+                                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                                 containerColor = glass.glassHigh,
-                                                elevation = 4.dp,
+                                                elevation = 0.dp,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .testTag("user_profile_upload_progress_card"),
@@ -673,9 +634,9 @@ fun UserProfileContent(
 
                                         is UserProfileSaveState.SavingProfile -> {
                                             FrostedGlassSurface(
-                                                shape = RoundedCornerShape(20.dp),
+                                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                                 containerColor = glass.glassHigh,
-                                                elevation = 4.dp,
+                                                elevation = 0.dp,
                                                 modifier = Modifier.fillMaxWidth(),
                                             ) {
                                                 Column(
@@ -699,9 +660,9 @@ fun UserProfileContent(
 
                                         is UserProfileSaveState.Error -> {
                                             FrostedGlassSurface(
-                                                shape = RoundedCornerShape(20.dp),
+                                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                                 containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
-                                                elevation = 2.dp,
+                                                elevation = 0.dp,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .testTag("user_profile_error_banner"),
@@ -728,9 +689,9 @@ fun UserProfileContent(
 
                                         is UserProfileSaveState.Success -> {
                                             FrostedGlassSurface(
-                                                shape = RoundedCornerShape(20.dp),
+                                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                                 containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                                                elevation = 2.dp,
+                                                elevation = 0.dp,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .testTag("user_profile_success_banner"),
@@ -762,33 +723,32 @@ fun UserProfileContent(
 
                                 // Edit Display Name & Status Card
                                 FrostedGlassSurface(
-                                    shape = RoundedCornerShape(24.dp),
+                                    shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                     containerColor = glass.glassHigh,
-                                    elevation = 5.dp,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
-                                            GlassIconContainer(
-                                                icon = Icons.Rounded.Badge,
+                                            Icon(
+                                                imageVector = Icons.Rounded.Badge,
+                                                contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.primary,
-                                                containerSize = 40.dp,
-                                                iconSize = 21.dp,
+                                                modifier = Modifier.size(20.dp),
                                             )
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
                                                     text = "معلومات الملف الشخصي",
                                                     style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.Bold,
+                                                    fontWeight = FontWeight.SemiBold,
                                                 )
                                                 Text(
-                                                    text = "تُحفظ التغييرات فوراً في Firestore وتظهر لجهات اتصالك",
+                                                    text = "تُحفظ التغييرات فوراً وتظهر لجهات اتصالك",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
@@ -819,7 +779,7 @@ fun UserProfileContent(
                                                 }
                                             },
                                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                                            shape = RoundedCornerShape(16.dp),
+                                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .testTag("user_profile_display_name_input"),
@@ -844,7 +804,7 @@ fun UserProfileContent(
                                                     Text("${statusBioInput.length}/140")
                                                 }
                                             },
-                                            shape = RoundedCornerShape(16.dp),
+                                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .testTag("user_profile_status_input"),
@@ -876,27 +836,30 @@ fun UserProfileContent(
                                                             style = MaterialTheme.typography.labelMedium,
                                                         )
                                                     },
-                                                    shape = RoundedCornerShape(12.dp),
+                                                    shape = RoundedCornerShape(WesalDimens.RadiusSm),
                                                 )
                                             }
                                         }
 
-                                        HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+                                        HorizontalDivider(
+                                            thickness = WesalDimens.DividerThickness,
+                                            color = MaterialTheme.colorScheme.outlineVariant,
+                                        )
 
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            GlassIconContainer(
-                                                icon = Icons.Rounded.Mood,
-                                                tint = MaterialTheme.colorScheme.secondary,
-                                                containerSize = 36.dp,
-                                                iconSize = 19.dp,
+                                            Icon(
+                                                imageVector = Icons.Rounded.Mood,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp),
                                             )
                                             Text(
                                                 text = "حالة التواجد الاجتماعية",
                                                 style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
+                                                fontWeight = FontWeight.SemiBold,
                                             )
                                         }
 

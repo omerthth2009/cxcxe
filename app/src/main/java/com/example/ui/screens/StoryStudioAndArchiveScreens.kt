@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,6 +48,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -152,7 +154,10 @@ import com.example.ui.components.SupabaseStorageAsyncImage
 import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatDurationMillis
+import com.example.ui.theme.CharcoalCanvasBase
+import com.example.ui.theme.CharcoalSurfaceElevated
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.StatusViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -266,7 +271,7 @@ fun StoryStudioDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0A1411))
+                .background(CharcoalCanvasBase)
                 .systemBarsPadding()
                 .imePadding(),
         ) {
@@ -705,8 +710,8 @@ fun StoryStudioDialog(
                     contentAlignment = Alignment.Center,
                 ) {
                     FrostedGlassSurface(
-                        shape = RoundedCornerShape(22.dp),
-                        containerColor = Color(0xFF13221D),
+                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                        containerColor = CharcoalSurfaceElevated,
                     ) {
                         Column(
                             modifier = Modifier
@@ -1316,21 +1321,28 @@ fun StoryArchiveScreen(
                             )
                         }
                     } else {
-                        LazyColumn(
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(top = innerPadding.calculateTopPadding())
                                 .navigationBarsPadding(),
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            contentAlignment = Alignment.TopCenter,
                         ) {
-                            items(archivedStories, key = { it.id }) { story ->
-                                var menuExpanded by remember(story.id) { mutableStateOf(false) }
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .widthIn(max = 720.dp)
+                                    .fillMaxWidth(),
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(archivedStories, key = { it.id }) { story ->
+                                    var menuExpanded by remember(story.id) { mutableStateOf(false) }
 
-                                FrostedGlassSurface(
-                                    shape = RoundedCornerShape(22.dp),
-                                    containerColor = glass.glassHigh,
-                                    elevation = 4.dp,
+                                    FrostedGlassSurface(
+                                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                                        containerColor = glass.glassHigh,
+                                        elevation = 0.dp,
                                     onClick = {
                                         val hasMedia = !story.mediaUrl.isNullOrBlank() || !story.mediaBase64.isNullOrBlank()
                                         when {
@@ -1534,6 +1546,7 @@ fun StoryArchiveScreen(
                 }
             }
         }
+    }
     }
 
     val confirmDel = deleteConfirmStory

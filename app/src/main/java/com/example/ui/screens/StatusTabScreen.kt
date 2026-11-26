@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -126,7 +129,6 @@ import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.FullscreenVideoPlayerDialog
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.QuickReactionEmojis
 import com.example.ui.components.SegmentedStatusRing
@@ -136,7 +138,9 @@ import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatTimeShort
+import com.example.ui.theme.CharcoalCanvasBase
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.StatusViewModel
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.delay
@@ -197,7 +201,10 @@ fun StatusTabScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(
+        modifier = modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         WesalSectionTopBar(
             title = stringResource(id = R.string.tab_status),
             overflowActions = listOf(
@@ -218,6 +225,7 @@ fun StatusTabScreen(
 
         LazyRow(
             modifier = Modifier
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .testTag("updates_filter_row"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
@@ -252,6 +260,7 @@ fun StatusTabScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter,
         ) {
         when (val state = statusesState) {
             is UiState.Loading -> GlassSkeletonList(count = 4)
@@ -306,7 +315,10 @@ fun StatusTabScreen(
                 }
 
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .widthIn(max = 720.dp)
+                        .fillMaxWidth(),
                     contentPadding = PaddingValues(
                         start = 0.dp,
                         end = 0.dp,
@@ -372,11 +384,7 @@ fun StatusTabScreen(
                                                 .align(Alignment.BottomEnd)
                                                 .size(24.dp)
                                                 .clip(CircleShape)
-                                                .background(
-                                                    Brush.linearGradient(
-                                                        listOf(glass.sentBubbleStart, glass.sentBubbleEnd)
-                                                    )
-                                                )
+                                                .background(MaterialTheme.colorScheme.primary)
                                                 .border(2.dp, glass.canvasBase, CircleShape)
                                                 .clickable { showCreatePickerSheet = true },
                                             contentAlignment = Alignment.Center,
@@ -384,7 +392,7 @@ fun StatusTabScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.Add,
                                                 contentDescription = "إضافة حالة",
-                                                tint = Color.White,
+                                                tint = MaterialTheme.colorScheme.onPrimary,
                                                 modifier = Modifier.size(15.dp),
                                             )
                                         }
@@ -445,9 +453,9 @@ fun StatusTabScreen(
                     if (myGroup != null) {
                         item {
                             FrostedGlassSurface(
-                                shape = RoundedCornerShape(22.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 containerColor = glass.glassHigh,
-                                elevation = 4.dp,
+                                elevation = 0.dp,
                                 onClick = {
                                     activeViewerPool = listOf(myGroup)
                                     activeViewerGroupIndex = 0
@@ -501,7 +509,7 @@ fun StatusTabScreen(
                     } else if (selectedUpdatesFilter == UpdatesFilter.ALL) {
                         item(key = "share_moment_banner") {
                             Surface(
-                                shape = RoundedCornerShape(22.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -699,8 +707,9 @@ fun StatusTabScreen(
                     if (followedChannels.isEmpty()) {
                         item {
                             FrostedGlassSurface(
-                                shape = RoundedCornerShape(22.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 containerColor = glass.glassMedium,
+                                elevation = 0.dp,
                                 onClick = onOpenCommunities,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -709,16 +718,25 @@ fun StatusTabScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .defaultMinSize(minHeight = WesalDimens.TouchMin)
                                         .padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    GlassIconContainer(
-                                        icon = Icons.Rounded.Campaign,
-                                        containerSize = 46.dp,
-                                        iconSize = 24.dp,
+                                    Surface(
                                         shape = CircleShape,
-                                    )
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        modifier = Modifier.size(46.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Campaign,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        }
+                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("تابع القنوات والمجتمعات", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                         Text(
@@ -732,9 +750,10 @@ fun StatusTabScreen(
                         }
                     } else {
                         item(key = "followed_channels_group") {
-                            Surface(
-                                shape = RoundedCornerShape(22.dp),
-                                color = glass.glassHigh,
+                            FrostedGlassSurface(
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                                containerColor = glass.glassHigh,
+                                elevation = 0.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp),
@@ -744,22 +763,31 @@ fun StatusTabScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .defaultMinSize(minHeight = WesalDimens.TouchMin)
                                                 .clickable { onOpenChat(channel.id) }
                                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            GlassIconContainer(
-                                                icon = Icons.Rounded.Campaign,
-                                                containerSize = 46.dp,
-                                                iconSize = 23.dp,
+                                            Surface(
                                                 shape = CircleShape,
-                                            )
+                                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                                modifier = Modifier.size(46.dp),
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Campaign,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        modifier = Modifier.size(22.dp),
+                                                    )
+                                                }
+                                            }
                                             Spacer(modifier = Modifier.width(12.dp))
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
                                                     text = channel.title,
                                                     style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.Bold,
+                                                    fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
@@ -780,8 +808,8 @@ fun StatusTabScreen(
                                         }
                                         if (cIdx < followedChannels.lastIndex) {
                                             HorizontalDivider(
-                                                thickness = 0.6.dp,
-                                                color = glass.glassBorderSubtle.copy(alpha = 0.28f),
+                                                thickness = WesalDimens.DividerThickness,
+                                                color = glass.glassBorderSubtle.copy(alpha = 0.45f),
                                                 modifier = Modifier.padding(start = 72.dp, end = 14.dp),
                                             )
                                         }
@@ -797,7 +825,7 @@ fun StatusTabScreen(
 
     if (showTextStatusComposer) {
         var statusText by remember { mutableStateOf("") }
-        var selectedPreset by remember { mutableStateOf(StatusBackgroundPreset.EMERALD) }
+        var selectedPreset by remember { mutableStateOf(StatusBackgroundPreset.OBSIDIAN) }
         var selectedPrivacy by remember { mutableStateOf(StoryPrivacy.CONTACTS) }
         val isPublishing by viewModel.isUploadingStory.collectAsStateWithLifecycle()
 
@@ -1278,22 +1306,36 @@ private fun CreationOptionRow(
     modifier: Modifier = Modifier,
 ) {
     FrostedGlassSurface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(WesalDimens.RadiusLg),
         containerColor = LocalWesalColors.current.glassMedium,
-        elevation = 2.dp,
+        elevation = 0.dp,
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .defaultMinSize(minHeight = WesalDimens.TouchMin)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            GlassIconContainer(icon = icon, tint = tint, containerSize = 44.dp, iconSize = 22.dp)
+            Surface(
+                shape = CircleShape,
+                color = tint.copy(alpha = 0.14f),
+                modifier = Modifier.size(42.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+            }
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -1476,15 +1518,16 @@ private fun GlassStatusGroupRow(
 ) {
     val latest = group.statuses.lastOrNull()
     FrostedGlassSurface(
-        shape = RoundedCornerShape(20.dp),
-        containerColor = LocalWesalColors.current.glassMedium,
-        elevation = 2.dp,
+        shape = RoundedCornerShape(WesalDimens.RadiusLg),
+        containerColor = LocalWesalColors.current.glassHigh,
+        elevation = 0.dp,
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .defaultMinSize(minHeight = WesalDimens.TouchMin)
                 .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1505,7 +1548,7 @@ private fun GlassStatusGroupRow(
                 Text(
                     text = group.authorName,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     text = "${formatTimeShort(latest?.createdAt)} • ${group.statuses.size} تحديث",
@@ -1513,14 +1556,15 @@ private fun GlassStatusGroupRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            GlassIconContainer(
-                icon = when (latest?.resolvedType()) {
+            Icon(
+                imageVector = when (latest?.resolvedType()) {
                     StatusType.TEXT -> Icons.Rounded.TextFields
                     StatusType.VIDEO -> Icons.Rounded.Videocam
                     else -> Icons.Rounded.CameraAlt
                 },
-                containerSize = 38.dp,
-                iconSize = 19.dp,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
             )
         }
     }
@@ -1607,7 +1651,7 @@ fun StatusStoryViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0A1411))
+                .background(CharcoalCanvasBase)
                 .systemBarsPadding()
                 .imePadding()
                 .onSizeChanged { containerWidthPx = it.width.coerceAtLeast(1) }
@@ -1889,7 +1933,7 @@ fun StatusStoryViewerDialog(
                         Box {
                             IconButton(
                                 onClick = { showMenu = true },
-                                modifier = Modifier.size(44.dp),
+                                modifier = Modifier.size(WesalDimens.TouchMin),
                             ) {
                                 Icon(Icons.Rounded.MoreVert, contentDescription = "خيارات القصة", tint = Color.White)
                             }
@@ -1974,7 +2018,7 @@ fun StatusStoryViewerDialog(
                             }
                         }
 
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(WesalDimens.TouchMin)) {
                             Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = Color.White)
                         }
                     }

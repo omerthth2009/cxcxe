@@ -10,9 +10,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -537,16 +543,42 @@ fun MainAppNavHost(
         navController = navController,
         startDestination = Routes.HOME,
         enterTransition = {
-            slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(280)) + fadeIn(tween(240))
+            slideIntoContainer(
+                towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            ) + fadeIn(tween(180))
         },
         exitTransition = {
-            fadeOut(tween(200))
+            slideOutOfContainer(
+                towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+                targetOffset = { it / 5 },
+            ) + fadeOut(tween(140))
         },
         popEnterTransition = {
-            fadeIn(tween(220))
+            slideIntoContainer(
+                towards = AnimatedContentTransitionScope.SlideDirection.End,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+                initialOffset = { it / 5 },
+            ) + fadeIn(tween(160))
         },
         popExitTransition = {
-            slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(260)) + fadeOut(tween(200))
+            slideOutOfContainer(
+                towards = AnimatedContentTransitionScope.SlideDirection.End,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            ) + fadeOut(tween(140))
         },
     ) {
         composable(Routes.HOME) {
@@ -1150,7 +1182,18 @@ private fun HomeTabsShell(
                     floatingActionButton = {
                         AnimatedContent(
                             targetState = selectedTabIndex,
-                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
+                            transitionSpec = {
+                                (scaleIn(
+                                    initialScale = 0.86f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.78f,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                                ) + fadeIn(tween(160))) togetherWith (scaleOut(
+                                    targetScale = 0.88f,
+                                    animationSpec = tween(120),
+                                ) + fadeOut(tween(120)))
+                            },
                             label = "shellFab",
                         ) { tab ->
                             val fabShape = RoundedCornerShape(16.dp)
@@ -1205,61 +1248,79 @@ private fun HomeTabsShell(
                     val bottomPad = innerPadding.calculateBottomPadding()
 
                     Box(modifier = Modifier.fillMaxSize()) {
-                        when (selectedTabIndex) {
-                            0 -> ChatsTabScreen(
-                                viewModel = homeViewModel,
-                                onOpenChat = onOpenChat,
-                                bottomPadding = bottomPad,
-                                newChatTrigger = newChatTrigger,
-                                onOpenGlobalSearch = onOpenGlobalSearch,
-                                openFoldersTrigger = openFoldersTrigger,
-                                openChannelsTrigger = openChannelsTrigger,
-                                onOpenContactInfo = onOpenContactInfo,
-                                onOpenContacts = onOpenContacts,
-                                onOpenBookmarks = onOpenBookmarks,
-                                onCreateGroupClick = {
-                                    selectedTabIndex = 2
-                                    createCommunityTrigger++
-                                },
-                                onOpenRealtimeChat = onOpenRealtimeChat,
-                            )
-                            1 -> StatusTabScreen(
-                                viewModel = statusViewModel,
-                                bottomPadding = bottomPad,
-                                addPhotoTrigger = photoStatusTrigger,
-                                onShowMessage = showMessage,
-                                onOpenArchive = onOpenStoryArchive,
-                                onOpenPrivacySecurity = onOpenPrivacySecurity,
-                                onOpenChat = onOpenChat,
-                                onOpenContactInfo = onOpenContactInfo,
-                                followedChannels = followedChannels,
-                                onOpenCommunities = { selectedTabIndex = 2 },
-                            )
-                            2 -> CommunitiesTabScreen(
-                                viewModel = homeViewModel,
-                                onOpenChat = onOpenChat,
-                                bottomPadding = bottomPad,
-                                createCommunityTrigger = createCommunityTrigger,
-                                joinInviteTrigger = joinInviteTrigger,
-                                toggleSearchTrigger = communitiesSearchTrigger,
-                            )
-                            3 -> SettingsTabScreen(
-                                viewModel = settingsViewModel,
-                                authRepository = authRepository,
-                                onOpenChat = onOpenChat,
-                                bottomPadding = bottomPad,
-                                onShowMessage = showMessage,
-                                onOpenAccountBackup = onOpenAccountBackup,
-                                onOpenPrivacySecurity = onOpenPrivacySecurity,
-                                onOpenStorageData = onOpenStorageData,
-                                onOpenAboutLanguage = onOpenAboutLanguage,
-                                onOpenBookmarks = onOpenBookmarks,
-                                onOpenNotifications = onOpenNotifications,
-                                onOpenQrIdentity = onOpenQrIdentity,
-                                onOpenQrScanner = onOpenQrScanner,
-                                onOpenUserProfile = onOpenUserProfile,
-                                onBack = null,
-                            )
+                        AnimatedContent(
+                            targetState = selectedTabIndex,
+                            transitionSpec = {
+                                val direction = if (targetState > initialState) 1 else -1
+                                (slideInHorizontally(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                                    initialOffsetX = { fullWidth -> (fullWidth / 14) * direction },
+                                ) + fadeIn(tween(180))) togetherWith (slideOutHorizontally(
+                                    animationSpec = tween(140),
+                                    targetOffsetX = { fullWidth -> -(fullWidth / 18) * direction },
+                                ) + fadeOut(tween(140)))
+                            },
+                            label = "homeTabSwitch",
+                        ) { activeTab ->
+                            when (activeTab) {
+                                0 -> ChatsTabScreen(
+                                    viewModel = homeViewModel,
+                                    onOpenChat = onOpenChat,
+                                    bottomPadding = bottomPad,
+                                    newChatTrigger = newChatTrigger,
+                                    onOpenGlobalSearch = onOpenGlobalSearch,
+                                    openFoldersTrigger = openFoldersTrigger,
+                                    openChannelsTrigger = openChannelsTrigger,
+                                    onOpenContactInfo = onOpenContactInfo,
+                                    onOpenContacts = onOpenContacts,
+                                    onOpenBookmarks = onOpenBookmarks,
+                                    onCreateGroupClick = {
+                                        selectedTabIndex = 2
+                                        createCommunityTrigger++
+                                    },
+                                    onOpenRealtimeChat = onOpenRealtimeChat,
+                                )
+                                1 -> StatusTabScreen(
+                                    viewModel = statusViewModel,
+                                    bottomPadding = bottomPad,
+                                    addPhotoTrigger = photoStatusTrigger,
+                                    onShowMessage = showMessage,
+                                    onOpenArchive = onOpenStoryArchive,
+                                    onOpenPrivacySecurity = onOpenPrivacySecurity,
+                                    onOpenChat = onOpenChat,
+                                    onOpenContactInfo = onOpenContactInfo,
+                                    followedChannels = followedChannels,
+                                    onOpenCommunities = { selectedTabIndex = 2 },
+                                )
+                                2 -> CommunitiesTabScreen(
+                                    viewModel = homeViewModel,
+                                    onOpenChat = onOpenChat,
+                                    bottomPadding = bottomPad,
+                                    createCommunityTrigger = createCommunityTrigger,
+                                    joinInviteTrigger = joinInviteTrigger,
+                                    toggleSearchTrigger = communitiesSearchTrigger,
+                                )
+                                3 -> SettingsTabScreen(
+                                    viewModel = settingsViewModel,
+                                    authRepository = authRepository,
+                                    onOpenChat = onOpenChat,
+                                    bottomPadding = bottomPad,
+                                    onShowMessage = showMessage,
+                                    onOpenAccountBackup = onOpenAccountBackup,
+                                    onOpenPrivacySecurity = onOpenPrivacySecurity,
+                                    onOpenStorageData = onOpenStorageData,
+                                    onOpenAboutLanguage = onOpenAboutLanguage,
+                                    onOpenBookmarks = onOpenBookmarks,
+                                    onOpenNotifications = onOpenNotifications,
+                                    onOpenQrIdentity = onOpenQrIdentity,
+                                    onOpenQrScanner = onOpenQrScanner,
+                                    onOpenUserProfile = onOpenUserProfile,
+                                    onBack = null,
+                                )
+                            }
                         }
 
                         if (false) {

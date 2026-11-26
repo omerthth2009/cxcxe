@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -67,6 +68,7 @@ import com.example.data.model.ScheduleValidationResult
 import com.example.data.model.UiState
 import com.example.ui.screens.ScheduleDateTimePickersHost
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -96,6 +98,7 @@ fun GroupActivitiesBottomSheet(
     ) {
         Column(
             modifier = Modifier
+                .widthIn(max = WesalDimens.MaxContentWidth)
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -141,12 +144,12 @@ fun GroupActivitiesBottomSheet(
                         color = if (allSel) MaterialTheme.colorScheme.primary else glass.glassLow,
                         border = BorderStroke(1.dp, if (allSel) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle),
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 40.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                            .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                             .clickable { selectedFilter = null },
                     ) {
                         Box(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -161,16 +164,16 @@ fun GroupActivitiesBottomSheet(
                 items(GroupActivityType.entries) { type ->
                     val sel = selectedFilter == type
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(WesalDimens.RadiusMd),
                         color = if (sel) MaterialTheme.colorScheme.primary else glass.glassLow,
-                        border = BorderStroke(1.dp, if (sel) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle),
+                        border = BorderStroke(0.8.dp, if (sel) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle),
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 40.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                            .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                             .clickable { selectedFilter = type },
                     ) {
                         Box(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -275,13 +278,13 @@ private fun GroupActivityCard(
     }
 
     FrostedGlassSurface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(WesalDimens.RadiusLg),
         containerColor = if (actType == GroupActivityType.ANNOUNCEMENT) {
-            tint.copy(alpha = 0.09f)
+            tint.copy(alpha = 0.08f)
         } else {
             glass.glassMedium
         },
-        elevation = 3.dp,
+        elevation = 0.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -437,8 +440,8 @@ private fun GroupActivityCard(
                                 if (selected) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle,
                             ),
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 42.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                                 .clickable { onRsvp(resp) },
                         ) {
                             Box(
@@ -503,19 +506,24 @@ private fun CreateGroupActivityDialog(
                     GroupActivityType.entries.forEach { t ->
                         val sel = selectedType == t
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                             color = if (sel) MaterialTheme.colorScheme.primary else glass.glassLow,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
+                                .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                                 .clickable { selectedType = t },
                         ) {
-                            Text(
-                                text = "${t.badgeEmoji} ${t.labelAr}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            )
+                            Box(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "${t.badgeEmoji} ${t.labelAr}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                         }
                     }
                 }
@@ -558,45 +566,53 @@ private fun CreateGroupActivityDialog(
                                     if (sel) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle,
                                 ),
                                 modifier = Modifier
-                                    .defaultMinSize(minHeight = 40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                    .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                                     .clickable {
                                         useCustomEventTime = false
                                         scheduleOptionIndex = idx
                                         eventTimeError = null
                                     },
                             ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                                )
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
                             }
                         }
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                             color = if (useCustomEventTime) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else glass.glassLow,
                             border = BorderStroke(
                                 1.dp,
                                 if (useCustomEventTime) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle,
                             ),
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 40.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                                 .clickable {
                                     eventTimeError = null
                                     showDatePicker = true
                                 }
                                 .testTag("group_event_custom_datetime_button"),
                         ) {
-                            Text(
-                                text = if (useCustomEventTime) previewFmt.format(Date(customEventMillis)) else "📅 تاريخ ووقت مخصص",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (useCustomEventTime) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = if (useCustomEventTime) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                            )
+                            Box(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (useCustomEventTime) previewFmt.format(Date(customEventMillis)) else "📅 تاريخ ووقت مخصص",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (useCustomEventTime) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (useCustomEventTime) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            }
                         }
                     }
                     if (!eventTimeError.isNullOrBlank()) {

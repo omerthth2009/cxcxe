@@ -8,9 +8,15 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -35,8 +41,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -81,6 +87,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -119,9 +127,11 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -161,7 +171,6 @@ import com.example.ui.components.FloatingGlassComposer
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassDateSeparator
 import com.example.ui.components.GlassGradientButton
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GlassMessageBubble
 import com.example.ui.components.GlassRecordingBar
 import com.example.ui.components.MessageContextOverlay
@@ -177,6 +186,7 @@ import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatDurationMillis
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WallpaperPreset
+import com.example.ui.theme.WesalDimens
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -194,6 +204,7 @@ fun GuestAppShell(
     onGoogleSignInSuccess: () -> Unit,
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val credentialManagerLazy = remember(context) { lazy { CredentialManager.create(context) } }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -445,6 +456,12 @@ fun GuestAppShell(
                             Spacer(modifier = Modifier.weight(0.1f))
                             tabs.forEachIndexed { idx, (titleRes, sel, unsel) ->
                                 val selected = selectedTab == idx
+                                val tag = when (idx) {
+                                    0 -> "tab_chats"
+                                    1 -> "tab_status"
+                                    2 -> "tab_communities"
+                                    else -> "tab_settings"
+                                }
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = { selectedTab = idx },
@@ -454,6 +471,7 @@ fun GuestAppShell(
                                         selectedIconColor = MaterialTheme.colorScheme.primary,
                                         indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                                     ),
+                                    modifier = Modifier.testTag(tag),
                                 )
                             }
                             Spacer(modifier = Modifier.weight(1f))
@@ -497,7 +515,18 @@ fun GuestAppShell(
                     floatingActionButton = {
                         AnimatedContent(
                             targetState = selectedTab,
-                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
+                            transitionSpec = {
+                                (scaleIn(
+                                    initialScale = 0.86f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.78f,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                                ) + fadeIn(tween(160))) togetherWith (scaleOut(
+                                    targetScale = 0.88f,
+                                    animationSpec = tween(120),
+                                ) + fadeOut(tween(120)))
+                            },
                             label = "guestFab",
                         ) { tab ->
                             when (tab) {
@@ -531,7 +560,24 @@ fun GuestAppShell(
                 ) { innerPadding ->
                     val bottomPad = innerPadding.calculateBottomPadding()
 
-                    when (selectedTab) {
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            val direction = if (targetState > initialState) 1 else -1
+                            (slideInHorizontally(
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                                initialOffsetX = { fullWidth -> (fullWidth / 14) * direction },
+                            ) + fadeIn(tween(180))) togetherWith (slideOutHorizontally(
+                                animationSpec = tween(140),
+                                targetOffsetX = { fullWidth -> -(fullWidth / 18) * direction },
+                            ) + fadeOut(tween(140)))
+                        },
+                        label = "guestTabSwitch",
+                    ) { activeTab ->
+                    when (activeTab) {
                         0 -> {
                             val filteredLocal = remember(localChats.toList(), guestChatSearch) {
                                 val q = guestChatSearch.trim()
@@ -571,43 +617,51 @@ fun GuestAppShell(
                                         TopBarOverflowAction("تسجيل الدخول بحساب Google", Icons.Rounded.Lock, onClick = triggerGoogleUpgrade),
                                     ),
                                 )
-                                FrostedGlassSurface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
-                                    elevation = 2.dp,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                                        .testTag("guest_local_mode_banner"),
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Row(
+                                    FrostedGlassSurface(
+                                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                        elevation = 0.dp,
                                         modifier = Modifier
+                                            .widthIn(max = 720.dp)
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                                            .testTag("guest_local_mode_banner"),
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Lock,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                        Text(
-                                            text = "أنت في الوضع المحلي بدون سحابة؛ لن تصلك رسائل الآخرين ولن يعمل البحث عبر @username.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        TextButton(
-                                            onClick = triggerGoogleUpgrade,
-                                            modifier = Modifier.testTag("guest_upgrade_google_button"),
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
-                                            Text(
-                                                text = "تسجيل Google",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
+                                            Icon(
+                                                imageVector = Icons.Rounded.Lock,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp),
                                             )
+                                            Text(
+                                                text = "أنت في الوضع المحلي بدون سحابة؛ لن تصلك رسائل الآخرين ولن يعمل البحث عبر @username.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            TextButton(
+                                                onClick = triggerGoogleUpgrade,
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                                    .testTag("guest_upgrade_google_button"),
+                                            ) {
+                                                Text(
+                                                    text = "تسجيل Google",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -631,25 +685,31 @@ fun GuestAppShell(
                                         )
                                     }
                                 } else {
-                                    LazyColumn(
+                                    Box(
                                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                                        contentPadding = PaddingValues(
-                                            start = 14.dp,
-                                            end = 14.dp,
-                                            top = 4.dp,
-                                            bottom = bottomPad + 88.dp,
-                                        ),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        contentAlignment = Alignment.TopCenter,
                                     ) {
-                                        items(filteredLocal, key = { it.id }) { chat ->
-                                            val isSaved = chat.id == "guest_saved"
-                                            FrostedGlassSurface(
-                                                shape = RoundedCornerShape(24.dp),
-                                                containerColor = glass.glassHigh,
-                                                elevation = 4.dp,
-                                                onClick = { activeChatId = chat.id },
-                                                modifier = Modifier.fillMaxWidth(),
-                                            ) {
+                                        LazyColumn(
+                                            modifier = Modifier
+                                                .widthIn(max = 720.dp)
+                                                .fillMaxSize(),
+                                            contentPadding = PaddingValues(
+                                                start = 16.dp,
+                                                end = 16.dp,
+                                                top = 4.dp,
+                                                bottom = bottomPad + 88.dp,
+                                            ),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            items(filteredLocal, key = { it.id }) { chat ->
+                                                val isSaved = chat.id == "guest_saved"
+                                                FrostedGlassSurface(
+                                                    shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                                                    containerColor = glass.glassHigh,
+                                                    elevation = 0.dp,
+                                                    onClick = { activeChatId = chat.id },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) {
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
@@ -688,6 +748,7 @@ fun GuestAppShell(
                                             }
                                         }
                                     }
+                                    }
                                 }
                             }
                         }
@@ -707,17 +768,23 @@ fun GuestAppShell(
                                     TopBarOverflowAction("تسجيل الدخول بحساب Google", Icons.Rounded.Lock, onClick = triggerGoogleUpgrade),
                                 ),
                             )
-                            LazyColumn(
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth(),
+                                contentAlignment = Alignment.TopCenter,
+                            ) {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .widthIn(max = 720.dp)
+                                    .fillMaxSize(),
                                 contentPadding = PaddingValues(
                                     start = 16.dp,
                                     end = 16.dp,
                                     top = 12.dp,
                                     bottom = bottomPad + 92.dp,
                                 ),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                             item {
                                 LazyRow(
@@ -746,11 +813,7 @@ fun GuestAppShell(
                                                         .align(Alignment.BottomEnd)
                                                         .size(24.dp)
                                                         .clip(CircleShape)
-                                                        .background(
-                                                            Brush.linearGradient(
-                                                                listOf(glass.sentBubbleStart, glass.sentBubbleEnd)
-                                                            )
-                                                        )
+                                                        .background(MaterialTheme.colorScheme.primary)
                                                         .border(2.dp, glass.canvasBase, CircleShape)
                                                         .clickable { showTextStatusDialog = true },
                                                     contentAlignment = Alignment.Center,
@@ -766,9 +829,9 @@ fun GuestAppShell(
 
                             item {
                                 FrostedGlassSurface(
-                                    shape = RoundedCornerShape(22.dp),
+                                    shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                     containerColor = glass.glassHigh,
-                                    elevation = 4.dp,
+                                    elevation = 0.dp,
                                     onClick = { showTextStatusDialog = true },
                                 ) {
                                     Row(
@@ -777,7 +840,20 @@ fun GuestAppShell(
                                             .padding(horizontal = 16.dp, vertical = 14.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        GlassIconContainer(icon = Icons.Rounded.Edit, containerSize = 44.dp, iconSize = 22.dp)
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier.size(40.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Edit,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text("نشر حالة نصية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -802,9 +878,9 @@ fun GuestAppShell(
                                 items(localStatuses, key = { it.id }) { status ->
                                     var menuExpanded by remember { mutableStateOf(false) }
                                     FrostedGlassSurface(
-                                        shape = RoundedCornerShape(22.dp),
+                                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                         containerColor = glass.glassMedium,
-                                        elevation = 3.dp,
+                                        elevation = 0.dp,
                                         onClick = { viewingGuestStory = true },
                                     ) {
                                         Row(
@@ -819,15 +895,24 @@ fun GuestAppShell(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             ) {
-                                                GlassIconContainer(
-                                                    icon = when (status.resolvedType()) {
-                                                        StatusType.TEXT -> Icons.Rounded.TextFields
-                                                        StatusType.VIDEO -> Icons.Rounded.Videocam
-                                                        StatusType.IMAGE -> Icons.Rounded.Image
-                                                    },
-                                                    containerSize = 42.dp,
-                                                    iconSize = 20.dp,
-                                                )
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                                    modifier = Modifier.size(40.dp),
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = when (status.resolvedType()) {
+                                                                StatusType.TEXT -> Icons.Rounded.TextFields
+                                                                StatusType.VIDEO -> Icons.Rounded.Videocam
+                                                                StatusType.IMAGE -> Icons.Rounded.Image
+                                                            },
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                            modifier = Modifier.size(20.dp),
+                                                        )
+                                                    }
+                                                }
                                                 Column {
                                                     val durMs = localVideoDurations[status.id]
                                                     Text(
@@ -888,6 +973,7 @@ fun GuestAppShell(
                             }
                         }
                         }
+                        }
 
                         2 -> {
                             val localGroups = localChats.filter { it.resolvedType() == ChatType.GROUP }
@@ -905,10 +991,16 @@ fun GuestAppShell(
                                         TopBarOverflowAction("تسجيل الدخول بحساب Google", Icons.Rounded.Lock, onClick = triggerGoogleUpgrade),
                                     ),
                                 )
-                                LazyColumn(
+                                Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth(),
+                                    contentAlignment = Alignment.TopCenter,
+                                ) {
+                                LazyColumn(
+                                    modifier = Modifier
+                                        .widthIn(max = 720.dp)
+                                        .fillMaxSize(),
                                     contentPadding = PaddingValues(
                                         start = 16.dp,
                                         end = 16.dp,
@@ -920,19 +1012,19 @@ fun GuestAppShell(
                                 if (localGroups.isNotEmpty()) {
                                     items(localGroups, key = { it.id }) { grp ->
                                         FrostedGlassSurface(
-                                            shape = RoundedCornerShape(22.dp),
+                                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                             containerColor = glass.glassHigh,
-                                            elevation = 4.dp,
+                                            elevation = 0.dp,
                                             onClick = { activeChatId = grp.id },
                                         ) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                WesalAvatar(name = grp.title, isGroup = true, size = 50.dp)
-                                                Spacer(modifier = Modifier.width(14.dp))
+                                                WesalAvatar(name = grp.title, isGroup = true, size = 48.dp)
+                                                Spacer(modifier = Modifier.width(12.dp))
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(grp.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                                     Text(grp.lastMessageText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -951,6 +1043,7 @@ fun GuestAppShell(
                                         onActionClick = triggerGoogleUpgrade,
                                     )
                                 }
+                            }
                             }
                             }
                         }
@@ -981,10 +1074,16 @@ fun GuestAppShell(
                                 title = stringResource(R.string.tab_settings),
                                 onBack = { selectedTab = 0 },
                             )
-                            Column(
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxWidth()
+                                    .fillMaxWidth(),
+                                contentAlignment = Alignment.TopCenter,
+                            ) {
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = 720.dp)
+                                    .fillMaxSize()
                                     .verticalScroll(rememberScrollState())
                                     .padding(
                                         start = 16.dp,
@@ -992,21 +1091,21 @@ fun GuestAppShell(
                                         top = 12.dp,
                                         bottom = bottomPad + 24.dp,
                                     ),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                             FrostedGlassSurface(
-                                shape = RoundedCornerShape(26.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 containerColor = glass.glassHigh,
-                                elevation = 6.dp,
+                                elevation = 0.dp,
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(18.dp),
+                                        .padding(16.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    WesalAvatar(name = guestName, size = 68.dp)
-                                    Spacer(modifier = Modifier.width(16.dp))
+                                    WesalAvatar(name = guestName, size = 60.dp)
+                                    Spacer(modifier = Modifier.width(14.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(guestName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                                         Text(guestAbout, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1016,9 +1115,9 @@ fun GuestAppShell(
 
                             // Notifications preferences card
                             FrostedGlassSurface(
-                                shape = RoundedCornerShape(24.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 containerColor = glass.glassHigh,
-                                elevation = 4.dp,
+                                elevation = 0.dp,
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -1026,12 +1125,17 @@ fun GuestAppShell(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        GlassIconContainer(icon = Icons.Rounded.NotificationsActive, containerSize = 42.dp, iconSize = 22.dp)
+                                        Icon(
+                                            imageVector = Icons.Rounded.NotificationsActive,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(21.dp),
+                                        )
                                         Text("الإشعارات والتنبيهات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     }
-                                    HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+                                    HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.35f), thickness = WesalDimens.DividerThickness)
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1050,52 +1154,58 @@ fun GuestAppShell(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
-                                        Text("أصوات التطبيق", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("الاهتزاز اللمسي داخل المحادثات", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                "نبضة لمسية خفيفة عند الإرسال والتفاعل بدون أصوات",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                         Switch(
                                             checked = inAppSoundsEnabled,
                                             onCheckedChange = { enabled ->
+                                                if (enabled) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
                                                 scope.launch { themePreferencesRepository.setInAppSoundsEnabled(enabled) }
                                             },
                                         )
                                     }
-                                    HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
-                                    Text("نغمة التنبيهات", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.35f), thickness = WesalDimens.DividerThickness)
+                                    Text("صوت إشعارات النظام", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         NotificationTonePreset.entries.forEach { preset ->
                                             val sel = notificationTone == preset
-                                            Box(
-                                                modifier = Modifier
-                                                    .defaultMinSize(minHeight = 48.dp)
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(
-                                                        if (sel) Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
-                                                        else Brush.linearGradient(listOf(glass.surfaceTierInner, glass.glassLow))
-                                                    )
-                                                    .border(
-                                                        1.dp,
-                                                        if (sel) Color.White.copy(alpha = 0.28f) else glass.glassBorderSubtle,
-                                                        RoundedCornerShape(14.dp),
-                                                    )
-                                                    .clickable {
-                                                        scope.launch {
-                                                            themePreferencesRepository.setNotificationTone(preset)
-                                                        }
-                                                        WesalSoundPlayer.previewTone(context, preset)
+                                            FilterChip(
+                                                selected = sel,
+                                                onClick = {
+                                                    if (preset != NotificationTonePreset.SILENT) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     }
+                                                    scope.launch {
+                                                        themePreferencesRepository.setNotificationTone(preset)
+                                                    }
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = preset.labelAr,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                                    )
+                                                },
+                                                shape = RoundedCornerShape(WesalDimens.RadiusSm),
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                ),
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = WesalDimens.TouchMin)
                                                     .testTag("guest_tone_chip_${preset.name}"),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text(
-                                                    text = preset.labelAr,
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
-                                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                                )
-                                            }
+                                            )
                                         }
                                     }
                                 }
@@ -1103,9 +1213,9 @@ fun GuestAppShell(
 
                             // Wallpaper preset card with live mini preview
                             FrostedGlassSurface(
-                                shape = RoundedCornerShape(24.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 containerColor = glass.glassHigh,
-                                elevation = 5.dp,
+                                elevation = 0.dp,
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -1113,9 +1223,14 @@ fun GuestAppShell(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        GlassIconContainer(icon = Icons.Rounded.Palette, containerSize = 42.dp, iconSize = 22.dp)
+                                        Icon(
+                                            imageVector = Icons.Rounded.Palette,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(21.dp),
+                                        )
                                         Text("خلفية المحادثة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     }
 
@@ -1123,10 +1238,13 @@ fun GuestAppShell(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(98.dp)
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .border(1.dp, glass.glassBorderSubtle, RoundedCornerShape(18.dp)),
+                                            .clip(RoundedCornerShape(WesalDimens.RadiusMd))
+                                            .border(0.8.dp, glass.glassBorderSubtle, RoundedCornerShape(WesalDimens.RadiusMd)),
                                     ) {
-                                        ChatAuroraWallpaper(preset = wallpaperPreset)
+                                        ChatAuroraWallpaper(
+                                            preset = wallpaperPreset,
+                                            modifier = Modifier.matchParentSize(),
+                                        )
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxSize()
@@ -1136,9 +1254,9 @@ fun GuestAppShell(
                                             Box(
                                                 modifier = Modifier
                                                     .align(Alignment.Start)
-                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                                                     .background(glass.receivedBubble)
-                                                    .border(0.8.dp, glass.glassBorderHighlight, RoundedCornerShape(14.dp))
+                                                    .border(0.8.dp, glass.glassBorderHighlight, RoundedCornerShape(WesalDimens.RadiusMd))
                                                     .padding(horizontal = 10.dp, vertical = 5.dp),
                                             ) {
                                                 Text("معاينة خلفية المحادثة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
@@ -1146,8 +1264,8 @@ fun GuestAppShell(
                                             Box(
                                                 modifier = Modifier
                                                     .align(Alignment.End)
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd)))
+                                                    .clip(RoundedCornerShape(WesalDimens.RadiusMd))
+                                                    .background(MaterialTheme.colorScheme.primary)
                                                     .padding(horizontal = 10.dp, vertical = 5.dp),
                                             ) {
                                                 Text("تصميم هادئ ومتناغم", style = MaterialTheme.typography.bodySmall, color = Color.White)
@@ -1162,7 +1280,7 @@ fun GuestAppShell(
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                                                     .clickable {
                                                         scope.launch { themePreferencesRepository.setWallpaperPreset(preset) }
                                                     }
@@ -1170,10 +1288,10 @@ fun GuestAppShell(
                                             ) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(58.dp)
-                                                        .clip(RoundedCornerShape(16.dp))
+                                                        .size(56.dp)
+                                                        .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                                                         .background(Brush.linearGradient(listOf(preset.primaryTint, preset.secondaryTint)))
-                                                        .border(if (sel) 2.5.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle, RoundedCornerShape(16.dp)),
+                                                        .border(if (sel) 2.5.dp else 0.8.dp, if (sel) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle, RoundedCornerShape(WesalDimens.RadiusMd)),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     if (sel) Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -1186,9 +1304,9 @@ fun GuestAppShell(
                             }
 
                             FrostedGlassSurface(
-                                shape = RoundedCornerShape(24.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 containerColor = glass.glassHigh,
-                                elevation = 4.dp,
+                                elevation = 0.dp,
                                 onClick = {
                                     scope.launch {
                                         ApkShareHelper.shareAppApk(context).onFailure { err ->
@@ -1209,11 +1327,11 @@ fun GuestAppShell(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    GlassIconContainer(
-                                        icon = Icons.Rounded.Share,
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
-                                        containerSize = 44.dp,
-                                        iconSize = 22.dp,
+                                        modifier = Modifier.size(22.dp),
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -1239,7 +1357,7 @@ fun GuestAppShell(
 
                             OutlinedButton(
                                 onClick = onExitGuest,
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(52.dp),
@@ -1249,7 +1367,9 @@ fun GuestAppShell(
                                 Text("العودة إلى شاشة الدخول", style = MaterialTheme.typography.labelLarge)
                             }
                             }
+                            }
                         }
+                    }
                     }
                 }
             }
@@ -1301,7 +1421,7 @@ fun GuestAppShell(
 
     if (showTextStatusDialog) {
         var textInput by remember { mutableStateOf("") }
-        var selectedPreset by remember { mutableStateOf(StatusBackgroundPreset.EMERALD) }
+        var selectedPreset by remember { mutableStateOf(StatusBackgroundPreset.OBSIDIAN) }
         AlertDialog(
             onDismissRequest = { showTextStatusDialog = false },
             containerColor = glass.glassHigh,
@@ -1404,9 +1524,9 @@ fun GuestAppShell(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     FrostedGlassSurface(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
                         containerColor = glass.glassMedium,
-                        elevation = 2.dp,
+                        elevation = 0.dp,
                         onClick = {
                             showMediaStoryChooser = false
                             mediaStatusPicker.launch(
@@ -1422,15 +1542,15 @@ fun GuestAppShell(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            GlassIconContainer(icon = Icons.Rounded.Image, containerSize = 52.dp, iconSize = 26.dp, shape = CircleShape)
+                            Icon(Icons.Rounded.Image, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
                             Text("صورة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         }
                     }
 
                     FrostedGlassSurface(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
                         containerColor = glass.glassMedium,
-                        elevation = 2.dp,
+                        elevation = 0.dp,
                         onClick = {
                             showMediaStoryChooser = false
                             mediaStatusPicker.launch(
@@ -1446,13 +1566,7 @@ fun GuestAppShell(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            GlassIconContainer(
-                                icon = Icons.Rounded.Videocam,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                containerSize = 52.dp,
-                                iconSize = 26.dp,
-                                shape = CircleShape,
-                            )
+                            Icon(Icons.Rounded.Videocam, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(28.dp))
                             Text("فيديو", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         }
                     }
@@ -1812,9 +1926,9 @@ private fun GuestChatRoom(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     FrostedGlassSurface(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
                         containerColor = glass.glassMedium,
-                        elevation = 3.dp,
+                        elevation = 0.dp,
                         onClick = {
                             showAttachSheet = false
                             photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -1828,15 +1942,15 @@ private fun GuestChatRoom(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            GlassIconContainer(icon = Icons.Rounded.Image, containerSize = 52.dp, iconSize = 26.dp, shape = CircleShape)
+                            Icon(Icons.Rounded.Image, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
                             Text("صورة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         }
                     }
 
                     FrostedGlassSurface(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
                         containerColor = glass.glassMedium,
-                        elevation = 3.dp,
+                        elevation = 0.dp,
                         onClick = {
                             showAttachSheet = false
                             docPicker.launch(arrayOf("*/*"))
@@ -1850,13 +1964,7 @@ private fun GuestChatRoom(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            GlassIconContainer(
-                                icon = Icons.Rounded.Description,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                containerSize = 52.dp,
-                                iconSize = 26.dp,
-                                shape = CircleShape,
-                            )
+                            Icon(Icons.Rounded.Description, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(28.dp))
                             Text("مستند / ملف", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         }
                     }
@@ -1923,7 +2031,13 @@ private fun GuestChatRoom(
                 if (bmp != null) {
                     Image(bitmap = bmp.asImageBitmap(), contentDescription = "عرض الصورة", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                 }
-                IconButton(onClick = { fullscreenImageBase64 = null }, modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
+                IconButton(
+                    onClick = { fullscreenImageBase64 = null },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                        .size(WesalDimens.TouchMin),
+                ) {
                     Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = Color.White)
                 }
             }

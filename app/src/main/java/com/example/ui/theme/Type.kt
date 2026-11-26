@@ -28,10 +28,10 @@ val IbmPlexArabicFontFamily = FontFamily(
 val CairoFontFamily = IbmPlexArabicFontFamily
 
 val PlusJakartaFontFamily = FontFamily(
-    Font(R.font.inter, FontWeight.Normal),
-    Font(R.font.inter, FontWeight.Medium),
-    Font(R.font.inter, FontWeight.SemiBold),
-    Font(R.font.inter, FontWeight.Bold),
+    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
+    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
+    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
+    Font(R.font.plus_jakarta_sans, FontWeight.Bold),
 )
 
 val WesalTypography = Typography(
@@ -73,7 +73,7 @@ val WesalTypography = Typography(
     titleMedium = TextStyle(
         fontFamily = IbmPlexArabicFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.5.sp,
+        fontSize = 16.sp,
         lineHeight = 22.sp,
         letterSpacing = 0.sp,
     ),
@@ -88,13 +88,13 @@ val WesalTypography = Typography(
         fontFamily = IbmPlexArabicFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
-        lineHeight = 23.sp,
+        lineHeight = 22.sp,
         letterSpacing = 0.sp,
     ),
     bodyMedium = TextStyle(
         fontFamily = IbmPlexArabicFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.5.sp,
+        fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.sp,
     ),
@@ -108,8 +108,8 @@ val WesalTypography = Typography(
     labelLarge = TextStyle(
         fontFamily = IbmPlexArabicFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 13.5.sp,
-        lineHeight = 19.sp,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
         letterSpacing = 0.sp,
         fontFeatureSettings = "tnum",
     ),

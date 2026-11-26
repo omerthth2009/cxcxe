@@ -11,6 +11,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -38,6 +41,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -109,9 +113,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -155,7 +161,6 @@ import com.example.ui.components.FloatingGlassComposer
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.FullscreenVideoPlayerDialog
 import com.example.ui.components.GlassDateSeparator
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GlassMessageBubble
 import com.example.ui.components.GlassRecordingBar
 import com.example.ui.components.GlassSkeletonList
@@ -178,6 +183,7 @@ import com.example.ui.components.formatLastSeen
 import com.example.ui.theme.AppAccentPalette
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WallpaperPreset
+import com.example.ui.theme.WesalDimens
 import com.example.ui.theme.WesalTheme
 import com.example.ui.viewmodel.ChatRoomViewModel
 import com.google.android.gms.location.LocationServices
@@ -247,6 +253,7 @@ fun ChatRoomScreen(
         (messagesState as? UiState.Success)?.data?.count { it.pendingSync } ?: 0
     }
 
+    val haptics = LocalHapticFeedback.current
     val ownsVoiceManager = sharedVoiceManager == null
     val voiceManager = remember(context, sharedVoiceManager) {
         sharedVoiceManager ?: VoiceNoteManager(context.applicationContext)
@@ -841,12 +848,20 @@ fun ChatRoomScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (isChannel) {
-                            GlassIconContainer(
-                                icon = Icons.Rounded.Campaign,
-                                containerSize = 44.dp,
-                                iconSize = 22.dp,
-                                shape = CircleShape,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Campaign,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         } else {
                             WesalAvatar(
                                 name = title,
@@ -1081,11 +1096,13 @@ fun ChatRoomScreen(
                 .fillMaxSize()
                 .imePadding()
                 .navigationBarsPadding(),
+            contentAlignment = Alignment.TopCenter,
         ) {
             ChatAuroraWallpaper(preset = effectiveWallpaper)
 
             Column(
                 modifier = Modifier
+                    .widthIn(max = 720.dp)
                     .fillMaxSize()
                     .padding(top = innerPadding.calculateTopPadding()),
             ) {
@@ -1167,19 +1184,29 @@ fun ChatRoomScreen(
                                     }
                                     itemsIndexed(displayedMessages, key = { _, msg -> msg.id }) { index, message ->
                                         val prev = displayedMessages.getOrNull(index - 1)
-                                        val showDateHeader = prev == null || !isSameDay(prev, message)
-                                        if (showDateHeader) {
-                                            GlassDateSeparator(label = formatDateSeparator(message.createdAt))
-                                        }
-                                        if (firstUnreadId == message.id && !showInChatSearch) {
-                                            val unreadCount = displayedMessages.drop(index).count {
-                                                it.senderId != viewModel.currentUserId && viewModel.currentUserId !in it.readBy
+                                        Column(
+                                            modifier = Modifier.animateItem(
+                                                fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                                placementSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                                    stiffness = Spring.StiffnessMediumLow,
+                                                ),
+                                                fadeOutSpec = tween(140),
+                                            ),
+                                        ) {
+                                            val showDateHeader = prev == null || !isSameDay(prev, message)
+                                            if (showDateHeader) {
+                                                GlassDateSeparator(label = formatDateSeparator(message.createdAt))
                                             }
-                                            if (unreadCount > 0) {
-                                                UnreadMessagesDivider(count = unreadCount)
+                                            if (firstUnreadId == message.id && !showInChatSearch) {
+                                                val unreadCount = displayedMessages.drop(index).count {
+                                                    it.senderId != viewModel.currentUserId && viewModel.currentUserId !in it.readBy
+                                                }
+                                                if (unreadCount > 0) {
+                                                    UnreadMessagesDivider(count = unreadCount)
+                                                }
                                             }
-                                        }
-                                        GlassMessageBubble(
+                                            GlassMessageBubble(
                                             message = message,
                                             isMine = if (isChannel) false else message.senderId == viewModel.currentUserId,
                                             isGroupChat = isGroup,
@@ -1225,11 +1252,19 @@ fun ChatRoomScreen(
                                                         }
                                                 }
                                             },
-                                            onReplySwipe = { if (canPost) viewModel.setReplyTarget(message) },
+                                            onReplySwipe = {
+                                                if (canPost) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    viewModel.setReplyTarget(message)
+                                                }
+                                            },
                                             onReplyPreviewClick = {
                                                 message.replyToId?.let(scrollToMessage)
                                             },
-                                            onReactionClick = { emoji -> viewModel.toggleReaction(message, emoji) },
+                                            onReactionClick = { emoji ->
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                viewModel.toggleReaction(message, emoji)
+                                            },
                                             onVotePoll = { msg, optIdx -> viewModel.votePoll(msg, optIdx) },
                                             onClosePoll = { msg -> viewModel.closePoll(msg.id) },
                                             onChannelPostSeen = { msg -> viewModel.trackChannelPostView(msg) },
@@ -1302,6 +1337,7 @@ fun ChatRoomScreen(
                                                 viewModel.transcribeVoiceNote(message, voiceManager)
                                             },
                                         )
+                                        }
                                     }
                                 }
                             }
@@ -1330,7 +1366,7 @@ fun ChatRoomScreen(
                         FrostedGlassSurface(
                             shape = CircleShape,
                             containerColor = glass.glassHigh,
-                            elevation = 8.dp,
+                            elevation = 0.dp,
                             onClick = {
                                 scope.launch {
                                     if (displayedMessages.isNotEmpty()) {
@@ -1338,7 +1374,7 @@ fun ChatRoomScreen(
                                     }
                                 }
                             },
-                            modifier = Modifier.size(46.dp),
+                            modifier = Modifier.size(48.dp),
                         ) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Icon(
@@ -1523,6 +1559,7 @@ fun ChatRoomScreen(
                             }
                         },
                         onSend = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val useEphemeral = ephemeralNextMedia
                             ephemeralNextMedia = false
                             voiceManager.stopAndBuildRecording()
@@ -1558,6 +1595,7 @@ fun ChatRoomScreen(
                         onTogglePlay = { voiceManager.togglePreviewPlayback(scope) },
                         onDiscard = { voiceManager.discardPreview() },
                         onSend = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val useEphemeral = ephemeralNextMedia
                             ephemeralNextMedia = false
                             voiceManager.consumePreviewForSend()?.let { ready ->
@@ -1627,16 +1665,20 @@ fun ChatRoomScreen(
                                     stagedAttachments.isNotEmpty() -> {
                                         val useEphemeral = ephemeralNextMedia
                                         ephemeralNextMedia = false
+                                        inputText = ""
                                         viewModel.sendStagedMediaAttachments(
                                             caption = toSend,
                                             ephemeral = useEphemeral,
-                                        ) {
-                                            inputText = ""
-                                        }
+                                        ) { }
                                     }
                                     else -> {
-                                        viewModel.sendText(toSend) { success ->
-                                            if (success) inputText = ""
+                                        if (toSend.isNotBlank()) {
+                                            inputText = ""
+                                            viewModel.sendText(toSend) { success ->
+                                                if (!success && inputText.isEmpty()) {
+                                                    inputText = toSend
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1793,7 +1835,7 @@ fun ChatRoomScreen(
                         icon = Icons.Rounded.AutoAwesome,
                         label = "صور وفيديوهات معاً",
                         subtitle = "اختيار مرفقات متعددة",
-                        tint = Color(0xFF0EA5E9),
+                        tint = MaterialTheme.colorScheme.primary,
                         onClick = {
                             showAttachSheet = false
                             launchGalleryMediaPicker(
@@ -1828,7 +1870,7 @@ fun ChatRoomScreen(
                         icon = Icons.Rounded.LocationOn,
                         label = "موقعي الحالي",
                         subtitle = "معاينة الخريطة قبل الإرسال",
-                        tint = Color(0xFF10B981),
+                        tint = MaterialTheme.colorScheme.primary,
                         onClick = {
                             showAttachSheet = false
                             val hasFine = ContextCompat.checkSelfPermission(
@@ -1952,9 +1994,9 @@ fun ChatRoomScreen(
                 )
                 if (groupMembers.isNotEmpty()) {
                     FrostedGlassSurface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
                         containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                        elevation = 2.dp,
+                        elevation = 0.dp,
                         onClick = {
                             groupCallPickerType = null
                             viewModel.initiateGroupCall(chosenGroupCallType, onStartCall)
@@ -1969,12 +2011,11 @@ fun ChatRoomScreen(
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            GlassIconContainer(
-                                icon = Icons.Rounded.Groups,
+                            Icon(
+                                imageVector = Icons.Rounded.Groups,
+                                contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                containerSize = 44.dp,
-                                iconSize = 23.dp,
-                                shape = CircleShape,
+                                modifier = Modifier.size(24.dp),
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -2343,11 +2384,11 @@ fun ChatRoomScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    GlassIconContainer(
-                        icon = Icons.Rounded.AutoAwesome,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        containerSize = 40.dp,
-                        iconSize = 22.dp,
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
                     )
                     Text(
                         text = "الأدوات الذكية وتلخيص المحادثة",
@@ -2528,37 +2569,47 @@ private fun AttachmentGlassOption(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val glass = LocalWesalColors.current
     FrostedGlassSurface(
-        shape = RoundedCornerShape(22.dp),
-        containerColor = tint.copy(alpha = 0.08f),
-        elevation = 2.dp,
+        shape = RoundedCornerShape(14.dp),
+        containerColor = glass.surfaceTierInner,
+        borderHighlight = false,
         onClick = onClick,
         modifier = modifier,
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 18.dp),
+                .padding(horizontal = 12.dp, vertical = 14.dp),
         ) {
-            GlassIconContainer(
-                icon = icon,
-                tint = tint,
-                containerSize = 56.dp,
-                iconSize = 28.dp,
-                shape = CircleShape,
-            )
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -2636,9 +2687,9 @@ private fun OutboxQueueStrip(
     val statusTint = if (hasFailure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
 
     FrostedGlassSurface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(WesalDimens.RadiusLg),
         containerColor = glass.glassHigh,
-        elevation = 4.dp,
+        elevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -2652,12 +2703,11 @@ private fun OutboxQueueStrip(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                GlassIconContainer(
-                    icon = Icons.Rounded.Schedule,
+                Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = null,
                     tint = statusTint,
-                    containerSize = 36.dp,
-                    iconSize = 19.dp,
-                    shape = CircleShape,
+                    modifier = Modifier.size(20.dp),
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     val titleText = when {

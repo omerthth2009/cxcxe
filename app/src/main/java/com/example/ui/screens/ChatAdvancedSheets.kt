@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -81,13 +82,13 @@ import com.example.data.model.ScheduledMessage
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassGradientButton
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.formatTimeShort
 import com.example.ui.theme.AppAccentPalette
-import com.example.ui.theme.InkPrimary
+import com.example.ui.theme.CharcoalInkPrimary
+import com.example.ui.theme.LightInkPrimary
 import com.example.ui.theme.LocalWesalColors
-import com.example.ui.theme.ObsidianInkPrimary
 import com.example.ui.theme.WallpaperPreset
+import com.example.ui.theme.WesalDimens
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -114,6 +115,7 @@ fun ReplyThreadBottomSheet(
     ) {
         Column(
             modifier = Modifier
+                .widthIn(max = WesalDimens.MaxContentWidth)
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -122,7 +124,7 @@ fun ReplyThreadBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                GlassIconContainer(icon = Icons.Rounded.Forum, containerSize = 42.dp, iconSize = 21.dp)
+                Icon(Icons.Rounded.Forum, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text("سلسلة الردود", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text("${threadReplies.size} ردود متصلة", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -161,9 +163,9 @@ fun ReplyThreadBottomSheet(
                 ) {
                     items(threadReplies, key = { it.id }) { reply ->
                         FrostedGlassSurface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                             containerColor = glass.glassMedium,
-                            elevation = 1.dp,
+                            elevation = 0.dp,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -229,9 +231,9 @@ fun EditHistoryDialog(
     val glass = LocalWesalColors.current
     Dialog(onDismissRequest = onDismiss) {
         FrostedGlassSurface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(WesalDimens.RadiusLg),
             containerColor = glass.glassHigh,
-            elevation = 14.dp,
+            elevation = 0.dp,
         ) {
             Column(
                 modifier = Modifier
@@ -243,10 +245,10 @@ fun EditHistoryDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    GlassIconContainer(icon = Icons.Rounded.History, containerSize = 40.dp, iconSize = 20.dp)
+                    Icon(Icons.Rounded.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
                     Text("سجل التعديلات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
-                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.35f), thickness = WesalDimens.DividerThickness)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -312,9 +314,9 @@ fun ScheduleMessageDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         FrostedGlassSurface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(WesalDimens.RadiusLg),
             containerColor = glass.glassHigh,
-            elevation = 14.dp,
+            elevation = 0.dp,
         ) {
             Column(
                 modifier = Modifier
@@ -327,7 +329,7 @@ fun ScheduleMessageDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    GlassIconContainer(icon = Icons.Rounded.Schedule, containerSize = 40.dp, iconSize = 20.dp)
+                    Icon(Icons.Rounded.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
                     Text("جدولة الرسالة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
                 OutlinedTextField(
@@ -506,6 +508,7 @@ fun ScheduledQueueSheet(
     ) {
         Column(
             modifier = Modifier
+                .widthIn(max = WesalDimens.MaxContentWidth)
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -514,7 +517,7 @@ fun ScheduledQueueSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                GlassIconContainer(icon = Icons.Rounded.Schedule, containerSize = 42.dp, iconSize = 21.dp)
+                Icon(Icons.Rounded.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                 Text("الرسائل المجدولة (${scheduledMessages.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
             if (scheduledMessages.isEmpty()) {
@@ -532,9 +535,9 @@ fun ScheduledQueueSheet(
                 ) {
                     items(scheduledMessages, key = { it.id }) { item ->
                         FrostedGlassSurface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
                             containerColor = glass.glassMedium,
-                            elevation = 2.dp,
+                            elevation = 0.dp,
                         ) {
                             Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(item.text, style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -549,8 +552,14 @@ fun ScheduledQueueSheet(
                                         color = MaterialTheme.colorScheme.primary,
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        TextButton(onClick = { onSendNow(item) }) { Text("إرسال الآن") }
-                                        IconButton(onClick = { onCancel(item.id) }) {
+                                        TextButton(
+                                            onClick = { onSendNow(item) },
+                                            modifier = Modifier.defaultMinSize(minHeight = WesalDimens.TouchMin),
+                                        ) { Text("إرسال الآن") }
+                                        IconButton(
+                                            onClick = { onCancel(item.id) },
+                                            modifier = Modifier.size(WesalDimens.TouchMin),
+                                        ) {
                                             Icon(Icons.Rounded.Delete, contentDescription = "إلغاء الجدولة", tint = MaterialTheme.colorScheme.error)
                                         }
                                     }
@@ -596,13 +605,14 @@ fun ChatCustomizationAndDisappearSheet(
     ) {
         Column(
             modifier = Modifier
+                .widthIn(max = WesalDimens.MaxContentWidth)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassIconContainer(icon = Icons.Rounded.Palette, containerSize = 42.dp, iconSize = 21.dp)
+                Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                 Text("تخصيص الدردشة والخصوصية", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
 
@@ -615,24 +625,29 @@ fun ChatCustomizationAndDisappearSheet(
                     disappearOptions.forEach { (label, secs) ->
                         val selected = chat.disappearAfterSeconds == secs
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                             color = if (selected) MaterialTheme.colorScheme.primary else glass.glassMedium,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
+                                .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                                 .clickable(enabled = canEditDisappear) { onSelectDisappearSeconds(secs) },
                         ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            )
+                            Box(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.35f), thickness = WesalDimens.DividerThickness)
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -643,18 +658,23 @@ fun ChatCustomizationAndDisappearSheet(
                     ChatNotifMode.entries.forEach { mode ->
                         val selected = currentNotifMode == mode
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                             color = if (selected) MaterialTheme.colorScheme.primary else glass.glassMedium,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
+                                .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                                 .clickable { onSelectNotifMode(mode, if (mode == ChatNotifMode.MUTED) 8 else 0) },
                         ) {
-                            Text(
-                                text = mode.labelAr,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            )
+                            Box(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = mode.labelAr,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
                 }
@@ -689,7 +709,7 @@ fun ChatCustomizationAndDisappearSheet(
                             Text(
                                 text = preset.displayName,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (preset.isDarkWallpaper) ObsidianInkPrimary else InkPrimary,
+                                color = if (preset.isDarkWallpaper) CharcoalInkPrimary else LightInkPrimary,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                             )
@@ -740,9 +760,9 @@ fun UnreadReminderSheet(
 
     Dialog(onDismissRequest = onDismiss) {
         FrostedGlassSurface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(WesalDimens.RadiusLg),
             containerColor = glass.glassHigh,
-            elevation = 14.dp,
+            elevation = 0.dp,
         ) {
             Column(
                 modifier = Modifier
@@ -751,29 +771,29 @@ fun UnreadReminderSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassIconContainer(icon = Icons.Rounded.Alarm, containerSize = 40.dp, iconSize = 20.dp)
+                    Icon(Icons.Rounded.Alarm, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
                     Text("تذكير للرسالة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
                 delays.forEach { (label, delayMs) ->
                     FrostedGlassSurface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(WesalDimens.RadiusMd),
                         containerColor = glass.glassMedium,
-                        elevation = 1.dp,
+                        elevation = 0.dp,
                         onClick = {
                             onPickDelayMillis(System.currentTimeMillis() + delayMs)
                             onDismiss()
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp),
+                            .defaultMinSize(minHeight = WesalDimens.TouchMin),
                     ) {
                         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(14.dp))
                     }
                 }
                 FrostedGlassSurface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(WesalDimens.RadiusMd),
                     containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                    elevation = 1.dp,
+                    elevation = 0.dp,
                     onClick = {
                         customError = null
                         showDatePicker = true

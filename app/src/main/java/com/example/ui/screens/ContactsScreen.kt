@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -99,7 +101,6 @@ import com.example.data.model.UsernameValidationResult
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.WesalActionIconButton
@@ -107,6 +108,7 @@ import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -264,6 +266,7 @@ fun ContactsScreen(
                     .fillMaxSize()
                     .padding(bottom = innerPadding.calculateBottomPadding())
                     .navigationBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 WesalSectionTopBar(
                     title = "جهات الاتصال",
@@ -318,6 +321,7 @@ fun ContactsScreen(
 
                 LazyRow(
                     modifier = Modifier
+                        .widthIn(max = 720.dp)
                         .fillMaxWidth()
                         .testTag("contacts_filter_row"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
@@ -407,6 +411,7 @@ fun ContactsScreen(
                 LazyColumn(
                     modifier = Modifier
                         .weight(1f)
+                        .widthIn(max = 720.dp)
                         .fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -416,7 +421,7 @@ fun ContactsScreen(
                     if (myUsername != null) {
                         item(key = "my_username_share_card") {
                             Surface(
-                                shape = RoundedCornerShape(22.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (glass.isDark) 0.36f else 0.55f),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -461,7 +466,7 @@ fun ContactsScreen(
                                     IconButton(
                                         onClick = onOpenQrIdentity,
                                         modifier = Modifier
-                                            .size(42.dp)
+                                            .size(WesalDimens.TouchMin)
                                             .testTag("contacts_my_qr_button"),
                                     ) {
                                         Icon(
@@ -478,7 +483,7 @@ fun ContactsScreen(
                                             }
                                         },
                                         modifier = Modifier
-                                            .size(42.dp)
+                                            .size(WesalDimens.TouchMin)
                                             .testTag("copy_my_username_button"),
                                     ) {
                                         Icon(
@@ -489,9 +494,11 @@ fun ContactsScreen(
                                     }
                                     FilledTonalButton(
                                         onClick = { shareMyUsername(myUsername) },
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(WesalDimens.RadiusMd),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                        modifier = Modifier.testTag("share_my_username_button"),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                            .testTag("share_my_username_button"),
                                     ) {
                                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(5.dp))
@@ -506,9 +513,9 @@ fun ContactsScreen(
                     if (showAddByUsernamePanel || exactUsernameQuery.isNotBlank()) {
                         item(key = "find_by_username_card") {
                             FrostedGlassSurface(
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 containerColor = glass.glassHigh,
-                                elevation = 2.dp,
+                                elevation = 0.dp,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column(
@@ -544,7 +551,7 @@ fun ContactsScreen(
                                                 exactUsernameQuery = ""
                                                 viewModel.clearUsernameLookup()
                                             },
-                                            modifier = Modifier.size(36.dp),
+                                            modifier = Modifier.size(WesalDimens.TouchMin),
                                         ) {
                                             Icon(Icons.Rounded.Close, contentDescription = "إغلاق")
                                         }
@@ -637,9 +644,9 @@ fun ContactsScreen(
                         }
                         items(visibleIncoming, key = { "incoming_req_${it.id}" }) { req ->
                             FrostedGlassSurface(
-                                shape = RoundedCornerShape(22.dp),
-                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
-                                elevation = 3.dp,
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                elevation = 0.dp,
                                 onClick = { onOpenContactInfo(req.fromUid) },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -675,15 +682,19 @@ fun ContactsScreen(
                                     }
                                     FilledTonalButton(
                                         onClick = { viewModel.acceptContactRequest(req) },
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.testTag("accept_contact_request_${req.id}"),
+                                        shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                            .testTag("accept_contact_request_${req.id}"),
                                     ) {
                                         Text("قبول")
                                     }
                                     OutlinedButton(
                                         onClick = { viewModel.rejectContactRequest(req.id) },
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.testTag("reject_contact_request_${req.id}"),
+                                        shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                            .testTag("reject_contact_request_${req.id}"),
                                     ) {
                                         Text("رفض")
                                     }
@@ -699,9 +710,9 @@ fun ContactsScreen(
                         }
                         items(visibleOutgoing, key = { "outgoing_req_${it.id}" }) { req ->
                             FrostedGlassSurface(
-                                shape = RoundedCornerShape(22.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 containerColor = glass.glassHigh,
-                                elevation = 2.dp,
+                                elevation = 0.dp,
                                 onClick = { onOpenContactInfo(req.toUid) },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1170,9 +1181,9 @@ private fun UsernameLookupUserCard(
     val isSaved = peer.uid in savedIds
     val isPrimaryResult = cardTestTag == "username_lookup_result_card"
     FrostedGlassSurface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(WesalDimens.RadiusLg),
         containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-        elevation = 2.dp,
+        elevation = 0.dp,
         onClick = { if (!isSelf) onOpenProfile(peer) else onStartChat(peer) },
         modifier = Modifier
             .fillMaxWidth()
@@ -1301,7 +1312,7 @@ private fun ContactPersonRowCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(WesalDimens.RadiusMd))
             .clickable(onClick = onStartChat)
             .testTag("contact_item_${peer.uid}"),
     ) {
@@ -1331,7 +1342,7 @@ private fun ContactPersonRowCard(
                     Text(
                         text = peer.displayName,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -1355,47 +1366,30 @@ private fun ContactPersonRowCard(
             }
             IconButton(
                 onClick = onToggleSave,
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(WesalDimens.TouchMin),
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (isSaved) glass.onlinePulse.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isSaved) Icons.Rounded.PersonRemove else Icons.Rounded.PersonAddAlt1,
-                            contentDescription = if (isSaved) "إزالة من المحفوظة" else "إضافة إلى جهات الاتصال",
-                            tint = if (isSaved) glass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = if (isSaved) Icons.Rounded.PersonRemove else Icons.Rounded.PersonAddAlt1,
+                    contentDescription = if (isSaved) "إزالة من المحفوظة" else "إضافة إلى جهات الاتصال",
+                    tint = if (isSaved) glass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
             }
-            Spacer(modifier = Modifier.width(2.dp))
             IconButton(
                 onClick = onOpenProfile,
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(WesalDimens.TouchMin),
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.PersonOutline,
-                            contentDescription = "عرض الملف الشخصي",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = Icons.Rounded.PersonOutline,
+                    contentDescription = "عرض الملف الشخصي",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
         HorizontalDivider(
-            thickness = 0.5.dp,
-            color = glass.glassBorderSubtle.copy(alpha = 0.25f),
+            thickness = WesalDimens.DividerThickness,
+            color = glass.glassBorderSubtle.copy(alpha = 0.45f),
             modifier = Modifier.padding(start = 68.dp, end = 8.dp),
         )
     }

@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -105,10 +106,10 @@ import com.example.data.model.UsernameValidationResult
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassGradientButton
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -242,13 +243,13 @@ object QrCodeUtils {
     ): Result<Unit> = runCatching {
         val card = Bitmap.createBitmap(720, 880, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(card)
-        canvas.drawColor(AndroidColor.rgb(244, 249, 247))
+        canvas.drawColor(AndroidColor.rgb(247, 248, 250))
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
         paint.color = AndroidColor.WHITE
         canvas.drawRoundRect(RectF(40f, 40f, 680f, 840f), 42f, 42f, paint)
 
-        paint.color = AndroidColor.rgb(15, 118, 110)
+        paint.color = AndroidColor.rgb(59, 91, 219)
         paint.textAlign = Paint.Align.CENTER
         paint.textSize = 40f
         paint.isFakeBoldText = true
@@ -263,7 +264,7 @@ object QrCodeUtils {
         canvas.drawBitmap(scaledQr, 100f, 210f, null)
 
         paint.textSize = 26f
-        paint.color = AndroidColor.rgb(15, 118, 110)
+        paint.color = AndroidColor.rgb(59, 91, 219)
         canvas.drawText("امسح الرمز للتواصل عبر $appName", 360f, 790f, paint)
 
         val dir = File(context.cacheDir, "shared_files").apply { mkdirs() }
@@ -346,62 +347,38 @@ fun QrIdentityScreen(
                 )
             },
         ) { innerPadding ->
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = innerPadding.calculateTopPadding())
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .navigationBarsPadding(),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(30.dp),
-                    containerColor = glass.glassHigh,
-                    elevation = 10.dp,
-                    modifier = Modifier.fillMaxWidth(),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = WesalDimens.MaxContentWidth)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = WesalDimens.ScreenHorizontal, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Column(
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                        containerColor = glass.glassHigh,
+                        elevation = 0.dp,
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(72.dp)
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            glass.sentBubbleStart.copy(alpha = 0.85f),
-                                            glass.sentBubbleEnd.copy(alpha = 0.72f),
-                                        )
-                                    )
-                                ),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                Color.Transparent,
-                                                glass.glassHigh.copy(alpha = 0.75f),
-                                            )
-                                        )
-                                    ),
-                            )
-                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 22.dp, end = 22.dp, bottom = 22.dp),
+                                .padding(horizontal = 20.dp, vertical = 22.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             WesalAvatar(
                                 name = displayName,
-                                size = 76.dp,
+                                size = WesalDimens.AvatarProfile,
                                 photoBase64 = currentUser?.photoBase64,
                             )
                             Text(
@@ -414,119 +391,107 @@ fun QrIdentityScreen(
                                     text = "@$username",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
                             }
 
                             if (qrBitmap != null) {
                                 Surface(
-                                    shape = RoundedCornerShape(24.dp),
+                                    shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                     color = Color.White,
-                                    border = BorderStroke(
-                                        2.dp,
-                                        Brush.linearGradient(
-                                            listOf(glass.sentBubbleStart, glass.sentBubbleEnd)
-                                        ),
-                                    ),
-                                    shadowElevation = 8.dp,
-                                    modifier = Modifier
-                                        .padding(vertical = 4.dp)
-                                        .shadow(
-                                            elevation = 12.dp,
-                                            shape = RoundedCornerShape(24.dp),
-                                            ambientColor = glass.emeraldGlow.copy(alpha = 0.36f),
-                                            spotColor = glass.emeraldGlow.copy(alpha = 0.36f),
-                                        ),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier.padding(vertical = 4.dp),
                                 ) {
                                     Image(
                                         bitmap = qrBitmap.asImageBitmap(),
                                         contentDescription = "رمز QR الخاص بحسابك",
                                         modifier = Modifier
-                                            .size(230.dp)
+                                            .size(224.dp)
                                             .padding(14.dp),
                                     )
                                 }
-                            Text(
-                                text = "دع أصدقاءك يمسحون الرمز لإضافتك وبدء المحادثة فوراً",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        clipboard.setText(AnnotatedString(qrUri))
-                                        scope.launch { snackbarHostState.showSnackbar("تم نسخ رابط QR: $qrUri") }
-                                    },
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("copy_qr_uri_button"),
+                                Text(
+                                    text = "دع أصدقاءك يمسحون الرمز لإضافتك وبدء المحادثة فوراً",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("نسخ الرابط")
-                                }
-                                FilledTonalButton(
-                                    onClick = {
-                                        QrCodeUtils.shareQrCard(context, qrBitmap, username, displayName, appName)
-                                            .onFailure {
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar("تعذر فتح شاشة مشاركة بطاقة QR")
+                                    OutlinedButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(qrUri))
+                                            scope.launch { snackbarHostState.showSnackbar("تم نسخ رابط QR: $qrUri") }
+                                        },
+                                        shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(WesalDimens.TouchMin)
+                                            .testTag("copy_qr_uri_button"),
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("نسخ الرابط")
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            QrCodeUtils.shareQrCard(context, qrBitmap, username, displayName, appName)
+                                                .onFailure {
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar("تعذر فتح شاشة مشاركة بطاقة QR")
+                                                    }
                                                 }
-                                            }
-                                    },
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("share_qr_card_button"),
-                                ) {
-                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("مشاركة البطاقة")
+                                        },
+                                        shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(WesalDimens.TouchMin)
+                                            .testTag("share_qr_card_button"),
+                                    ) {
+                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("مشاركة البطاقة")
+                                    }
                                 }
+                            } else {
+                                Text(
+                                    text = "يرجى إتمام إعداد @username لتوليد بطاقة QR الخاصة بك.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    textAlign = TextAlign.Center,
+                                )
                             }
-                        } else {
-                            Text(
-                                text = "يرجى إتمام إعداد @username لتوليد بطاقة QR الخاصة بك.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
                         }
                     }
-                }
 
-                GlassGradientButton(
-                    text = "مسح رمز QR لمستخدم آخر",
-                    icon = Icons.Rounded.QrCodeScanner,
-                    onClick = onOpenScanner,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("open_qr_scanner_button"),
-                )
+                    GlassGradientButton(
+                        text = "مسح رمز QR لمستخدم آخر",
+                        icon = Icons.Rounded.QrCodeScanner,
+                        onClick = onOpenScanner,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_qr_scanner_button"),
+                    )
 
-                OutlinedButton(
-                    onClick = {
-                        photoQrPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("pick_qr_photo_button"),
-                ) {
-                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("قراءة رمز QR من صورة محفوظة")
+                    OutlinedButton(
+                        onClick = {
+                            photoQrPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(WesalDimens.TouchMin)
+                            .testTag("pick_qr_photo_button"),
+                    ) {
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("قراءة رمز QR من صورة محفوظة")
+                    }
                 }
             }
         }
@@ -666,11 +631,11 @@ fun QrScannerScreen(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .size(250.dp)
-                    .clip(RoundedCornerShape(28.dp))
+                    .clip(RoundedCornerShape(24.dp))
                     .border(
-                        width = 3.dp,
-                        brush = Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)),
-                        shape = RoundedCornerShape(28.dp),
+                        width = 2.5.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = RoundedCornerShape(24.dp),
                     ),
             )
         } else {
@@ -681,11 +646,11 @@ fun QrScannerScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                GlassIconContainer(
-                    icon = Icons.Rounded.CameraAlt,
-                    containerSize = 68.dp,
-                    iconSize = 34.dp,
-                    shape = CircleShape,
+                Icon(
+                    imageVector = Icons.Rounded.CameraAlt,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(44.dp),
                 )
                 Text(
                     text = "مطلوب إذن الكاميرا لمسح رموز QR",
@@ -795,9 +760,9 @@ fun QrProfileModalDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         FrostedGlassSurface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(WesalDimens.RadiusLg),
             containerColor = glass.glassHigh,
-            elevation = 16.dp,
+            elevation = 8.dp,
         ) {
             Column(
                 modifier = Modifier
@@ -815,7 +780,7 @@ fun QrProfileModalDialog(
                 }
                 Text("@$username", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(WesalDimens.RadiusMd),
                     color = Color.White,
                 ) {
                     Image(

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -114,7 +115,6 @@ import com.example.ui.components.AnimatedTypingDots
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassGradientButton
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.TopBarOverflowAction
 import com.example.data.model.AvatarFramePreset
@@ -123,6 +123,7 @@ import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.ChatFilter
 import com.example.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.delay
@@ -233,32 +234,33 @@ fun ChatsTabScreen(
                         .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
                     horizontalArrangement = Arrangement.Start,
                 ) {
-                    FrostedGlassSurface(
-                        shape = RoundedCornerShape(16.dp),
-                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
-                        elevation = 0.dp,
+                    Surface(
+                        shape = RoundedCornerShape(WesalDimens.RadiusSm),
+                        color = MaterialTheme.colorScheme.primaryContainer,
                         onClick = {
                             isSearchExpanded = false
                             viewModel.updateSearchQuery("")
                             onOpenGlobalSearch()
                         },
-                        modifier = Modifier.testTag("open_global_search_button"),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                            .testTag("open_global_search_button"),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(18.dp),
                             )
                             Text(
                                 text = "البحث الشامل في كل الرسائل والقنوات",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
@@ -302,8 +304,19 @@ fun ChatsTabScreen(
             ),
         )
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxSize(),
+        ) {
         // Compact M3 FilterChips (Built-in + Custom Folders + Sort & Manage)
         val filters = listOf(
             ChatFilter.ALL to stringResource(id = R.string.filter_all),
@@ -792,6 +805,8 @@ fun ChatsTabScreen(
                 }
             }
         }
+        }
+        }
     }
     SnackbarHost(
         hostState = snackbarHostState,
@@ -869,9 +884,8 @@ fun ChatsTabScreen(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(customFolders, key = { it.id }) { folder ->
                             val inFolder = targetChat.id in folder.chatIds
-                            FrostedGlassSurface(
-                                shape = RoundedCornerShape(16.dp),
-                                containerColor = if (inFolder) MaterialTheme.colorScheme.primary else glass.glassMedium,
+                            FilterChip(
+                                selected = inFolder,
                                 onClick = {
                                     val updated = customFolders.map { f ->
                                         if (f.id != folder.id) f
@@ -883,14 +897,14 @@ fun ChatsTabScreen(
                                     viewModel.saveCustomFolders(updated)
                                     actionTargetChat = null
                                 },
-                            ) {
-                                Text(
-                                    text = if (inFolder) "✓ ${folder.name}" else "+ ${folder.name}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (inFolder) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                )
-                            }
+                                label = {
+                                    Text(
+                                        text = if (inFolder) "✓ ${folder.name}" else "+ ${folder.name}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                },
+                                shape = RoundedCornerShape(WesalDimens.RadiusSm),
+                            )
                         }
                     }
                 }
@@ -1306,43 +1320,54 @@ private fun NewChatOrGroupSheetContent(
 
         if (!groupMode) {
             Spacer(modifier = Modifier.height(6.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(18.dp),
-                    containerColor = glass.glassMedium,
-                    elevation = 2.dp,
-                    onClick = onOpenSaved,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+            FrostedGlassSurface(
+                shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                containerColor = glass.glassMedium,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                            .clickable(onClick = onOpenSaved)
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        WesalAvatar(name = "الرسائل المحفوظة", size = 44.dp, isSavedMessages = true)
+                        WesalAvatar(name = "الرسائل المحفوظة", size = 40.dp, isSavedMessages = true)
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text("الرسائل المحفوظة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text("مساحتك السحابية لحفظ الملاحظات والملفات", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                }
-
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(18.dp),
-                    containerColor = glass.glassMedium,
-                    elevation = 2.dp,
-                    onClick = onOpenChannelsExplorer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                    HorizontalDivider(
+                        thickness = WesalDimens.DividerThickness,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(start = 66.dp, end = 14.dp),
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                            .clickable(onClick = onOpenChannelsExplorer)
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        GlassIconContainer(icon = Icons.Rounded.Campaign, containerSize = 44.dp, iconSize = 23.dp, shape = CircleShape)
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Campaign,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text("استكشاف أو إنشاء قناة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -68,8 +69,6 @@ import com.example.data.model.CallType
 import com.example.data.model.DirectoryUser
 import com.example.data.model.UiState
 import com.example.ui.components.EmptyStatePanel
-import com.example.ui.components.FrostedGlassSurface
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.TopBarOverflowAction
 import com.example.data.model.AvatarFramePreset
@@ -79,6 +78,7 @@ import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatDurationSeconds
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.CallFilter
 import com.example.ui.viewmodel.CallsViewModel
 
@@ -383,15 +383,23 @@ fun CallsTabScreen(
                         )
                     }
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(
-                            start = 0.dp,
-                            end = 0.dp,
-                            top = 4.dp,
-                            bottom = bottomPadding + 92.dp,
-                        ),
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.TopCenter,
                     ) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .widthIn(max = 720.dp)
+                                .fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = 0.dp,
+                                end = 0.dp,
+                                top = 4.dp,
+                                bottom = bottomPadding + 92.dp,
+                            ),
+                        ) {
                         items(visibleCalls.size, key = { idx -> visibleCalls[idx].id }) { index ->
                             val call = visibleCalls[index]
                             Column {
@@ -406,13 +414,14 @@ fun CallsTabScreen(
                                 )
                                 if (index < visibleCalls.lastIndex) {
                                     HorizontalDivider(
-                                        thickness = 0.6.dp,
+                                        thickness = WesalDimens.DividerThickness,
                                         color = glass.glassBorderSubtle.copy(alpha = 0.28f),
                                         modifier = Modifier.padding(start = 82.dp, end = 16.dp),
                                     )
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -509,13 +518,13 @@ fun CallsTabScreen(
                                             onStartCall,
                                         )
                                     },
-                                    modifier = Modifier.size(48.dp),
+                                    modifier = Modifier.size(WesalDimens.TouchMin),
                                 ) {
-                                    GlassIconContainer(
-                                        icon = Icons.Rounded.Call,
+                                    Icon(
+                                        imageVector = Icons.Rounded.Call,
                                         contentDescription = "مكالمة صوتية",
-                                        containerSize = 40.dp,
-                                        iconSize = 20.dp,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(21.dp),
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -529,14 +538,13 @@ fun CallsTabScreen(
                                             onStartCall,
                                         )
                                     },
-                                    modifier = Modifier.size(48.dp),
+                                    modifier = Modifier.size(WesalDimens.TouchMin),
                                 ) {
-                                    GlassIconContainer(
-                                        icon = Icons.Rounded.Videocam,
-                                        tint = MaterialTheme.colorScheme.secondary,
+                                    Icon(
+                                        imageVector = Icons.Rounded.Videocam,
                                         contentDescription = "مكالمة مرئية",
-                                        containerSize = 40.dp,
-                                        iconSize = 20.dp,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(21.dp),
                                     )
                                 }
                             }

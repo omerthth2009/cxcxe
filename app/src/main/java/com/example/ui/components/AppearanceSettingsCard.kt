@@ -104,7 +104,10 @@ fun AppearanceSettingsCard(
                         shape = RoundedCornerShape(WesalDimens.RadiusMd),
                     ),
             ) {
-                ChatAuroraWallpaper(preset = wallpaperPreset)
+                ChatAuroraWallpaper(
+                    preset = wallpaperPreset,
+                    modifier = Modifier.matchParentSize(),
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -141,11 +144,7 @@ fun AppearanceSettingsCard(
                         modifier = Modifier
                             .align(Alignment.End)
                             .clip(sentShape)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(accentPalette.sentBubbleStart, accentPalette.sentBubbleEnd)
-                                )
-                            )
+                            .background(accentPalette.sentBubbleStart)
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Text(
@@ -179,13 +178,9 @@ fun AppearanceSettingsCard(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(palette.primary, palette.sentBubbleStart)
-                                    )
-                                )
+                                .background(palette.primary)
                                 .border(
                                     width = if (selected) 2.5.dp else WesalDimens.HairlineWidth,
                                     color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
@@ -308,9 +303,7 @@ fun AppearanceSettingsCard(
                             modifier = Modifier
                                 .size(52.dp)
                                 .clip(RoundedCornerShape(WesalDimens.RadiusMd))
-                                .background(
-                                    Brush.linearGradient(listOf(preset.primaryTint, preset.secondaryTint))
-                                )
+                                .background(preset.primaryTint)
                                 .border(
                                     width = if (selected) 2.dp else WesalDimens.HairlineWidth,
                                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,

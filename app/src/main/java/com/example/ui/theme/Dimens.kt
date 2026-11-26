@@ -48,6 +48,6 @@ object WesalDimens {
     // Chrome & component heights
     val TopBarHeight = 56.dp
     val BottomBarHeight = 64.dp
-    val VoiceBubbleMaxHeight = 76.dp
+    val VoiceBubbleMaxHeight = 64.dp
     val MaxContentWidth = 600.dp
 }

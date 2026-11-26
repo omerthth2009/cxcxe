@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -86,9 +87,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -122,11 +125,12 @@ import com.example.ui.components.AppearanceSettingsCard
 import com.example.ui.components.AvatarFramePreviewCircle
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.FullscreenAvatarViewerDialog
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.SemanticWarning
+import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.launch
 
@@ -152,6 +156,7 @@ fun SettingsTabScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
     val appName = stringResource(id = R.string.app_name)
     val scope = rememberCoroutineScope()
@@ -189,10 +194,16 @@ fun SettingsTabScreen(
             onBack = onBack,
         )
 
-        Column(
+        Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
+                .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = WesalDimens.MaxContentWidth)
+                .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(
                     start = 16.dp,
@@ -202,100 +213,47 @@ fun SettingsTabScreen(
                 ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-        // Centered Editorial Profile Hero Card with zero dead offset space, badge & frame
+        // Clean Compact Identity Card (no oversized gradient banner or nested boxes)
         FrostedGlassSurface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(WesalDimens.RadiusLg),
             containerColor = glass.glassHigh,
-            elevation = 6.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            val heroTheme = remember(user?.profileTheme) { ProfileThemePreset.fromRaw(user?.profileTheme) }
             val heroBadge = remember(user?.profileBadge) { ProfileBadgePreset.fromRaw(user?.profileBadge) }
             val heroFrame = remember(user?.avatarFrame) { AvatarFramePreset.fromRaw(user?.avatarFrame) }
             val heroCoverBmp = remember(user?.profileCoverBase64) {
                 MediaCompressor.decodeBase64ToBitmap(user?.profileCoverBase64)
             }
-            val bannerHeight = if (heroCoverBmp != null) 118.dp else 94.dp
-            val avatarSize = 86.dp
+            val displayName = user?.displayName ?: "مستخدم وصال"
+            val myUsername = user?.username?.takeIf { it.isNotBlank() }
 
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Box(
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (heroCoverBmp != null) {
+                    Image(
+                        bitmap = heroCoverBmp.asImageBitmap(),
+                        contentDescription = "غلاف الملف الشخصي",
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(bannerHeight)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        Color(heroTheme.startColorLong).copy(alpha = 0.88f),
-                                        Color(heroTheme.endColorLong).copy(alpha = 0.72f),
-                                    )
-                                )
-                            ),
-                    ) {
-                        if (heroCoverBmp != null) {
-                            Image(
-                                bitmap = heroCoverBmp.asImageBitmap(),
-                                contentDescription = "غلاف الملف الشخصي",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            Color.Transparent,
-                                            glass.glassHigh.copy(alpha = 0.52f),
-                                        )
-                                    )
-                                ),
-                        )
-                        if (user != null) {
-                            val pres = user.resolvedPresenceStatus()
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = glass.canvasBase.copy(alpha = 0.84f),
-                                border = BorderStroke(0.8.dp, glass.glassBorderHighlight),
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                            ) {
-                                Text(
-                                    text = buildString {
-                                        append("${pres.badgeEmoji} ${pres.labelAr}")
-                                        if (user.customStatusText.isNotBlank()) {
-                                            append(" • ${user.customStatusText}")
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
-                            }
-                        }
-                    }
+                            .height(76.dp),
+                    )
+                }
 
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = bannerHeight - (avatarSize / 2))
-                            .border(3.dp, glass.glassHigh, CircleShape)
                             .clip(CircleShape)
                             .clickable { showFullscreenOwnAvatar = true },
                     ) {
-                        val displayName = user?.displayName ?: "مستخدم وصال"
                         WesalAvatar(
                             name = displayName,
-                            size = avatarSize,
+                            size = 64.dp,
                             online = true,
                             photoBase64 = user?.photoBase64,
                             photoUrl = user?.photoUrl,
@@ -303,206 +261,202 @@ fun SettingsTabScreen(
                             frameGapColor = glass.glassHigh,
                         )
                     }
-                }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    val displayName = user?.displayName ?: "مستخدم وصال"
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        Text(
-                            text = displayName,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        WesalProfileBadgeIcon(
-                            badge = heroBadge,
-                            size = 21.dp,
-                            badgeTestTag = "settings_hero_profile_badge",
-                            onClick = { showAdvancedProfileDialog = true },
-                        )
-                    }
-                    if (!user?.username.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(5.dp))
-                        val handle = "@${user?.username}"
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.58f),
-                            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                            onClick = {
-                                clipboard.setText(AnnotatedString(handle))
-                                onShowMessage("تم نسخ المعرّف $handle")
-                            },
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
+                            Text(
+                                text = displayName,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            WesalProfileBadgeIcon(
+                                badge = heroBadge,
+                                size = 19.dp,
+                                badgeTestTag = "settings_hero_profile_badge",
+                                onClick = { showAdvancedProfileDialog = true },
+                            )
+                        }
+
+                        if (myUsername != null) {
+                            val handle = "@$myUsername"
                             Text(
                                 text = handle,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        clipboard.setText(AnnotatedString(handle))
+                                        onShowMessage("تم نسخ المعرّف $handle")
+                                    }
+                                    .padding(vertical = 1.dp),
+                            )
+                        }
+
+                        Text(
+                            text = user?.about?.ifBlank { "متاح على وصال" } ?: "متاح على وصال",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+
+                        if (user != null) {
+                            val pres = user.resolvedPresenceStatus()
+                            Text(
+                                text = buildString {
+                                    append("${pres.badgeEmoji} ${pres.labelAr}")
+                                    if (user.customStatusText.isNotBlank()) {
+                                        append(" • ${user.customStatusText}")
+                                    }
+                                    if (!user.email.isNullOrBlank()) {
+                                        append(" • ${user.email}")
+                                    }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                HorizontalDivider(
+                    thickness = WesalDimens.DividerThickness,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Surface(
-                        color = glass.surfaceTierInner,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        onClick = {
+                            viewModel.resetUsernameAvailability()
+                            showEditProfileDialog = true
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(WesalDimens.TouchMin)
+                            .testTag("edit_profile_button"),
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp),
                         ) {
-                            Text(
-                                text = user?.about?.ifBlank { "متاح على وصال" } ?: "متاح على وصال",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "تعديل الملف الشخصي",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(18.dp),
                             )
-                            if (!user?.email.isNullOrBlank()) {
-                                Text(
-                                    text = user?.email.orEmpty(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "تعديل الملف",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        onClick = { showAdvancedProfileDialog = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(WesalDimens.TouchMin)
+                            .testTag("customize_profile_appearance_button"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "تخصيص الشارة والإطار",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "الإطار والشارة",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    if (myUsername != null) {
+                        Surface(
+                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                            color = glass.surfaceTierInner,
+                            onClick = onOpenQrIdentity,
+                            modifier = Modifier
+                                .size(WesalDimens.TouchMin)
+                                .testTag("settings_qr_button"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.QrCode2,
+                                    contentDescription = "بطاقة QR الخاصة بي",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
-                    }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    val myUsername = user?.username?.takeIf { it.isNotBlank() }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f),
+                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                            color = glass.surfaceTierInner,
                             onClick = {
-                                viewModel.resetUsernameAvailability()
-                                showEditProfileDialog = true
+                                val shareText = "ابحث عني في $appName: @$myUsername"
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                val chooser = Intent.createChooser(intent, "مشاركة معرّفك على $appName").apply {
+                                    if (context !is android.app.Activity) {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                }
+                                runCatching { context.startActivity(chooser) }
+                                    .onFailure { onShowMessage("لا يوجد تطبيق متاح للمشاركة") }
                             },
                             modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("edit_profile_button"),
+                                .size(WesalDimens.TouchMin)
+                                .testTag("settings_share_username_button"),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                            ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = "تعديل الملف الشخصي",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = "مشاركة اسم المستخدم",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
                                 )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "تعديل الملف",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.68f),
-                            onClick = { showAdvancedProfileDialog = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("customize_profile_appearance_button"),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = "تخصيص الشارة والإطار",
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "الإطار والشارة",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-
-                        if (myUsername != null) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = glass.surfaceTierInner,
-                                onClick = onOpenQrIdentity,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("settings_qr_button"),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.QrCode2,
-                                        contentDescription = "بطاقة QR الخاصة بي",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(21.dp),
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = glass.surfaceTierInner,
-                                onClick = {
-                                    val shareText = "ابحث عني في $appName: @$myUsername"
-                                    val intent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, shareText)
-                                    }
-                                    val chooser = Intent.createChooser(intent, "مشاركة معرّفك على $appName").apply {
-                                        if (context !is android.app.Activity) {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                    }
-                                    runCatching { context.startActivity(chooser) }
-                                        .onFailure { onShowMessage("لا يوجد تطبيق متاح للمشاركة") }
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("settings_share_username_button"),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Share,
-                                        contentDescription = "مشاركة اسم المستخدم",
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
                             }
                         }
                     }
@@ -515,30 +469,29 @@ fun SettingsTabScreen(
             var selectedPresence by remember(user.presenceStatus) { mutableStateOf(user.resolvedPresenceStatus()) }
             var customStatusInput by remember(user.customStatusText) { mutableStateOf(user.customStatusText) }
             FrostedGlassSurface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(WesalDimens.RadiusLg),
                 containerColor = glass.glassHigh,
-                elevation = 5.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        GlassIconContainer(
-                            icon = Icons.Rounded.Mood,
+                        Icon(
+                            imageVector = Icons.Rounded.Mood,
+                            contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            containerSize = 40.dp,
-                            iconSize = 21.dp,
+                            modifier = Modifier.size(20.dp),
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "الحالة الاجتماعية المخصصة",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                             )
                             Text(
                                 text = "${selectedPresence.badgeEmoji} ${selectedPresence.labelAr}",
@@ -561,10 +514,10 @@ fun SettingsTabScreen(
                                     Text(
                                         text = "${st.badgeEmoji} ${st.labelAr}",
                                         style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
                                     )
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(WesalDimens.RadiusSm),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                     selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -584,7 +537,7 @@ fun SettingsTabScreen(
                             onValueChange = { customStatusInput = it.take(60) },
                             label = { Text("رسالة حالة قصيرة (حتى 60 حرفاً)") },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("custom_status_input"),
@@ -593,9 +546,9 @@ fun SettingsTabScreen(
                             onClick = {
                                 viewModel.updatePresenceStatus(selectedPresence, customStatusInput)
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
+                                .defaultMinSize(minHeight = WesalDimens.TouchMin)
                                 .testTag("save_presence_button"),
                         ) {
                             Text("تحديث")
@@ -607,53 +560,73 @@ fun SettingsTabScreen(
 
         SettingsSectionHeading("الهوية والمحتوى السريع")
 
-        SettingsNavCard(
-            icon = Icons.Rounded.AccountCircle,
-            title = "الملف الشخصي",
-            subtitle = "عرض وتحديث الصورة الشخصية والاسم والحالة عبر Firebase",
-            onClick = onOpenUserProfile,
-            modifier = Modifier.testTag("open_user_profile_screen_card"),
-        )
-
-        // Advanced Social Profile Appearance Shortcut
-        SettingsNavCard(
-            icon = Icons.Rounded.AutoAwesome,
-            title = "تخصيص المظهر والشارة والإطار",
-            subtitle = "شارة تلجرام بجانب الاسم، إطار الصورة، غلاف الملف، الثيم، والروابط",
-            onClick = { showAdvancedProfileDialog = true },
-        )
-
-        // Saved Messages, Bookmarks & Notifications Shortcuts
-        SettingsNavCard(
-            icon = Icons.Rounded.Bookmark,
-            title = "الرسائل المحفوظة",
-            subtitle = "ملاحظاتك وصورك وملفاتك الشخصية",
-            onClick = { viewModel.openSavedMessages(onOpenChat) },
-        )
-
         FrostedGlassSurface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(WesalDimens.RadiusLg),
             containerColor = glass.glassHigh,
-            elevation = 3.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+            Column(modifier = Modifier.padding(vertical = 2.dp)) {
+                SettingsListRow(
+                    icon = Icons.Rounded.AccountCircle,
+                    title = "الملف الشخصي",
+                    subtitle = "عرض وتحديث الصورة الشخصية والاسم والحالة",
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = onOpenUserProfile,
+                    modifier = Modifier.testTag("open_user_profile_screen_card"),
+                )
+                HorizontalDivider(
+                    thickness = WesalDimens.DividerThickness,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                )
+                SettingsListRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "تخصيص المظهر والشارة والإطار",
+                    subtitle = "شارة الاسم، إطار الصورة، غلاف الملف، والروابط",
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = { showAdvancedProfileDialog = true },
+                )
+                HorizontalDivider(
+                    thickness = WesalDimens.DividerThickness,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                )
+                SettingsListRow(
+                    icon = Icons.Rounded.Bookmark,
+                    title = "الرسائل المحفوظة",
+                    subtitle = "ملاحظاتك وصورك وملفاتك الشخصية",
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = { viewModel.openSavedMessages(onOpenChat) },
+                )
+                HorizontalDivider(
+                    thickness = WesalDimens.DividerThickness,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                )
                 SettingsListRow(
                     icon = Icons.Rounded.Star,
                     title = "الرسائل المميزة بنجمة",
                     subtitle = "وصول سريع إلى رسائلك المفضلة عبر جميع المحادثات",
-                    tint = Color(0xFFF59E0B),
+                    tint = SemanticWarning,
                     onClick = onOpenBookmarks,
                 )
-                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f), modifier = Modifier.padding(horizontal = 16.dp))
+                HorizontalDivider(
+                    thickness = WesalDimens.DividerThickness,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                )
                 SettingsListRow(
                     icon = Icons.Rounded.Notifications,
                     title = "مركز الإشعارات",
-                    subtitle = "تنبيهات الرسائل والمكالمات الفائتة والقصص الجديدة",
+                    subtitle = "تنبيهات الرسائل والقصص الجديدة",
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = onOpenNotifications,
                 )
-                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f), modifier = Modifier.padding(horizontal = 16.dp))
+                HorizontalDivider(
+                    thickness = WesalDimens.DividerThickness,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                )
                 SettingsListRow(
                     icon = Icons.Rounded.QrCode2,
                     title = "بطاقة QR السريعة",
@@ -661,7 +634,11 @@ fun SettingsTabScreen(
                     tint = MaterialTheme.colorScheme.secondary,
                     onClick = onOpenQrIdentity,
                 )
-                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f), modifier = Modifier.padding(horizontal = 16.dp))
+                HorizontalDivider(
+                    thickness = WesalDimens.DividerThickness,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                )
                 SettingsListRow(
                     icon = Icons.Rounded.QrCodeScanner,
                     title = "مسح رمز QR لمستخدم",
@@ -674,22 +651,24 @@ fun SettingsTabScreen(
 
         SettingsSectionHeading("الحساب والأمان والبيانات")
 
-        // Telegram-style Categorized Settings Navigation Card
         FrostedGlassSurface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(WesalDimens.RadiusLg),
             containerColor = glass.glassHigh,
-            elevation = 3.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+            Column(modifier = Modifier.padding(vertical = 2.dp)) {
                 SettingsListRow(
                     icon = Icons.Rounded.CloudUpload,
                     title = "الحساب والنسخ الاحتياطي",
-                    subtitle = "مزامنة Google والنسخ الاحتياطي عبر Firestore",
+                    subtitle = "مزامنة Google والنسخ الاحتياطي السحابي",
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = onOpenAccountBackup,
                 )
-                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f), modifier = Modifier.padding(horizontal = 16.dp))
+                HorizontalDivider(
+                    thickness = WesalDimens.DividerThickness,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                )
                 SettingsListRow(
                     icon = Icons.Rounded.Security,
                     title = "الخصوصية والأمان والجلسات",
@@ -697,7 +676,11 @@ fun SettingsTabScreen(
                     tint = MaterialTheme.colorScheme.secondary,
                     onClick = onOpenPrivacySecurity,
                 )
-                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f), modifier = Modifier.padding(horizontal = 16.dp))
+                HorizontalDivider(
+                    thickness = WesalDimens.DividerThickness,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                )
                 SettingsListRow(
                     icon = Icons.Rounded.Storage,
                     title = "التخزين والبيانات",
@@ -705,15 +688,23 @@ fun SettingsTabScreen(
                     tint = MaterialTheme.colorScheme.tertiary,
                     onClick = onOpenStorageData,
                 )
-                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f), modifier = Modifier.padding(horizontal = 16.dp))
+                HorizontalDivider(
+                    thickness = WesalDimens.DividerThickness,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                )
                 SettingsListRow(
                     icon = Icons.Rounded.Info,
                     title = "حول التطبيق واللغة",
                     subtitle = "وصال الإصدار 2.0 • العربية (RTL)",
-                    tint = glass.sentBubbleEnd,
+                    tint = MaterialTheme.colorScheme.primary,
                     onClick = onOpenAboutLanguage,
                 )
-                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f), modifier = Modifier.padding(horizontal = 16.dp))
+                HorizontalDivider(
+                    thickness = WesalDimens.DividerThickness,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                )
                 SettingsListRow(
                     icon = Icons.Rounded.Share,
                     title = stringResource(id = R.string.share_app_apk_title),
@@ -738,35 +729,40 @@ fun SettingsTabScreen(
 
         // Notifications Preferences Card (DataStore persisted)
         FrostedGlassSurface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(WesalDimens.RadiusLg),
             containerColor = glass.glassHigh,
-            elevation = 5.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    GlassIconContainer(
-                        icon = Icons.Rounded.NotificationsActive,
-                        containerSize = 42.dp,
-                        iconSize = 22.dp,
+                    Icon(
+                        imageVector = Icons.Rounded.NotificationsActive,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
                     )
                     Text(
                         text = "الإشعارات والتنبيهات",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
 
-                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+                HorizontalDivider(
+                    thickness = WesalDimens.DividerThickness,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = WesalDimens.TouchMin),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -777,7 +773,7 @@ fun SettingsTabScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "إشعارات الرسائل والمكالمات الواردة",
+                            text = "إشعارات الرسائل الواردة والتنبيهات",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -789,29 +785,39 @@ fun SettingsTabScreen(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = WesalDimens.TouchMin),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "أصوات التطبيق",
+                            text = "الاهتزاز اللمسي داخل المحادثات",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "نغمة إرسال واستلام الرسائل داخل المحادثات",
+                            text = "نبضة لمسية خفيفة عند إرسال الرسائل والتفاعل بدون أصوات",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Switch(
                         checked = inAppSoundsEnabled,
-                        onCheckedChange = viewModel::setInAppSoundsEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            viewModel.setInAppSoundsEnabled(enabled)
+                        },
                     )
                 }
 
-                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+                HorizontalDivider(
+                    thickness = WesalDimens.DividerThickness,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -824,7 +830,7 @@ fun SettingsTabScreen(
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "نغمة التنبيهات (معاينة فورية)",
+                        text = "صوت إشعارات النظام",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -838,15 +844,20 @@ fun SettingsTabScreen(
                         val selected = notificationTone == preset
                         FilterChip(
                             selected = selected,
-                            onClick = { viewModel.setNotificationTone(preset, context) },
+                            onClick = {
+                                if (preset != NotificationTonePreset.SILENT) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                viewModel.setNotificationTone(preset, context)
+                            },
                             label = {
                                 Text(
                                     text = preset.labelAr,
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 )
                             },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusSm),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -860,51 +871,48 @@ fun SettingsTabScreen(
 
         // Optional Gemini AI Tools Card (Strict Opt-In, disabled by default)
         FrostedGlassSurface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(WesalDimens.RadiusLg),
             containerColor = glass.glassHigh,
-            elevation = 5.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        GlassIconContainer(
-                            icon = Icons.Rounded.AutoAwesome,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            containerSize = 42.dp,
-                            iconSize = 22.dp,
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "الأدوات الذكية الاختيارية (AI)",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = "ترجمة الرسائل وتلخيص المحادثات واقتراح ردود سريعة عند طلبك فقط",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Switch(
-                        checked = aiFeaturesOptIn,
-                        onCheckedChange = viewModel::setAiFeaturesOptIn,
-                        modifier = Modifier.testTag("settings_ai_opt_in_switch"),
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
                     )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "الأدوات الذكية الاختيارية (AI)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "ترجمة الرسائل وتلخيص المحادثات واقتراح ردود سريعة عند طلبك فقط",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = aiFeaturesOptIn,
+                    onCheckedChange = viewModel::setAiFeaturesOptIn,
+                    modifier = Modifier.testTag("settings_ai_opt_in_switch"),
+                )
             }
         }
 
@@ -926,24 +934,25 @@ fun SettingsTabScreen(
                 containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
                 contentColor = MaterialTheme.colorScheme.error,
             ),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(WesalDimens.RadiusMd),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
+                .height(WesalDimens.TouchMin)
                 .testTag("sign_out_button"),
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.Logout,
                 contentDescription = null,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(20.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = stringResource(id = R.string.sign_out),
                 style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
             )
         }
+    }
     }
 
     if (showEditProfileDialog) {
@@ -1537,34 +1546,9 @@ private fun SettingsSectionHeading(title: String) {
         text = title,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.ExtraBold,
-        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
     )
-}
-
-@Composable
-private fun SettingsNavCard(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    FrostedGlassSurface(
-        shape = RoundedCornerShape(24.dp),
-        containerColor = LocalWesalColors.current.glassHigh,
-        elevation = 4.dp,
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        SettingsListRow(
-            icon = icon,
-            title = title,
-            subtitle = subtitle,
-            tint = MaterialTheme.colorScheme.primary,
-            onClick = null,
-        )
-    }
 }
 
 @Composable
@@ -1579,34 +1563,38 @@ private fun SettingsListRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = WesalDimens.TouchMin)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlassIconContainer(
-            icon = icon,
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
             tint = tint,
-            containerSize = 44.dp,
-            iconSize = 22.dp,
+            modifier = Modifier.size(22.dp),
         )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
+        Spacer(modifier = Modifier.width(8.dp))
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(20.dp),
         )
     }
 }

@@ -92,7 +92,10 @@ import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.formatDurationSeconds
+import com.example.ui.theme.CharcoalCanvasBase
+import com.example.ui.theme.CharcoalSurfaceElevated
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.ActiveCallViewModel
 import kotlinx.coroutines.delay
 import org.webrtc.EglBase
@@ -273,7 +276,7 @@ fun ActiveCallScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0A1411)),
+                .background(CharcoalCanvasBase),
             contentAlignment = Alignment.Center,
         ) {
             when {
@@ -315,7 +318,7 @@ fun ActiveCallScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xFF0A1411))
+                            .background(CharcoalCanvasBase)
                             .padding(top = 84.dp, bottom = 128.dp, start = 12.dp, end = 12.dp),
                     ) {
                         if (activeOtherParticipants.isEmpty()) {
@@ -343,9 +346,9 @@ fun ActiveCallScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .aspectRatio(0.78f)
-                                            .clip(RoundedCornerShape(22.dp))
-                                            .background(Color(0xFF13221D))
-                                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp)),
+                                            .clip(RoundedCornerShape(WesalDimens.RadiusLg))
+                                            .background(CharcoalSurfaceElevated)
+                                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(WesalDimens.RadiusLg)),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         if (peerTrack != null) {
@@ -416,7 +419,7 @@ fun ActiveCallScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xFF0A1411)),
+                            .background(CharcoalCanvasBase),
                     ) {
                         Box(
                             modifier = Modifier
@@ -460,7 +463,7 @@ fun ActiveCallScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xFF0A1411)),
+                            .background(CharcoalCanvasBase),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (eglCtx != null && remoteVideoTrack != null && !isGroupCall) {
@@ -530,8 +533,8 @@ fun ActiveCallScreen(
                                         alpha = if (status == CallStatus.RINGING) ringAlpha else ringAlpha * 0.45f
                                     }
                                     .clip(CircleShape)
-                                    .border(2.5.dp, glass.emeraldGlow, CircleShape)
-                                    .background(glass.emeraldGlow.copy(alpha = 0.16f))
+                                    .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
                             )
                             Box(
                                 modifier = Modifier
@@ -549,7 +552,7 @@ fun ActiveCallScreen(
                         FrostedGlassSurface(
                             shape = CircleShape,
                             containerColor = glass.glassHigh,
-                            elevation = 14.dp,
+                            elevation = 0.dp,
                             modifier = Modifier.size(128.dp),
                         ) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -565,9 +568,9 @@ fun ActiveCallScreen(
                     Spacer(modifier = Modifier.height(18.dp))
 
                     FrostedGlassSurface(
-                        shape = RoundedCornerShape(26.dp),
+                        shape = RoundedCornerShape(WesalDimens.RadiusXl),
                         containerColor = glass.glassHigh,
-                        elevation = 10.dp,
+                        elevation = 0.dp,
                         modifier = Modifier.widthIn(max = 360.dp),
                     ) {
                         Column(
@@ -1019,24 +1022,14 @@ private fun CallActionCircle(
             onClick = onClick,
             modifier = Modifier
                 .size(54.dp)
-                .then(
-                    if (active) {
-                        Modifier.shadow(
-                            elevation = 8.dp,
-                            shape = CircleShape,
-                            ambientColor = glass.emeraldGlow.copy(alpha = 0.45f),
-                            spotColor = glass.emeraldGlow.copy(alpha = 0.45f),
-                        )
-                    } else Modifier
-                )
                 .clip(CircleShape)
                 .background(
-                    if (active) Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
-                    else Brush.linearGradient(listOf(glass.surfaceTierInner, glass.glassMedium))
+                    if (active) MaterialTheme.colorScheme.primary
+                    else glass.surfaceTierInner
                 )
                 .border(
-                    width = 1.dp,
-                    color = if (active) Color.White.copy(alpha = 0.28f) else glass.glassBorderSubtle,
+                    width = 0.8.dp,
+                    color = if (active) Color.White.copy(alpha = 0.24f) else glass.glassBorderSubtle,
                     shape = CircleShape,
                 ),
         ) {

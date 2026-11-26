@@ -17,8 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -44,6 +44,8 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +55,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -83,13 +86,13 @@ import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassGradientButton
-import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalHeaderContainer
 import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSearchField
 import com.example.ui.components.formatChatListTime
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.GlobalSearchViewModel
 import com.example.ui.viewmodel.SearchCategoryFilter
 import com.example.ui.viewmodel.SearchTimeFilter
@@ -150,30 +153,24 @@ fun GlobalSearchScreen(
                         ) {
                             items(SearchCategoryFilter.entries) { cat ->
                                 val selected = category == cat
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(
-                                            if (selected) androidx.compose.ui.graphics.Brush.linearGradient(
-                                                listOf(glass.sentBubbleStart, glass.sentBubbleEnd)
-                                            ) else androidx.compose.ui.graphics.Brush.linearGradient(
-                                                listOf(glass.surfaceTierInner, glass.glassMedium)
-                                            )
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.selectCategory(cat) },
+                                    label = {
+                                        Text(
+                                            text = cat.labelAr,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                         )
-                                        .clickable { viewModel.selectCategory(cat) },
-                                ) {
-                                    Text(
-                                        text = cat.labelAr,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                    )
-                                }
+                                    },
+                                    shape = RoundedCornerShape(WesalDimens.RadiusSm),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    ),
+                                )
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(6.dp))
 
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 14.dp),
@@ -181,20 +178,22 @@ fun GlobalSearchScreen(
                         ) {
                             items(SearchTimeFilter.entries) { tf ->
                                 val selected = timeFilter == tf
-                                FrostedGlassSurface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    containerColor = if (selected) MaterialTheme.colorScheme.secondary.copy(alpha = 0.20f) else glass.glassLow,
-                                    elevation = 0.dp,
+                                FilterChip(
+                                    selected = selected,
                                     onClick = { viewModel.selectTimeFilter(tf) },
-                                ) {
-                                    Text(
-                                        text = tf.labelAr,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                    )
-                                }
+                                    label = {
+                                        Text(
+                                            text = tf.labelAr,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(WesalDimens.RadiusSm),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    ),
+                                )
                             }
                         }
 
@@ -206,11 +205,17 @@ fun GlobalSearchScreen(
                 }
             },
         ) { innerPadding ->
-            LazyColumn(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = innerPadding.calculateTopPadding())
                     .navigationBarsPadding(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+            LazyColumn(
+                modifier = Modifier
+                    .widthIn(max = 720.dp)
+                    .fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -255,9 +260,9 @@ fun GlobalSearchScreen(
                         val peerDir = peerId?.let { directoryMap[it] }
                         val chatTitle = chat.displayTitle(viewModel.currentUserId, directoryMap)
                         FrostedGlassSurface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
                             containerColor = glass.glassHigh,
-                            elevation = 3.dp,
+                            elevation = 0.dp,
                             onClick = { onOpenChat(chat.id, "") },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -330,9 +335,9 @@ fun GlobalSearchScreen(
                     items(results.matchingChannels, key = { "gs_chan_${it.id}" }) { channel ->
                         val isMember = viewModel.currentUserId in channel.participantIds
                         FrostedGlassSurface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
                             containerColor = glass.glassHigh,
-                            elevation = 3.dp,
+                            elevation = 0.dp,
                             onClick = {
                                 if (isMember) onOpenChat(channel.id, "") else onSubscribeChannel(channel)
                             },
@@ -344,12 +349,20 @@ fun GlobalSearchScreen(
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                GlassIconContainer(
-                                    icon = Icons.Rounded.Campaign,
-                                    containerSize = 46.dp,
-                                    iconSize = 24.dp,
+                                Surface(
                                     shape = CircleShape,
-                                )
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(44.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Campaign,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(channel.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -376,9 +389,9 @@ fun GlobalSearchScreen(
                     }
                     items(results.matchingContacts, key = { "gs_user_${it.uid}" }) { person ->
                         FrostedGlassSurface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
                             containerColor = glass.glassMedium,
-                            elevation = 2.dp,
+                            elevation = 0.dp,
                             onClick = { onStartDirectChat(person) },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -438,9 +451,9 @@ fun GlobalSearchScreen(
                     }
                     items(results.matchingMessages, key = { (c, m) -> "gs_msg_${c.id}_${m.id}" }) { (chat, msg) ->
                         FrostedGlassSurface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
                             containerColor = glass.glassHigh,
-                            elevation = 3.dp,
+                            elevation = 0.dp,
                             onClick = { onOpenChat(chat.id, msg.id) },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -492,6 +505,7 @@ fun GlobalSearchScreen(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -535,6 +549,7 @@ fun ChannelsExplorerSheet(
     ) {
         Column(
             modifier = Modifier
+                .widthIn(max = WesalDimens.MaxContentWidth)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
@@ -549,7 +564,12 @@ fun ChannelsExplorerSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    GlassIconContainer(icon = Icons.Rounded.Campaign, containerSize = 42.dp, iconSize = 22.dp)
+                    Icon(
+                        imageVector = Icons.Rounded.Campaign,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
                     Text(
                         text = if (createMode) "إنشاء قناة جديدة" else "استكشاف القنوات والانضمام",
                         style = MaterialTheme.typography.titleLarge,
@@ -588,9 +608,9 @@ fun ChannelsExplorerSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 FrostedGlassSurface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(WesalDimens.RadiusLg),
                     containerColor = glass.glassMedium,
-                    elevation = 1.dp,
+                    elevation = 0.dp,
                 ) {
                     Row(
                         modifier = Modifier
@@ -626,9 +646,9 @@ fun ChannelsExplorerSheet(
             } else {
                 // Invite code join box
                 FrostedGlassSurface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(WesalDimens.RadiusLg),
                     containerColor = glass.glassMedium,
-                    elevation = 2.dp,
+                    elevation = 0.dp,
                 ) {
                     Column(
                         modifier = Modifier
@@ -681,9 +701,9 @@ fun ChannelsExplorerSheet(
                             publicChannelsState.data.forEach { channel ->
                                 val isSubscribed = currentUserId in channel.participantIds
                                 FrostedGlassSurface(
-                                    shape = RoundedCornerShape(18.dp),
+                                    shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                     containerColor = glass.glassMedium,
-                                    elevation = 2.dp,
+                                    elevation = 0.dp,
                                     onClick = {
                                         if (isSubscribed) onOpenChannel(channel.id) else onSubscribeChannel(channel)
                                         onDismiss()
@@ -696,12 +716,20 @@ fun ChannelsExplorerSheet(
                                             .padding(horizontal = 14.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        GlassIconContainer(
-                                            icon = Icons.Rounded.Campaign,
-                                            containerSize = 46.dp,
-                                            iconSize = 23.dp,
+                                        Surface(
                                             shape = CircleShape,
-                                        )
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier.size(44.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Campaign,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
+                                        }
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(channel.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -722,10 +750,10 @@ fun ChannelsExplorerSheet(
                                         }
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                                                 .background(
                                                     if (isSubscribed) MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
-                                                    else glass.sentBubbleStart
+                                                    else MaterialTheme.colorScheme.primary
                                                 )
                                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                                         ) {
@@ -793,6 +821,7 @@ fun CustomFoldersManagerSheet(
     ) {
         Column(
             modifier = Modifier
+                .widthIn(max = WesalDimens.MaxContentWidth)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
@@ -807,7 +836,12 @@ fun CustomFoldersManagerSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    GlassIconContainer(icon = Icons.Rounded.Folder, containerSize = 42.dp, iconSize = 22.dp)
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
                     Text("مجلدات الدردشة المخصصة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
                 TextButton(onClick = { creatingNew = !creatingNew }) {
@@ -829,10 +863,11 @@ fun CustomFoldersManagerSheet(
                     items(FolderIconChoices) { (key, label) ->
                         val selected = newFolderIconKey == key
                         FrostedGlassSurface(
-                            shape = RoundedCornerShape(16.dp),
-                            containerColor = if (selected) glass.sentBubbleStart else glass.surfaceTierInner,
+                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                            containerColor = if (selected) MaterialTheme.colorScheme.primary else glass.surfaceTierInner,
                             elevation = 0.dp,
                             onClick = { newFolderIconKey = key },
+                            modifier = Modifier.defaultMinSize(minHeight = WesalDimens.TouchMin),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -909,9 +944,9 @@ fun CustomFoldersManagerSheet(
                 } else {
                     workingFolders.forEachIndexed { idx, folder ->
                         FrostedGlassSurface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
                             containerColor = glass.glassMedium,
-                            elevation = 2.dp,
+                            elevation = 0.dp,
                         ) {
                             Row(
                                 modifier = Modifier
@@ -919,13 +954,29 @@ fun CustomFoldersManagerSheet(
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                GlassIconContainer(icon = folderIconForKey(folder.iconKey), containerSize = 40.dp, iconSize = 20.dp)
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = folderIconForKey(folder.iconKey),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(folder.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     Text("${folder.chatIds.size} محادثات", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                IconButton(onClick = { workingFolders.removeAt(idx) }) {
+                                IconButton(
+                                    onClick = { workingFolders.removeAt(idx) },
+                                    modifier = Modifier.size(WesalDimens.TouchMin),
+                                ) {
                                     Icon(Icons.Rounded.Delete, contentDescription = "حذف المجلد", tint = MaterialTheme.colorScheme.error)
                                 }
                             }
