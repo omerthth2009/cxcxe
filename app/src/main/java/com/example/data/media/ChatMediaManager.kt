@@ -18,15 +18,11 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import com.example.data.model.Message
 import com.example.data.model.MessageType
-import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 import java.util.UUID
 
@@ -573,6 +569,7 @@ object ChatMediaManager {
         fallbackBase64: String? = null,
         mimeType: String? = null,
         fallbackKind: MediaAttachmentKind = MediaAttachmentKind.IMAGE,
+        storageRepository: SupabaseStorageRepository = SupabaseStorageRepository.getInstance(),
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val ext = extensionForMime(mimeType, fallbackKind)
@@ -583,24 +580,21 @@ object ChatMediaManager {
                 return@runCatching targetFile
             }
 
-            // 1) Try direct download URL first
-            if (!mediaUrl.isNullOrBlank()) {
-                val downloaded = downloadUrlToFile(mediaUrl, targetFile)
-                if (downloaded != null) return@runCatching downloaded
-            }
-
-            // 2) Recover fresh download URL from Firebase Storage path if mediaUrl expired or failed
-            if (!storagePath.isNullOrBlank()) {
-                val freshUrl = runCatching {
-                    FirebaseStorage.getInstance().reference.child(storagePath).downloadUrl.await().toString()
-                }.getOrNull()
-                if (!freshUrl.isNullOrBlank()) {
-                    val downloaded = downloadUrlToFile(freshUrl, targetFile)
-                    if (downloaded != null) return@runCatching downloaded
+            var remoteError: Throwable? = null
+            if (!mediaUrl.isNullOrBlank() || !storagePath.isNullOrBlank()) {
+                val downloadResult = storageRepository.downloadToFile(
+                    storagePath = storagePath,
+                    mediaUrl = mediaUrl,
+                    destFile = targetFile,
+                )
+                val downloaded = downloadResult.getOrNull()
+                if (downloaded != null && downloaded.exists() && downloaded.length() > 0L) {
+                    return@runCatching downloaded
                 }
+                remoteError = downloadResult.exceptionOrNull()
             }
 
-            // 3) Legacy Base64 fallback for historical messages
+            // Legacy Base64 fallback for historical messages only
             if (!fallbackBase64.isNullOrBlank()) {
                 val bytes = Base64.decode(fallbackBase64, Base64.DEFAULT)
                 if (bytes.isNotEmpty()) {
@@ -615,59 +609,22 @@ object ChatMediaManager {
                 }
             }
 
-            throw IllegalStateException("تعذر تحميل الوسائط من التخزين السحابي")
+            throw (remoteError ?: IllegalStateException("تعذر تحميل الوسائط من التخزين السحابي"))
         }
     }
-
-    private fun downloadUrlToFile(urlStr: String, targetFile: File): File? = runCatching {
-        val tmp = File(targetFile.parentFile, "${targetFile.name}.tmp")
-        var conn: HttpURLConnection? = null
-        try {
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000
-                readTimeout = 45_000
-                doInput = true
-            }
-            conn.connect()
-            if (conn.responseCode !in 200..299) {
-                return@runCatching null
-            }
-            conn.inputStream.use { input ->
-                FileOutputStream(tmp).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        output.write(buffer, 0, read)
-                    }
-                    output.flush()
-                }
-            }
-            if (tmp.exists() && tmp.length() > 0L) {
-                if (targetFile.exists()) targetFile.delete()
-                if (!tmp.renameTo(targetFile)) {
-                    tmp.copyTo(targetFile, overwrite = true)
-                    tmp.delete()
-                }
-                targetFile
-            } else {
-                tmp.delete()
-                null
-            }
-        } finally {
-            conn?.disconnect()
-        }
-    }.getOrNull()
 
     suspend fun resolveFreshDownloadUrl(
         mediaUrl: String?,
         storagePath: String?,
+        forceRefresh: Boolean = false,
+        storageRepository: SupabaseStorageRepository = SupabaseStorageRepository.getInstance(),
     ): String? = withContext(Dispatchers.IO) {
-        if (!mediaUrl.isNullOrBlank()) return@withContext mediaUrl
-        if (storagePath.isNullOrBlank()) return@withContext null
-        runCatching {
-            FirebaseStorage.getInstance().reference.child(storagePath).downloadUrl.await().toString()
-        }.getOrNull()
+        if (!forceRefresh && !mediaUrl.isNullOrBlank()) return@withContext mediaUrl
+        val cleanPath = storagePath?.trim()?.takeIf { it.isNotBlank() }
+        if (cleanPath != null) {
+            return@withContext storageRepository.createSignedDownloadUrl(cleanPath, forceRefresh = true).getOrNull()
+        }
+        mediaUrl?.takeIf { it.isNotBlank() }
     }
 
     suspend fun saveChatMediaToGallery(
@@ -935,6 +892,7 @@ object ChatMediaManager {
     suspend fun resolveAndBuildOpenFileIntent(
         context: Context,
         message: Message,
+        storageRepository: SupabaseStorageRepository = SupabaseStorageRepository.getInstance(),
     ): Result<Intent> = withContext(Dispatchers.IO) {
         runCatching {
             val cacheDir = File(context.cacheDir, "media_cache").apply { mkdirs() }
@@ -955,16 +913,15 @@ object ChatMediaManager {
 
             if (!cacheFile.exists() || cacheFile.length() <= 0L) {
                 var resolved = false
-                if (!message.mediaUrl.isNullOrBlank()) {
-                    resolved = downloadUrlToFile(message.mediaUrl, cacheFile) != null
-                }
-                if (!resolved && !message.storagePath.isNullOrBlank()) {
-                    val freshUrl = runCatching {
-                        FirebaseStorage.getInstance().reference.child(message.storagePath).downloadUrl.await().toString()
-                    }.getOrNull()
-                    if (!freshUrl.isNullOrBlank()) {
-                        resolved = downloadUrlToFile(freshUrl, cacheFile) != null
-                    }
+                var remoteError: Throwable? = null
+                if (!message.mediaUrl.isNullOrBlank() || !message.storagePath.isNullOrBlank()) {
+                    val downloadResult = storageRepository.downloadToFile(
+                        storagePath = message.storagePath,
+                        mediaUrl = message.mediaUrl,
+                        destFile = cacheFile,
+                    )
+                    resolved = downloadResult.isSuccess && cacheFile.exists() && cacheFile.length() > 0L
+                    remoteError = downloadResult.exceptionOrNull()
                 }
                 if (!resolved && !message.mediaBase64.isNullOrBlank()) {
                     val bytes = Base64.decode(message.mediaBase64, Base64.DEFAULT)
@@ -974,7 +931,7 @@ object ChatMediaManager {
                     }
                 }
                 if (!resolved || !cacheFile.exists() || cacheFile.length() <= 0L) {
-                    throw IllegalStateException("تعذر تنزيل أو فتح المستند")
+                    throw (remoteError ?: IllegalStateException("تعذر تنزيل أو فتح المستند"))
                 }
             }
 

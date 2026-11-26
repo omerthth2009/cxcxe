@@ -262,15 +262,13 @@ fun VideoMessageContent(
             contentAlignment = Alignment.Center,
         ) {
             when {
-                thumbUrl != null -> {
-                    SubcomposeAsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(thumbUrl)
-                            .size(720)
-                            .crossfade(true)
-                            .build(),
+                thumbUrl != null || !message.thumbnailStoragePath.isNullOrBlank() -> {
+                    SupabaseStorageAsyncImage(
+                        mediaUrl = thumbUrl,
+                        storagePath = message.thumbnailStoragePath,
                         contentDescription = "معاينة الفيديو",
                         contentScale = ContentScale.Crop,
+                        sizePx = 720,
                         modifier = Modifier.fillMaxSize(),
                         loading = {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

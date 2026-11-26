@@ -1,0 +1,4 @@
+project_id = "fdljfaohfwlqdcroxpen"
+
+[functions.media-gate]
+verify_jwt = false

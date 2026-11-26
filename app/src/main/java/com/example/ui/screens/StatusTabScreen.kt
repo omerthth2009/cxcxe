@@ -53,12 +53,14 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -70,6 +72,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -127,6 +130,7 @@ import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.QuickReactionEmojis
 import com.example.ui.components.SegmentedStatusRing
+import com.example.ui.components.SupabaseStorageAsyncImage
 import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalSectionTopBar
@@ -189,7 +193,7 @@ fun StatusTabScreen(
 
     LaunchedEffect(addPhotoTrigger) {
         if (addPhotoTrigger > 0) {
-            showTextStatusComposer = true
+            showCreatePickerSheet = true
         }
     }
 
@@ -343,7 +347,7 @@ fun StatusTabScreen(
                                                 activeViewerPool = listOf(myGroup)
                                                 activeViewerGroupIndex = 0
                                             } else {
-                                                showTextStatusComposer = true
+                                                showCreatePickerSheet = true
                                             }
                                         }
                                         .padding(vertical = 4.dp)
@@ -374,7 +378,7 @@ fun StatusTabScreen(
                                                     )
                                                 )
                                                 .border(2.dp, glass.canvasBase, CircleShape)
-                                                .clickable { showTextStatusComposer = true },
+                                                .clickable { showCreatePickerSheet = true },
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
@@ -518,7 +522,7 @@ fun StatusTabScreen(
                                             color = MaterialTheme.colorScheme.onSurface,
                                         )
                                         Text(
-                                            text = "اكتب حالة نصية تختفي تلقائياً بعد ٢٤ ساعة",
+                                            text = "شارك صورة أو فيديو أو حالة نصية تختفي تلقائياً بعد ٢٤ ساعة",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -526,17 +530,17 @@ fun StatusTabScreen(
                                     Surface(
                                         shape = CircleShape,
                                         color = MaterialTheme.colorScheme.primary,
-                                        onClick = { showTextStatusComposer = true },
+                                        onClick = { showCreatePickerSheet = true },
                                         modifier = Modifier
                                             .size(48.dp)
                                             .testTag("share_text_moment_button"),
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Edit,
-                                                contentDescription = "إضافة حالة نصية",
+                                                imageVector = Icons.Rounded.Add,
+                                                contentDescription = "إضافة حالة",
                                                 tint = MaterialTheme.colorScheme.onPrimary,
-                                                modifier = Modifier.size(20.dp),
+                                                modifier = Modifier.size(22.dp),
                                             )
                                         }
                                     }
@@ -598,9 +602,9 @@ fun StatusTabScreen(
                                     } else {
                                         "جرّب التبديل إلى تبويب الكل أو أضف حالة جديدة"
                                     },
-                                    actionLabel = if (selectedUpdatesFilter == UpdatesFilter.ALL) "أضف حالة نصية" else null,
-                                    actionIcon = Icons.Rounded.Edit,
-                                    onActionClick = { showTextStatusComposer = true },
+                                    actionLabel = if (selectedUpdatesFilter == UpdatesFilter.ALL) "إضافة حالة" else null,
+                                    actionIcon = Icons.Rounded.Add,
+                                    onActionClick = { showCreatePickerSheet = true },
                                 )
                             }
                         }
@@ -894,8 +898,8 @@ fun StatusTabScreen(
         }
     }
 
-    // Bottom Sheet: WhatsApp-style Photo / Video Story Creation Options (temporarily unused; preserved for future re-enablement)
-    if (false && showCreatePickerSheet) {
+    // Bottom Sheet: WhatsApp-style Text, Photo, & Video Story Creation Options
+    if (showCreatePickerSheet) {
         ModalBottomSheet(
             onDismissRequest = { showCreatePickerSheet = false },
             containerColor = glass.glassHigh,
@@ -912,11 +916,22 @@ fun StatusTabScreen(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "التقط صورة أو سجّل مقطع فيديو أو اختر من معرض جهازك.",
+                    text = "اكتب حالة نصية، أو التقط صورة أو مقطع فيديو، أو اختر من معرض جهازك.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
+                CreationOptionRow(
+                    icon = Icons.Rounded.TextFields,
+                    title = "حالة نصية",
+                    subtitle = "كتابة نص بخلفية متدرجة وألوان مخصصة",
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = {
+                        showCreatePickerSheet = false
+                        showTextStatusComposer = true
+                    },
+                    modifier = Modifier.testTag("create_text_story_option"),
+                )
                 CreationOptionRow(
                     icon = Icons.Rounded.CameraAlt,
                     title = "التقاط صورة",
@@ -975,7 +990,7 @@ fun StatusTabScreen(
                     Text("إدارة حالاتي", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     TextButton(onClick = {
                         showMyStoriesManageSheet = false
-                        showTextStatusComposer = true
+                        showCreatePickerSheet = true
                     }) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -1023,9 +1038,10 @@ fun StatusTabScreen(
                                 ) {
                                     if (st.resolvedType() == StatusType.TEXT) {
                                         Icon(Icons.Rounded.TextFields, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-                                    } else if (st.resolvedType() == StatusType.IMAGE && !st.mediaUrl.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = st.mediaUrl,
+                                    } else if (st.resolvedType() == StatusType.IMAGE && (!st.mediaUrl.isNullOrBlank() || !st.storagePath.isNullOrBlank())) {
+                                        SupabaseStorageAsyncImage(
+                                            mediaUrl = st.mediaUrl,
+                                            storagePath = st.storagePath,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
@@ -1239,10 +1255,11 @@ fun StatusTabScreen(
     }
 
     val vidStory = fullscreenVideoStory
-    if (vidStory != null && (!vidStory.mediaUrl.isNullOrBlank() || !vidStory.mediaBase64.isNullOrBlank())) {
+    if (vidStory != null && (!vidStory.mediaUrl.isNullOrBlank() || !vidStory.storagePath.isNullOrBlank() || !vidStory.mediaBase64.isNullOrBlank())) {
         FullscreenVideoPlayerDialog(
             videoBase64 = vidStory.mediaBase64.orEmpty(),
             videoUrl = vidStory.mediaUrl,
+            storagePath = vidStory.storagePath,
             cacheKey = "story_${vidStory.id}",
             caption = vidStory.caption.orEmpty(),
             onDismiss = { fullscreenVideoStory = null },
@@ -1334,9 +1351,10 @@ private fun VisualStoryPreviewCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-            } else if (!isVideo && !latest?.mediaUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = latest?.mediaUrl,
+            } else if (!isVideo && (!latest?.mediaUrl.isNullOrBlank() || !latest?.storagePath.isNullOrBlank())) {
+                SupabaseStorageAsyncImage(
+                    mediaUrl = latest?.mediaUrl,
+                    storagePath = latest?.storagePath,
                     contentDescription = group.authorName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -1669,9 +1687,10 @@ fun StatusStoryViewerDialog(
                         }
                     }
                     StatusType.IMAGE -> {
-                        if (!currentStatus.mediaUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = currentStatus.mediaUrl,
+                        if (!currentStatus.mediaUrl.isNullOrBlank() || !currentStatus.storagePath.isNullOrBlank()) {
+                            SupabaseStorageAsyncImage(
+                                mediaUrl = currentStatus.mediaUrl,
+                                storagePath = currentStatus.storagePath,
                                 contentDescription = "صورة القصة",
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize(),
@@ -1692,13 +1711,26 @@ fun StatusStoryViewerDialog(
                     }
                     StatusType.VIDEO -> {
                         var tempVideoFile by remember(currentStatus.id) { mutableStateOf<File?>(null) }
-                        LaunchedEffect(currentStatus.id, currentStatus.mediaUrl, currentStatus.mediaBase64) {
+                        var isLoadingVideo by remember(currentStatus.id) { mutableStateOf(false) }
+                        var videoLoadError by remember(currentStatus.id) { mutableStateOf<String?>(null) }
+                        var videoRetryCounter by remember(currentStatus.id) { mutableIntStateOf(0) }
+                        LaunchedEffect(
+                            currentStatus.id,
+                            currentStatus.mediaUrl,
+                            currentStatus.storagePath,
+                            currentStatus.mediaBase64,
+                            videoRetryCounter,
+                        ) {
                             val url = currentStatus.mediaUrl
+                            val path = currentStatus.storagePath
                             val b64 = currentStatus.mediaBase64
-                            tempVideoFile = when {
-                                !url.isNullOrBlank() -> MediaCompressor.downloadRemoteMediaToCacheFile(
+                            isLoadingVideo = true
+                            videoLoadError = null
+                            val resolved = when {
+                                !url.isNullOrBlank() || !path.isNullOrBlank() -> MediaCompressor.downloadRemoteMediaToCacheFile(
                                     context = context,
                                     mediaUrl = url,
+                                    storagePath = path,
                                     cacheKey = "story_${currentStatus.id}",
                                     extension = "mp4",
                                 )
@@ -1708,6 +1740,11 @@ fun StatusStoryViewerDialog(
                                     cacheKey = "story_${currentStatus.id}",
                                 )
                                 else -> null
+                            }
+                            tempVideoFile = resolved
+                            isLoadingVideo = false
+                            if (resolved == null) {
+                                videoLoadError = "تعذر تحميل فيديو القصة"
                             }
                         }
 
@@ -1733,13 +1770,40 @@ fun StatusStoryViewerDialog(
                                     },
                                     modifier = Modifier.fillMaxSize(),
                                 )
-                            } else if (thumb != null) {
-                                Image(
-                                    bitmap = thumb.asImageBitmap(),
-                                    contentDescription = "فيديو القصة",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
+                            } else {
+                                if (thumb != null) {
+                                    Image(
+                                        bitmap = thumb.asImageBitmap(),
+                                        contentDescription = "فيديو القصة",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                if (isLoadingVideo) {
+                                    CircularProgressIndicator(color = Color.White)
+                                } else if (videoLoadError != null) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier
+                                            .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                                    ) {
+                                        Text(
+                                            text = videoLoadError ?: "تعذر تحميل فيديو القصة",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                        OutlinedButton(
+                                            onClick = { videoRetryCounter++ },
+                                            modifier = Modifier.testTag("story_video_retry_button"),
+                                        ) {
+                                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White)
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("إعادة المحاولة", color = Color.White)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

@@ -23,13 +23,10 @@ import android.util.LruCache
 import androidx.core.content.FileProvider
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
-import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.URL
 import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.min
@@ -895,42 +892,40 @@ object MediaCompressor {
 
     suspend fun downloadRemoteMediaToCacheFile(
         context: Context,
-        mediaUrl: String,
+        mediaUrl: String?,
         cacheKey: String,
         extension: String,
+        storagePath: String? = null,
+        storageRepository: SupabaseStorageRepository = SupabaseStorageRepository.getInstance(),
     ): File? = withContext(Dispatchers.IO) {
-        if (mediaUrl.isBlank()) return@withContext null
+        val cleanUrl = mediaUrl?.trim().orEmpty()
+        if (cleanUrl.isBlank() && storagePath.isNullOrBlank()) return@withContext null
         val dir = File(context.cacheDir, "media_cache").apply { mkdirs() }
-        val safeKey = cacheKey.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "${mediaUrl.hashCode()}" }
+        val keySeed = cleanUrl.ifBlank { storagePath.orEmpty() }
+        val safeKey = cacheKey.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "${keySeed.hashCode()}" }
         val ext = extension.trimStart('.').ifBlank { "bin" }
         val dest = File(dir, "$safeKey.$ext")
         if (dest.exists() && dest.length() > 0L) return@withContext dest
 
-        runCatching {
-            val tmp = File(dir, "$safeKey.$ext.tmp")
-            if (mediaUrl.contains("firebasestorage.googleapis.com") || mediaUrl.startsWith("gs://")) {
-                FirebaseStorage.getInstance().getReferenceFromUrl(mediaUrl).getFile(tmp).await()
-            } else {
-                URL(mediaUrl).openStream().use { input ->
-                    tmp.outputStream().use { out -> input.copyTo(out) }
-                }
-            }
-            if (tmp.exists() && tmp.length() > 0L) {
-                if (dest.exists()) dest.delete()
-                tmp.renameTo(dest)
-                dest
-            } else {
-                tmp.delete()
-                null
-            }
-        }.getOrNull()
+        storageRepository.downloadToFile(
+            storagePath = storagePath,
+            mediaUrl = cleanUrl.takeIf { it.isNotBlank() },
+            destFile = dest,
+        ).getOrNull()
     }
 
     private suspend fun resolveStatusMediaBytes(context: Context, status: StatusItem): ByteArray? {
         val mediaUrl = status.mediaUrl?.takeIf { it.isNotBlank() }
-        if (mediaUrl != null) {
+        val storagePath = status.storagePath?.takeIf { it.isNotBlank() }
+        if (mediaUrl != null || storagePath != null) {
             val ext = if (status.resolvedType() == StatusType.VIDEO) "mp4" else "jpg"
-            val file = downloadRemoteMediaToCacheFile(context, mediaUrl, "story_${status.id}", ext)
+            val file = downloadRemoteMediaToCacheFile(
+                context = context,
+                mediaUrl = mediaUrl.orEmpty(),
+                cacheKey = "story_${status.id}",
+                extension = ext,
+                storagePath = storagePath,
+            )
             if (file != null && file.exists() && file.length() > 0L) {
                 return runCatching { file.readBytes() }.getOrNull()
             }

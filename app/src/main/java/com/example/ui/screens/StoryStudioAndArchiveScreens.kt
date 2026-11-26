@@ -148,6 +148,7 @@ import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.FullscreenVideoPlayerDialog
 import com.example.ui.components.GlassGradientButton
+import com.example.ui.components.SupabaseStorageAsyncImage
 import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatDurationMillis
@@ -177,6 +178,7 @@ fun StoryStudioDialog(
     val profile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
     val isUploadingStory by viewModel.isUploadingStory.collectAsStateWithLifecycle()
     val storyUploadProgress by viewModel.storyUploadProgress.collectAsStateWithLifecycle()
+    val storyUploadError by viewModel.storyUploadError.collectAsStateWithLifecycle()
 
     var videoMode by remember(initialEntry) {
         mutableStateOf(initialEntry == StoryStudioEntry.CAMERA_VIDEO)
@@ -206,6 +208,7 @@ fun StoryStudioDialog(
     var showPrivacyPickerSheet by remember { mutableStateOf(false) }
 
     val loadPickedMedia: (Uri) -> Unit = { uri ->
+        viewModel.clearStoryUploadError()
         scope.launch {
             isProcessing = true
             val mime = context.contentResolver.getType(uri).orEmpty()
@@ -253,7 +256,11 @@ fun StoryStudioDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (isUploadingStory) viewModel.cancelStoryUpload()
+            viewModel.clearStoryUploadError()
+            onDismiss()
+        },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Box(
@@ -719,12 +726,50 @@ fun StoryStudioDialog(
                                     progress = { storyUploadProgress.coerceIn(0f, 1f) },
                                     modifier = Modifier.width(180.dp),
                                 )
+                                OutlinedButton(
+                                    onClick = { viewModel.cancelStoryUpload() },
+                                    modifier = Modifier.testTag("cancel_story_upload_button"),
+                                ) {
+                                    Text("إلغاء الرفع", color = Color.White)
+                                }
                             } else {
                                 Text(
                                     text = "جاري تجهيز الوسائط…",
                                     color = Color.White,
                                     style = MaterialTheme.typography.labelLarge,
                                 )
+                            }
+                        }
+                    }
+                }
+            } else if (!storyUploadError.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 16.dp, vertical = 68.dp),
+                ) {
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(18.dp),
+                        containerColor = Color(0xFF3A1318).copy(alpha = 0.94f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("story_upload_error_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = storyUploadError.orEmpty(),
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { viewModel.clearStoryUploadError() }) {
+                                Text("إغلاق", color = Color.White)
                             }
                         }
                     }
@@ -1324,9 +1369,10 @@ fun StoryArchiveScreen(
                                                     Icon(Icons.Rounded.TextFields, contentDescription = "حالة نصية", tint = Color.White, modifier = Modifier.size(26.dp))
                                                 }
                                                 StatusType.IMAGE -> {
-                                                    if (!story.mediaUrl.isNullOrBlank()) {
-                                                        AsyncImage(
-                                                            model = story.mediaUrl,
+                                                    if (!story.mediaUrl.isNullOrBlank() || !story.storagePath.isNullOrBlank()) {
+                                                        SupabaseStorageAsyncImage(
+                                                            mediaUrl = story.mediaUrl,
+                                                            storagePath = story.storagePath,
                                                             contentDescription = "صورة القصة",
                                                             contentScale = ContentScale.Crop,
                                                             modifier = Modifier.fillMaxSize(),
@@ -1599,9 +1645,10 @@ fun StoryArchiveScreen(
                         textAlign = TextAlign.Center,
                         lineHeight = 36.sp,
                     )
-                } else if (!imgStory.mediaUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = imgStory.mediaUrl,
+                } else if (!imgStory.mediaUrl.isNullOrBlank() || !imgStory.storagePath.isNullOrBlank()) {
+                    SupabaseStorageAsyncImage(
+                        mediaUrl = imgStory.mediaUrl,
+                        storagePath = imgStory.storagePath,
                         contentDescription = "صورة القصة",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
@@ -1617,10 +1664,11 @@ fun StoryArchiveScreen(
     }
 
     val videoStory = playingVideoStory
-    if (videoStory != null && (!videoStory.mediaUrl.isNullOrBlank() || !videoStory.mediaBase64.isNullOrBlank())) {
+    if (videoStory != null && (!videoStory.mediaUrl.isNullOrBlank() || !videoStory.storagePath.isNullOrBlank() || !videoStory.mediaBase64.isNullOrBlank())) {
         FullscreenVideoPlayerDialog(
             videoBase64 = videoStory.mediaBase64.orEmpty(),
             videoUrl = videoStory.mediaUrl,
+            storagePath = videoStory.storagePath,
             cacheKey = "story_${videoStory.id}",
             caption = videoStory.caption.orEmpty(),
             onDismiss = { playingVideoStory = null },

@@ -1,0 +1,458 @@
+// Supabase Edge Function: media-gate
+// Verifies Firebase Auth ID tokens (RS256 via Google JWKS) and enforces Cloud Firestore
+// conversation participant / status audience authorization before minting short-lived
+// Supabase Storage signed upload/download URLs or deleting objects.
+//
+// Deployed on Supabase Free plan; SUPABASE_SERVICE_ROLE_KEY remains strictly server-side.
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { createRemoteJWKSet, jwtVerify } from "https://esm.sh/jose@5.9.6";
+
+const FIREBASE_PROJECT_ID =
+  Deno.env.get("FIREBASE_PROJECT_ID") ?? "gen-lang-client-0353427623";
+const FIRESTORE_DATABASE_ID =
+  Deno.env.get("FIRESTORE_DATABASE_ID") ??
+  "ai-studio-android-cxcxe-ca154abc-c439-4f41-87dc-427ca074b010";
+
+const FIREBASE_JWKS = createRemoteJWKSet(
+  new URL(
+    "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com",
+  ),
+);
+
+const MAX_VOICE_BYTES = 10 * 1024 * 1024;
+const MAX_VOICE_DURATION_MS = 120_000;
+const MAX_CHAT_MEDIA_BYTES = 30 * 1024 * 1024;
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
+const SIGNED_DOWNLOAD_TTL_SECONDS = 3600; // 1 hour
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type, x-firebase-auth",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+type GateAction = "sign-upload" | "sign-download" | "delete";
+
+interface GateRequest {
+  action?: GateAction;
+  storagePath?: string;
+  contentType?: string;
+  fileSizeBytes?: number;
+  durationMs?: number;
+}
+
+type PathTarget =
+  | { kind: "voice"; bucket: "wesal-voice"; chatId: string; messageId: string }
+  | { kind: "chat_media"; bucket: "wesal-chat-media"; chatId: string; messageId: string }
+  | { kind: "chat_file"; bucket: "wesal-chat-media"; chatId: string; ownerUid: string }
+  | { kind: "status"; bucket: "wesal-statuses"; ownerUid: string; statusId: string }
+  | { kind: "avatar"; bucket: "wesal-avatars"; ownerUid: string };
+
+function jsonResponse(body: Record<string, unknown>, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      ...CORS_HEADERS,
+      "Content-Type": "application/json; charset=utf-8",
+    },
+  });
+}
+
+function isValidId(id: string): boolean {
+  return /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+}
+
+function parseStoragePath(rawPath: string): { cleanPath: string; target: PathTarget } | null {
+  const clean = rawPath.trim().replace(/^\/+/, "");
+  if (!clean || clean.length > 300 || clean.includes("..") || clean.includes("\\") || clean.includes("?") || clean.includes("#")) {
+    return null;
+  }
+  const parts = clean.split("/");
+  if (parts.some((p) => !p || p === "." || p === "..")) {
+    return null;
+  }
+
+  // voice_messages/{chatId}/{messageId}.m4a
+  if (parts.length === 3 && parts[0] === "voice_messages" && isValidId(parts[1]) && parts[2].endsWith(".m4a")) {
+    const messageId = parts[2].slice(0, -4);
+    if (!isValidId(messageId)) return null;
+    return {
+      cleanPath: clean,
+      target: { kind: "voice", bucket: "wesal-voice", chatId: parts[1], messageId },
+    };
+  }
+
+  // chat_media/{chatId}/{messageId}/{fileName}
+  if (parts.length === 4 && parts[0] === "chat_media" && isValidId(parts[1]) && isValidId(parts[2])) {
+    return {
+      cleanPath: clean,
+      target: { kind: "chat_media", bucket: "wesal-chat-media", chatId: parts[1], messageId: parts[2] },
+    };
+  }
+
+  // chats/{chatId}/{ownerUid}/{fileName}
+  if (parts.length === 4 && parts[0] === "chats" && isValidId(parts[1]) && isValidId(parts[2])) {
+    return {
+      cleanPath: clean,
+      target: { kind: "chat_file", bucket: "wesal-chat-media", chatId: parts[1], ownerUid: parts[2] },
+    };
+  }
+
+  // statuses/{ownerUid}/items/{statusId}.{ext}
+  if (parts.length === 4 && parts[0] === "statuses" && isValidId(parts[1]) && parts[2] === "items") {
+    const dotIdx = parts[3].lastIndexOf(".");
+    if (dotIdx <= 0) return null;
+    const statusId = parts[3].slice(0, dotIdx);
+    const ext = parts[3].slice(dotIdx + 1).toLowerCase();
+    if (!isValidId(statusId) || !["jpg", "jpeg", "png", "webp", "heic", "heif", "mp4", "mov", "m4v", "3gp", "mkv", "webm"].includes(ext)) {
+      return null;
+    }
+    return {
+      cleanPath: clean,
+      target: { kind: "status", bucket: "wesal-statuses", ownerUid: parts[1], statusId },
+    };
+  }
+
+  // avatars/{ownerUid}/{fileName}
+  if (parts.length === 3 && parts[0] === "avatars" && isValidId(parts[1])) {
+    return {
+      cleanPath: clean,
+      target: { kind: "avatar", bucket: "wesal-avatars", ownerUid: parts[1] },
+    };
+  }
+
+  return null;
+}
+
+async function verifyFirebaseToken(req: Request): Promise<{ uid: string; token: string } | null> {
+  const xFirebase = req.headers.get("x-firebase-auth")?.trim();
+  const authHeader = req.headers.get("authorization")?.trim();
+  const raw = xFirebase || authHeader || "";
+  const token = raw.toLowerCase().startsWith("bearer ") ? raw.slice(7).trim() : raw;
+  if (!token) return null;
+
+  try {
+    const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
+      issuer: `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`,
+      audience: FIREBASE_PROJECT_ID,
+      algorithms: ["RS256"],
+    });
+    const uid = typeof payload.sub === "string" ? payload.sub : "";
+    if (!isValidId(uid)) return null;
+    return { uid, token };
+  } catch (_err) {
+    return null;
+  }
+}
+
+interface FirestoreDocument {
+  fields?: Record<string, FirestoreValue>;
+}
+
+interface FirestoreValue {
+  stringValue?: string;
+  booleanValue?: boolean;
+  integerValue?: string;
+  doubleValue?: number;
+  arrayValue?: { values?: FirestoreValue[] };
+  mapValue?: { fields?: Record<string, FirestoreValue> };
+}
+
+function getStringArray(fields: Record<string, FirestoreValue> | undefined, key: string): string[] {
+  const values = fields?.[key]?.arrayValue?.values ?? [];
+  return values.map((v) => v.stringValue ?? "").filter((v) => v.length > 0);
+}
+
+function getString(fields: Record<string, FirestoreValue> | undefined, key: string): string {
+  return fields?.[key]?.stringValue ?? "";
+}
+
+function getBoolean(fields: Record<string, FirestoreValue> | undefined, key: string, defaultVal = false): boolean {
+  const v = fields?.[key]?.booleanValue;
+  return typeof v === "boolean" ? v : defaultVal;
+}
+
+async function fetchFirestoreDocument(
+  docPath: string,
+  firebaseIdToken: string,
+): Promise<{ status: number; doc: FirestoreDocument | null }> {
+  const url =
+    `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}` +
+    `/databases/${FIRESTORE_DATABASE_ID}/documents/${docPath}`;
+  const resp = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${firebaseIdToken}`,
+    },
+  });
+  if (!resp.ok) {
+    return { status: resp.status, doc: null };
+  }
+  const doc = (await resp.json()) as FirestoreDocument;
+  return { status: 200, doc };
+}
+
+async function authorizeRequest(
+  action: GateAction,
+  target: PathTarget,
+  uid: string,
+  firebaseToken: string,
+  reqBody: GateRequest,
+): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  const sizeBytes = Number(reqBody.fileSizeBytes ?? 0);
+  const contentType = (reqBody.contentType ?? "").toLowerCase();
+
+  if (target.kind === "voice" || target.kind === "chat_media" || target.kind === "chat_file") {
+    const chatRes = await fetchFirestoreDocument(`chats/${target.chatId}`, firebaseToken);
+    if (chatRes.status === 401 || chatRes.status === 403 || chatRes.status === 404 || !chatRes.doc?.fields) {
+      return { ok: false, status: 403, message: "Not authorized to access this conversation" };
+    }
+    const fields = chatRes.doc.fields;
+    const chatType = getString(fields, "type");
+    const isPublicChannel = chatType === "CHANNEL" && getBoolean(fields, "publicChannel", false);
+    const participantIds = getStringArray(fields, "participantIds");
+    if (!participantIds.includes(uid) && !(action === "sign-download" && isPublicChannel)) {
+      return { ok: false, status: 403, message: "Caller is not a conversation participant" };
+    }
+
+    if (action === "sign-upload") {
+      const adminIds = getStringArray(fields, "adminIds");
+      if (chatType === "CHANNEL" && !adminIds.includes(uid)) {
+        return { ok: false, status: 403, message: "Only channel admins can post media" };
+      }
+      if (chatType === "GROUP") {
+        const permFields = fields.memberPermissions?.mapValue?.fields;
+        const canMembersSend = getBoolean(permFields, "sendMessages", true);
+        if (!canMembersSend && !adminIds.includes(uid)) {
+          return { ok: false, status: 403, message: "Only admins can send media in this group" };
+        }
+      }
+
+      if (target.kind === "chat_file" && target.ownerUid !== uid) {
+        return { ok: false, status: 403, message: "Cannot upload into another user's folder" };
+      }
+
+      if (target.kind === "voice") {
+        if (!Number.isFinite(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_VOICE_BYTES) {
+          return { ok: false, status: 400, message: "Voice note exceeds 10 MB limit" };
+        }
+        if (contentType && !contentType.startsWith("audio/")) {
+          return { ok: false, status: 400, message: "Invalid audio MIME type" };
+        }
+        if (reqBody.durationMs !== undefined && Number(reqBody.durationMs) > MAX_VOICE_DURATION_MS) {
+          return { ok: false, status: 400, message: "Voice note exceeds 2-minute limit" };
+        }
+      } else {
+        if (!Number.isFinite(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_CHAT_MEDIA_BYTES) {
+          return { ok: false, status: 400, message: "Media exceeds 30 MB limit" };
+        }
+      }
+      return { ok: true };
+    }
+
+    if (action === "delete") {
+      if (target.kind === "chat_file") {
+        return target.ownerUid === uid
+          ? { ok: true }
+          : { ok: false, status: 403, message: "Only the uploader can delete this file" };
+      }
+      const msgRes = await fetchFirestoreDocument(
+        `chats/${target.chatId}/messages/${target.messageId}`,
+        firebaseToken,
+      );
+      if (msgRes.status === 404) {
+        // Pre-commit outbox upload cancelled before message creation; verify outbox item belongs to caller
+        const outboxRes = await fetchFirestoreDocument(
+          `users/${uid}/outboxMessages/${target.messageId}`,
+          firebaseToken,
+        );
+        if (outboxRes.status === 200) {
+          return { ok: true };
+        }
+        return { ok: false, status: 403, message: "Only the sender can delete uncommitted media" };
+      }
+      const senderId = getString(msgRes.doc?.fields, "senderId");
+      if (senderId !== uid) {
+        return { ok: false, status: 403, message: "Only the message sender can delete this media" };
+      }
+      return { ok: true };
+    }
+
+    return { ok: true };
+  }
+
+  if (target.kind === "status") {
+    if (action === "sign-upload" || action === "delete") {
+      if (target.ownerUid !== uid) {
+        return { ok: false, status: 403, message: "Cannot modify another user's status media" };
+      }
+      if (action === "sign-upload") {
+        if (!Number.isFinite(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_CHAT_MEDIA_BYTES) {
+          return { ok: false, status: 400, message: "Status media exceeds 30 MB limit" };
+        }
+        if (contentType && !contentType.startsWith("image/") && !contentType.startsWith("video/")) {
+          return { ok: false, status: 400, message: "Unsupported status media MIME type" };
+        }
+      }
+      return { ok: true };
+    }
+
+    // sign-download for status: owner OR authorized viewer verified via Firestore rules
+    if (target.ownerUid === uid) {
+      return { ok: true };
+    }
+    const statusRes = await fetchFirestoreDocument(`statuses/${target.statusId}`, firebaseToken);
+    if (statusRes.status !== 200 || !statusRes.doc?.fields) {
+      return { ok: false, status: 403, message: "Not authorized to view this status" };
+    }
+    const sFields = statusRes.doc.fields;
+    const isActive = getBoolean(sFields, "active", false);
+    const isArchived = getBoolean(sFields, "archived", false);
+    const excluded = getStringArray(sFields, "excludedViewerIds");
+    if (!isActive || isArchived || excluded.includes(uid)) {
+      return { ok: false, status: 403, message: "Status is unavailable" };
+    }
+    return { ok: true };
+  }
+
+  // Avatar
+  if (action === "sign-upload" || action === "delete") {
+    if (target.ownerUid !== uid) {
+      return { ok: false, status: 403, message: "Cannot modify another user's avatar" };
+    }
+    if (action === "sign-upload") {
+      if (!Number.isFinite(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_AVATAR_BYTES) {
+        return { ok: false, status: 400, message: "Avatar exceeds 5 MB limit" };
+      }
+      if (contentType && !contentType.startsWith("image/")) {
+        return { ok: false, status: 400, message: "Avatar must be an image" };
+      }
+    }
+    return { ok: true };
+  }
+
+  return { ok: true };
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: CORS_HEADERS });
+  }
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed" }, 405);
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !serviceRoleKey) {
+    return jsonResponse({ error: "Server Supabase configuration missing" }, 500);
+  }
+
+  const verified = await verifyFirebaseToken(req);
+  if (!verified) {
+    return jsonResponse({ error: "Invalid or expired Firebase ID token" }, 401);
+  }
+
+  let body: GateRequest;
+  try {
+    body = (await req.json()) as GateRequest;
+  } catch (_err) {
+    return jsonResponse({ error: "Invalid JSON body" }, 400);
+  }
+
+  const action = body.action;
+  if (action !== "sign-upload" && action !== "sign-download" && action !== "delete") {
+    return jsonResponse({ error: "Unsupported action" }, 400);
+  }
+
+  const parsed = parseStoragePath(body.storagePath ?? "");
+  if (!parsed) {
+    return jsonResponse({ error: "Invalid storagePath format" }, 400);
+  }
+
+  const authz = await authorizeRequest(
+    action,
+    parsed.target,
+    verified.uid,
+    verified.token,
+    body,
+  );
+  if (!authz.ok) {
+    return jsonResponse({ error: authz.message }, authz.status);
+  }
+
+  const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const bucket = parsed.target.bucket;
+
+  if (action === "sign-upload") {
+    const { data, error } = await supabaseAdmin.storage
+      .from(bucket)
+      .createSignedUploadUrl(parsed.cleanPath, { upsert: true });
+
+    if (error || !data?.signedUrl) {
+      const msg = error?.message ?? "Failed to mint signed upload URL";
+      const status = msg.toLowerCase().includes("bucket") && msg.toLowerCase().includes("not found") ? 400 : 500;
+      return jsonResponse({ error: msg }, status);
+    }
+
+    let publicUrl: string | null = null;
+    if (bucket === "wesal-avatars") {
+      publicUrl = supabaseAdmin.storage
+        .from(bucket)
+        .getPublicUrl(parsed.cleanPath).data.publicUrl;
+    }
+
+    return jsonResponse({
+      signedUrl: data.signedUrl,
+      token: data.token,
+      path: data.path ?? parsed.cleanPath,
+      bucket,
+      publicUrl,
+    });
+  }
+
+  if (action === "sign-download") {
+    if (bucket === "wesal-avatars") {
+      const publicUrl = supabaseAdmin.storage
+        .from(bucket)
+        .getPublicUrl(parsed.cleanPath).data.publicUrl;
+      return jsonResponse({
+        signedUrl: publicUrl,
+        path: parsed.cleanPath,
+        bucket,
+        expiresInSeconds: 0,
+      });
+    }
+
+    const { data, error } = await supabaseAdmin.storage
+      .from(bucket)
+      .createSignedUrl(parsed.cleanPath, SIGNED_DOWNLOAD_TTL_SECONDS);
+
+    if (error || !data?.signedUrl) {
+      const status = error?.message?.toLowerCase().includes("not found") ? 404 : 500;
+      return jsonResponse(
+        { error: error?.message ?? "Failed to mint signed download URL" },
+        status,
+      );
+    }
+
+    return jsonResponse({
+      signedUrl: data.signedUrl,
+      path: parsed.cleanPath,
+      bucket,
+      expiresInSeconds: SIGNED_DOWNLOAD_TTL_SECONDS,
+    });
+  }
+
+  // delete
+  const { error } = await supabaseAdmin.storage
+    .from(bucket)
+    .remove([parsed.cleanPath]);
+  if (error) {
+    return jsonResponse({ error: error.message }, 500);
+  }
+  return jsonResponse({ deleted: true, path: parsed.cleanPath, bucket });
+});

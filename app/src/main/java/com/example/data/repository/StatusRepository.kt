@@ -7,11 +7,11 @@ import com.example.data.firestore.FirestoreProvider
 import com.example.data.firestore.OperationType
 import com.example.data.firestore.handleFirestoreError
 import com.example.data.media.MediaCompressor
+import com.example.data.media.SupabaseStorageRepository
 import com.example.data.model.StatusBackgroundPreset
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
 import com.example.data.model.StoryPrivacy
-import com.example.data.work.OutboxRetryClassifier
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -20,8 +20,6 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.snapshots
-import com.google.firebase.storage.FirebaseStorage
-import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -35,7 +33,7 @@ import kotlin.math.abs
 class StatusRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
-    private val storage: FirebaseStorage = FirebaseStorage.getInstance(),
+    private val storageRepository: SupabaseStorageRepository = SupabaseStorageRepository.getInstance(),
 ) {
     constructor(context: Context) : this(
         FirestoreProvider.getInstance(context)
@@ -119,6 +117,7 @@ class StatusRepository(
         allowedViewerIds: List<String> = emptyList(),
         excludedViewerIds: List<String> = emptyList(),
         durationHours: Int = 24,
+        operationId: String? = null,
         onProgress: (Float) -> Unit = {},
     ): Result<Unit> {
         if (!mediaFile.exists() || mediaFile.length() <= 0L) {
@@ -132,43 +131,22 @@ class StatusRepository(
             val ext = if (type == StatusType.VIDEO) "mp4" else "jpg"
             val mime = if (type == StatusType.VIDEO) "video/mp4" else "image/jpeg"
             val storagePath = "statuses/$uid/items/$statusId.$ext"
-            val storageRef = storage.reference.child(storagePath)
-            val metadata = StorageMetadata.Builder()
-                .setContentType(mime)
-                .build()
 
-            var mediaUrl: String? = null
-            var uploadedStoragePath: String? = null
-            var fallbackBase64: String? = null
+            onProgress(0.05f)
+            val uploadResult = storageRepository.uploadFile(
+                storagePath = storagePath,
+                file = mediaFile,
+                contentType = mime,
+                operationId = operationId ?: "status_$statusId",
+                onProgress = { uploaded, total ->
+                    if (total > 0L) {
+                        onProgress((uploaded.toFloat() / total.toFloat()).coerceIn(0.05f, 0.95f))
+                    }
+                },
+            ).getOrThrow()
 
-            if (type == StatusType.IMAGE && OutboxRetryClassifier.isUploadBucketUnavailable()) {
-                fallbackBase64 = MediaCompressor.compressImageFileToBoundedBase64(mediaFile)
-                if (fallbackBase64.isNullOrBlank()) {
-                    throw IllegalStateException("تعذر ضغط الصورة لحفظ الحالة")
-                }
-            } else {
-                try {
-                    val uploadTask = storageRef.putFile(Uri.fromFile(mediaFile), metadata)
-                    uploadTask.addOnProgressListener { snap ->
-                        if (snap.totalByteCount > 0L) {
-                            onProgress((snap.bytesTransferred.toFloat() / snap.totalByteCount.toFloat()).coerceIn(0f, 0.95f))
-                        }
-                    }
-                    uploadTask.await()
-                    mediaUrl = storageRef.downloadUrl.await().toString()
-                    uploadedStoragePath = storagePath
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (storageErr: Exception) {
-                    OutboxRetryClassifier.recordUploadFailure(storageErr)
-                    if (type == StatusType.IMAGE && OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(storageErr)) {
-                        fallbackBase64 = MediaCompressor.compressImageFileToBoundedBase64(mediaFile)
-                    }
-                    if (fallbackBase64.isNullOrBlank()) {
-                        throw storageErr
-                    }
-                }
-            }
+            val mediaUrl = uploadResult.mediaUrl
+            val uploadedStoragePath = uploadResult.storagePath
             onProgress(1f)
 
             val colorIdx = (abs(uid.hashCode()) % 16).toLong()
@@ -191,7 +169,6 @@ class StatusRepository(
                 "caption" to cleanCaption,
                 "mediaUrl" to mediaUrl,
                 "storagePath" to uploadedStoragePath,
-                "mediaBase64" to fallbackBase64,
                 "thumbnailBase64" to thumbnailBase64?.takeIf { it.isNotBlank() },
                 "privacyMode" to privacyMode.name,
                 "audienceUids" to audienceUids,
@@ -214,6 +191,10 @@ class StatusRepository(
             handleFirestoreError(e, OperationType.CREATE, "statuses")
             Result.failure(e)
         }
+    }
+
+    fun cancelStatusUpload(operationId: String) {
+        storageRepository.cancelTransfer(operationId)
     }
 
     suspend fun postTextStatus(
@@ -454,7 +435,7 @@ class StatusRepository(
             val docRef = db.collection("statuses").document(statusId)
             val storagePath = runCatching { docRef.get().await().getString("storagePath") }.getOrNull()
             if (!storagePath.isNullOrBlank()) {
-                runCatching { storage.reference.child(storagePath).delete().await() }
+                runCatching { storageRepository.deleteObject(storagePath) }
             }
             docRef.delete().await()
             Result.success(Unit)

@@ -685,63 +685,66 @@ fun GlassMessageBubble(
                             when (message.resolvedType()) {
                                 MessageType.IMAGE -> {
                                     val bubbleContext = LocalContext.current
-                                    val thumbOrUrl = message.thumbnailUrl?.takeIf { it.isNotBlank() }
-                                        ?: message.mediaUrl?.takeIf { it.isNotBlank() }
-                                    val legacyBmp = remember(thumbOrUrl, message.mediaBase64) {
-                                        if (thumbOrUrl == null) MediaCompressor.decodeBase64ToBitmap(message.mediaBase64) else null
-                                    }
-                                    val ratio = message.resolvedAspectRatio(defaultRatio = 4f / 3f)
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(ratio)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(Color(0xFF0B1220))
-                                            .border(
-                                                1.dp,
-                                                Color.White.copy(alpha = 0.22f),
-                                                RoundedCornerShape(16.dp),
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        when {
-                                            thumbOrUrl != null -> {
-                                                SubcomposeAsyncImage(
-                                                    model = ImageRequest.Builder(bubbleContext)
-                                                        .data(thumbOrUrl)
-                                                        .size(720)
-                                                        .crossfade(true)
-                                                        .build(),
-                                                    contentDescription = "صورة مرسلة",
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                    loading = {
-                                                        Box(
-                                                            modifier = Modifier.fillMaxSize(),
-                                                            contentAlignment = Alignment.Center,
-                                                        ) {
-                                                            CircularProgressIndicator(
-                                                                color = Color.White.copy(alpha = 0.78f),
-                                                                strokeWidth = 2.dp,
-                                                                modifier = Modifier.size(24.dp),
-                                                            )
-                                                        }
-                                                    },
-                                                    error = {
-                                                        Box(
-                                                            modifier = Modifier.fillMaxSize(),
-                                                            contentAlignment = Alignment.Center,
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.BrokenImage,
-                                                                contentDescription = "تعذر تحميل الصورة",
-                                                                tint = Color.White.copy(alpha = 0.7f),
-                                                                modifier = Modifier.size(32.dp),
-                                                            )
-                                                        }
-                                                    },
-                                                )
-                                            }
+                                        val thumbOrUrl = message.thumbnailUrl?.takeIf { it.isNotBlank() }
+                                            ?: message.mediaUrl?.takeIf { it.isNotBlank() }
+                                        val storageForImage = if (!message.thumbnailUrl.isNullOrBlank() && !message.thumbnailStoragePath.isNullOrBlank()) {
+                                            message.thumbnailStoragePath
+                                        } else {
+                                            message.storagePath
+                                        }
+                                        val legacyBmp = remember(thumbOrUrl, message.mediaBase64) {
+                                            if (thumbOrUrl == null) MediaCompressor.decodeBase64ToBitmap(message.mediaBase64) else null
+                                        }
+                                        val ratio = message.resolvedAspectRatio(defaultRatio = 4f / 3f)
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(ratio)
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(Color(0xFF0B1220))
+                                                .border(
+                                                    1.dp,
+                                                    Color.White.copy(alpha = 0.22f),
+                                                    RoundedCornerShape(16.dp),
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            when {
+                                                thumbOrUrl != null || !storageForImage.isNullOrBlank() -> {
+                                                    SupabaseStorageAsyncImage(
+                                                        mediaUrl = thumbOrUrl,
+                                                        storagePath = storageForImage,
+                                                        contentDescription = "صورة مرسلة",
+                                                        contentScale = ContentScale.Crop,
+                                                        sizePx = 720,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        loading = {
+                                                            Box(
+                                                                modifier = Modifier.fillMaxSize(),
+                                                                contentAlignment = Alignment.Center,
+                                                            ) {
+                                                                CircularProgressIndicator(
+                                                                    color = Color.White.copy(alpha = 0.78f),
+                                                                    strokeWidth = 2.dp,
+                                                                    modifier = Modifier.size(24.dp),
+                                                                )
+                                                            }
+                                                        },
+                                                        error = {
+                                                            Box(
+                                                                modifier = Modifier.fillMaxSize(),
+                                                                contentAlignment = Alignment.Center,
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.BrokenImage,
+                                                                    contentDescription = "تعذر تحميل الصورة",
+                                                                    tint = Color.White.copy(alpha = 0.7f),
+                                                                    modifier = Modifier.size(32.dp),
+                                                                )
+                                                            }
+                                                        },
+                                                    )
+                                                }
                                             legacyBmp != null -> {
                                                 Image(
                                                     bitmap = legacyBmp.asImageBitmap(),
@@ -1076,45 +1079,59 @@ fun GlassMessageBubble(
                                     val lat = message.locationLat
                                     val lng = message.locationLng
                                     val locTitle = message.locationLabel?.takeIf { it.isNotBlank() } ?: "موقع مشارَك"
-                                    Surface(
-                                        color = if (isMine) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                                        shape = RoundedCornerShape(16.dp),
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        if (lat != null && lng != null) {
+                                            LocationMapPreviewBox(
+                                                lat = lat,
+                                                lng = lng,
+                                                label = locTitle,
+                                                height = 134.dp,
+                                                modifier = Modifier.testTag("message_location_map_preview_${message.id}"),
+                                            )
+                                        }
+                                        Surface(
+                                            color = if (isMine) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth(),
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(44.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (isMine) Color.White.copy(alpha = 0.24f) else MaterialTheme.colorScheme.primary),
-                                                contentAlignment = Alignment.Center,
+                                            Row(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.LocationOn,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(24.dp),
-                                                )
-                                            }
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = locTitle,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    color = textColor,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                if (lat != null && lng != null) {
-                                                    Text(
-                                                        text = String.format(java.util.Locale.US, "%.4f, %.4f • فتح في الخرائط", lat, lng),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = subTextColor,
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (isMine) Color.White.copy(alpha = 0.24f) else MaterialTheme.colorScheme.primary),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.LocationOn,
+                                                        contentDescription = null,
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(22.dp),
                                                     )
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = locTitle,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        color = textColor,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    if (lat != null && lng != null) {
+                                                        Text(
+                                                            text = String.format(java.util.Locale.US, "%.4f, %.4f • معاينة الخريطة", lat, lng),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = subTextColor,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }

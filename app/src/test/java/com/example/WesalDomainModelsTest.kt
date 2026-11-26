@@ -1,6 +1,10 @@
 package com.example
 
 import com.example.data.backup.BackupPayloadCodec
+import com.example.data.media.SupabaseAccessDeniedException
+import com.example.data.media.SupabaseBadRequestException
+import com.example.data.media.SupabaseConfigurationException
+import com.example.data.media.SupabaseNetworkException
 import com.example.data.model.AvatarFramePreset
 import com.example.data.model.CachedAuthSession
 import com.example.data.model.CallRecord
@@ -350,18 +354,12 @@ class WesalDomainModelsTest {
     }
 
     @Test
-    fun `outboxRetryClassifier detects storage bucket config and auth failures cleanly`() {
-        assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IllegalStateException("Storage bucket not found")))
-        assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IllegalStateException("Firebase Storage HTTP 403 Permission denied")))
-        assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IllegalStateException("The server has terminated the upload session")))
-        assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IllegalStateException("App Check failed")))
-        assertFalse(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(IOException("Connection timed out")))
-
-        OutboxRetryClassifier.resetSessionUploadStateForTest()
-        assertFalse(OutboxRetryClassifier.isUploadBucketUnavailable())
-        OutboxRetryClassifier.recordUploadFailure(IllegalStateException("Object does not exist at location"))
-        assertTrue(OutboxRetryClassifier.isUploadBucketUnavailable())
-        OutboxRetryClassifier.resetSessionUploadStateForTest()
+    fun `outboxRetryClassifier distinguishes transient network errors from Supabase config, auth, and bad-request failures`() {
+        assertFalse(OutboxRetryClassifier.isRetryableFailure(SupabaseConfigurationException("Supabase not configured")))
+        assertFalse(OutboxRetryClassifier.isRetryableFailure(SupabaseAccessDeniedException(403, "Access denied")))
+        assertFalse(OutboxRetryClassifier.isRetryableFailure(SupabaseBadRequestException(413, "Payload too large")))
+        assertTrue(OutboxRetryClassifier.isRetryableFailure(SupabaseNetworkException(503, "Temporary upstream error")))
+        assertTrue(OutboxRetryClassifier.isRetryableFailure(IOException("Connection timed out")))
     }
 
     @Test

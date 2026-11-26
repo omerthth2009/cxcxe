@@ -2465,6 +2465,26 @@ class StatusViewModel(
     private val _storyUploadProgress = MutableStateFlow(0f)
     val storyUploadProgress: StateFlow<Float> = _storyUploadProgress.asStateFlow()
 
+    private val _storyUploadError = MutableStateFlow<String?>(null)
+    val storyUploadError: StateFlow<String?> = _storyUploadError.asStateFlow()
+
+    private var activeStoryUploadJob: kotlinx.coroutines.Job? = null
+    private var activeStoryOperationId: String? = null
+
+    fun clearStoryUploadError() {
+        _storyUploadError.value = null
+    }
+
+    fun cancelStoryUpload() {
+        activeStoryOperationId?.let { statusRepository.cancelStatusUpload(it) }
+        activeStoryUploadJob?.cancel()
+        activeStoryUploadJob = null
+        activeStoryOperationId = null
+        _isUploadingStory.value = false
+        _storyUploadProgress.value = 0f
+        viewModelScope.launch { _events.emit("تم إلغاء نشر القصة") }
+    }
+
     val currentUserProfile: StateFlow<PrivateUser?> = authRepository.observePrivateProfile(currentUserId)
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
@@ -2578,25 +2598,33 @@ class StatusViewModel(
         onDone: () -> Unit,
     ) {
         val myName = currentUserProfile.value?.displayName ?: "مستخدم وصال"
-        viewModelScope.launch {
+        activeStoryUploadJob?.cancel()
+        _storyUploadError.value = null
+        activeStoryUploadJob = viewModelScope.launch {
             _isUploadingStory.value = true
-            statusRepository.postTextStatus(
-                authorName = myName,
-                text = text,
-                backgroundPreset = backgroundPreset,
-                privacyMode = privacyMode,
-                contactIds = currentContactIds(),
-                blockedIds = currentBlockedIds(),
-                allowedViewerIds = allowedViewerIds,
-                excludedViewerIds = excludedViewerIds,
-                durationHours = durationHours,
-            ).onSuccess {
-                _events.emit("تم نشر الحالة النصية بنجاح")
-                onDone()
-            }.onFailure { err ->
-                _events.emit(err.localizedMessage ?: "تعذر نشر الحالة النصية")
+            try {
+                statusRepository.postTextStatus(
+                    authorName = myName,
+                    text = text,
+                    backgroundPreset = backgroundPreset,
+                    privacyMode = privacyMode,
+                    contactIds = currentContactIds(),
+                    blockedIds = currentBlockedIds(),
+                    allowedViewerIds = allowedViewerIds,
+                    excludedViewerIds = excludedViewerIds,
+                    durationHours = durationHours,
+                ).onSuccess {
+                    _events.emit("تم نشر الحالة النصية بنجاح")
+                    onDone()
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "تعذر نشر الحالة النصية"
+                    _storyUploadError.value = msg
+                    _events.emit(msg)
+                }
+            } finally {
+                _isUploadingStory.value = false
+                activeStoryUploadJob = null
             }
-            _isUploadingStory.value = false
         }
     }
 
@@ -2610,29 +2638,43 @@ class StatusViewModel(
         onDone: () -> Unit,
     ) {
         val myName = currentUserProfile.value?.displayName ?: "مستخدم وصال"
-        viewModelScope.launch {
+        activeStoryUploadJob?.cancel()
+        _storyUploadError.value = null
+        val opId = "status_img_${System.currentTimeMillis()}"
+        activeStoryOperationId = opId
+        activeStoryUploadJob = viewModelScope.launch {
             _isUploadingStory.value = true
             _storyUploadProgress.value = 0.05f
-            statusRepository.postStatusFromFile(
-                authorName = myName,
-                type = StatusType.IMAGE,
-                mediaFile = imageFile,
-                caption = caption,
-                privacyMode = privacyMode,
-                contactIds = currentContactIds(),
-                blockedIds = currentBlockedIds(),
-                allowedViewerIds = allowedViewerIds,
-                excludedViewerIds = excludedViewerIds,
-                durationHours = durationHours,
-                onProgress = { p -> _storyUploadProgress.value = p },
-            ).onSuccess {
-                _events.emit("تم نشر القصة المصورة")
-                onDone()
-            }.onFailure { err ->
-                _events.emit(err.localizedMessage ?: "تعذر نشر الصورة")
+            try {
+                statusRepository.postStatusFromFile(
+                    authorName = myName,
+                    type = StatusType.IMAGE,
+                    mediaFile = imageFile,
+                    caption = caption,
+                    privacyMode = privacyMode,
+                    contactIds = currentContactIds(),
+                    blockedIds = currentBlockedIds(),
+                    allowedViewerIds = allowedViewerIds,
+                    excludedViewerIds = excludedViewerIds,
+                    durationHours = durationHours,
+                    operationId = opId,
+                    onProgress = { p -> _storyUploadProgress.value = p },
+                ).onSuccess {
+                    _events.emit("تم نشر القصة المصورة")
+                    onDone()
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "تعذر نشر الصورة"
+                    _storyUploadError.value = msg
+                    _events.emit(msg)
+                }
+            } finally {
+                _isUploadingStory.value = false
+                _storyUploadProgress.value = 0f
+                if (activeStoryOperationId == opId) {
+                    activeStoryOperationId = null
+                    activeStoryUploadJob = null
+                }
             }
-            _isUploadingStory.value = false
-            _storyUploadProgress.value = 0f
         }
     }
 
@@ -2647,30 +2689,44 @@ class StatusViewModel(
         onDone: () -> Unit,
     ) {
         val myName = currentUserProfile.value?.displayName ?: "مستخدم وصال"
-        viewModelScope.launch {
+        activeStoryUploadJob?.cancel()
+        _storyUploadError.value = null
+        val opId = "status_vid_${System.currentTimeMillis()}"
+        activeStoryOperationId = opId
+        activeStoryUploadJob = viewModelScope.launch {
             _isUploadingStory.value = true
             _storyUploadProgress.value = 0.05f
-            statusRepository.postStatusFromFile(
-                authorName = myName,
-                type = StatusType.VIDEO,
-                mediaFile = videoFile,
-                caption = caption,
-                thumbnailBase64 = thumbnailBase64,
-                privacyMode = privacyMode,
-                contactIds = currentContactIds(),
-                blockedIds = currentBlockedIds(),
-                allowedViewerIds = allowedViewerIds,
-                excludedViewerIds = excludedViewerIds,
-                durationHours = durationHours,
-                onProgress = { p -> _storyUploadProgress.value = p },
-            ).onSuccess {
-                _events.emit("تم نشر قصة الفيديو")
-                onDone()
-            }.onFailure { err ->
-                _events.emit(err.localizedMessage ?: "تعذر نشر الفيديو")
+            try {
+                statusRepository.postStatusFromFile(
+                    authorName = myName,
+                    type = StatusType.VIDEO,
+                    mediaFile = videoFile,
+                    caption = caption,
+                    thumbnailBase64 = thumbnailBase64,
+                    privacyMode = privacyMode,
+                    contactIds = currentContactIds(),
+                    blockedIds = currentBlockedIds(),
+                    allowedViewerIds = allowedViewerIds,
+                    excludedViewerIds = excludedViewerIds,
+                    durationHours = durationHours,
+                    operationId = opId,
+                    onProgress = { p -> _storyUploadProgress.value = p },
+                ).onSuccess {
+                    _events.emit("تم نشر قصة الفيديو")
+                    onDone()
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "تعذر نشر الفيديو"
+                    _storyUploadError.value = msg
+                    _events.emit(msg)
+                }
+            } finally {
+                _isUploadingStory.value = false
+                _storyUploadProgress.value = 0f
+                if (activeStoryOperationId == opId) {
+                    activeStoryOperationId = null
+                    activeStoryUploadJob = null
+                }
             }
-            _isUploadingStory.value = false
-            _storyUploadProgress.value = 0f
         }
     }
 
@@ -3848,7 +3904,7 @@ class SettingsViewModel(
                 }
             } else {
                 themePreferencesRepository.clearUserSessionDataOnAccountSwitch()
-                com.example.data.work.OutboxRetryClassifier.resetSessionUploadStateForTest()
+                com.example.data.media.SupabaseStorageRepository.getInstance().clearSessionCaches()
                 authRepository.signOut(credentialManager, themePreferencesRepository)
             }
         }
@@ -3882,7 +3938,7 @@ class SettingsViewModel(
             }
             authRepository.deleteAccount(credentialManager)
                 .onSuccess {
-                    com.example.data.work.OutboxRetryClassifier.resetSessionUploadStateForTest()
+                    com.example.data.media.SupabaseStorageRepository.getInstance().clearSessionCaches()
                     themePreferencesRepository.setAutoSignInSuppressed(true)
                     themePreferencesRepository.clearUserSessionDataOnAccountSwitch()
                     appContext?.let { com.example.data.firestore.FirestoreProvider.resetAndClearPersistence(it) }

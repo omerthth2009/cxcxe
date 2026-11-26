@@ -1,8 +1,6 @@
 package com.example.data.repository
 
 import android.content.Context
-import android.net.Uri
-import android.util.Base64
 import com.example.R
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.firestore.OperationType
@@ -10,6 +8,7 @@ import com.example.data.firestore.handleFirestoreError
 import com.example.data.media.ChatMediaManager
 import com.example.data.media.MediaCompressor
 import com.example.data.media.MediaUploadProgress
+import com.example.data.media.SupabaseStorageRepository
 import com.example.data.model.Chat
 import com.example.data.model.ChatType
 import com.example.data.model.DirectoryUser
@@ -39,10 +38,8 @@ import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
-import com.google.firebase.storage.FirebaseStorage
-import com.google.firebase.storage.StorageMetadata
-import com.google.firebase.storage.UploadTask
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +50,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -70,13 +68,13 @@ data class MessagePage(
 class ChatRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
-    private val storage: FirebaseStorage = FirebaseStorage.getInstance(),
+    private val storageRepository: SupabaseStorageRepository = SupabaseStorageRepository.getInstance(),
 ) {
     constructor(context: Context) : this(
         FirestoreProvider.getInstance(context)
     )
 
-    private val activeUploadTasks = ConcurrentHashMap<String, UploadTask>()
+    private val activeUploadJobs = ConcurrentHashMap<String, Job>()
     private val cancelledUploadIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val _uploadProgressFlow = MutableStateFlow<Map<String, MediaUploadProgress>>(emptyMap())
     val uploadProgressFlow: StateFlow<Map<String, MediaUploadProgress>> = _uploadProgressFlow.asStateFlow()
@@ -1615,10 +1613,10 @@ class ChatRepository(
             val existingPath = msgSnap?.getString("storagePath")
             val existingThumbPath = msgSnap?.getString("thumbnailStoragePath")
             if (isOnline && !existingPath.isNullOrBlank()) {
-                runCatching { withTimeoutOrNull(1_500L) { storage.reference.child(existingPath).delete().await() } }
+                runCatching { withTimeoutOrNull(2_000L) { storageRepository.deleteObject(existingPath) } }
             }
             if (isOnline && !existingThumbPath.isNullOrBlank()) {
-                runCatching { withTimeoutOrNull(1_500L) { storage.reference.child(existingThumbPath).delete().await() } }
+                runCatching { withTimeoutOrNull(2_000L) { storageRepository.deleteObject(existingThumbPath) } }
             }
             awaitTaskOfflineAware(
                 msgRef.update(
@@ -2138,21 +2136,23 @@ class ChatRepository(
 
     suspend fun cancelActiveUpload(item: OutboxMessage): Result<Unit> {
         cancelledUploadIds.add(item.id)
-        activeUploadTasks.remove(item.id)?.cancel()
+        storageRepository.cancelTransfer(item.id)
+        activeUploadJobs.remove(item.id)?.cancel()
         _uploadProgressFlow.update { it - item.id }
         ChatMediaManager.cleanupStagedFiles(item.localFilePath, item.localThumbnailPath)
         if (!item.storagePath.isNullOrBlank()) {
-            runCatching { storage.reference.child(item.storagePath).delete().await() }
+            runCatching { storageRepository.deleteObject(item.storagePath) }
         }
         if (!item.thumbnailStoragePath.isNullOrBlank()) {
-            runCatching { storage.reference.child(item.thumbnailStoragePath).delete().await() }
+            runCatching { storageRepository.deleteObject(item.thumbnailStoragePath) }
         }
         return deleteOutboxMessage(item.id)
     }
 
     suspend fun deleteOutboxMessage(outboxId: String): Result<Unit> {
         cancelledUploadIds.add(outboxId)
-        activeUploadTasks.remove(outboxId)?.cancel()
+        storageRepository.cancelTransfer(outboxId)
+        activeUploadJobs.remove(outboxId)?.cancel()
         _uploadProgressFlow.update { it - outboxId }
         return try {
             val uid = requireUserId()
@@ -2246,41 +2246,42 @@ class ChatRepository(
                 markOutboxFailed(outboxRef, item.retryCount + 1, sizeErr.message ?: "تجاوز حد الحجم")
                 return Result.failure(sizeErr)
             }
-            if (OutboxRetryClassifier.isUploadBucketUnavailable()) {
-                val cfgErr = IllegalStateException("خدمة التخزين السحابي غير مفعّلة لهذا المشروع بعد؛ تعذر رفع البصمة الصوتية")
-                recordRetryAttempt(outboxRef, item, cfgErr)
-                return Result.failure(cfgErr)
+            if ((item.durationMs ?: 0L) > 120_000L) {
+                val durationErr = IllegalArgumentException("الحد الأقصى لمدة الرسالة الصوتية دقيقتان (02:00)")
+                markOutboxFailed(outboxRef, item.retryCount + 1, durationErr.message ?: "تجاوز المدة القصوى")
+                return Result.failure(durationErr)
             }
             try {
-                val path = "voice_messages/${targetChat.id}/${item.id}.m4a"
-                val ref = storage.reference.child(path)
-                val participantTag = ",${(targetChat.participantIds + uid).distinct().joinToString(",")},"
-                val metadata = StorageMetadata.Builder()
-                    .setContentType(item.mimeType?.takeIf { it.isNotBlank() } ?: "audio/mp4")
-                    .setCustomMetadata("senderUid", uid)
-                    .setCustomMetadata("conversationId", targetChat.id)
-                    .setCustomMetadata("messageId", item.id)
-                    .setCustomMetadata("participantUids", participantTag)
-                    .build()
+                val path = resolvedStoragePath ?: "voice_messages/${targetChat.id}/${item.id}.m4a"
+                val mime = item.mimeType?.takeIf { it.isNotBlank() } ?: "audio/mp4"
                 _uploadProgressFlow.update {
                     it + (item.id to MediaUploadProgress(item.id, 0.05f, 0L, actualBytes, "جارٍ رفع البصمة الصوتية…"))
                 }
-                val uploadTask = ref.putFile(Uri.fromFile(localFile), metadata)
-                uploadTask.addOnProgressListener { snap ->
-                    val total = snap.totalByteCount.takeIf { it > 0L } ?: actualBytes
-                    val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0.05f, 0.96f)
-                    _uploadProgressFlow.update {
-                        it + (item.id to MediaUploadProgress(item.id, fraction, snap.bytesTransferred, total, "جارٍ رفع البصمة الصوتية…"))
-                    }
-                }
-                activeUploadTasks[item.id] = uploadTask
-                try {
-                    uploadTask.await()
+                activeUploadJobs[item.id] = kotlin.coroutines.coroutineContext.job
+                val uploadResult = try {
+                    storageRepository.uploadFile(
+                        storagePath = path,
+                        file = localFile,
+                        contentType = mime,
+                        durationMs = item.durationMs?.takeIf { it > 0L },
+                        operationId = item.id,
+                        onProgress = { uploaded, total ->
+                            val safeTotal = total.takeIf { it > 0L } ?: actualBytes
+                            val fraction = (uploaded.toFloat() / safeTotal.toFloat()).coerceIn(0.05f, 0.96f)
+                            _uploadProgressFlow.update {
+                                it + (item.id to MediaUploadProgress(item.id, fraction, uploaded, safeTotal, "جارٍ رفع البصمة الصوتية…"))
+                            }
+                        },
+                    ).getOrThrow()
                 } finally {
-                    activeUploadTasks.remove(item.id)
+                    activeUploadJobs.remove(item.id)
                 }
-                resolvedMediaUrl = ref.downloadUrl.await().toString()
-                resolvedStoragePath = path
+                if (item.id in cancelledUploadIds) {
+                    runCatching { storageRepository.deleteObject(uploadResult.storagePath) }
+                    throw CancellationException("تم إلغاء رفع البصمة الصوتية")
+                }
+                resolvedMediaUrl = uploadResult.mediaUrl
+                resolvedStoragePath = uploadResult.storagePath
                 resolvedMediaBase64 = null
                 resolvedUploadStatus = "UPLOADED"
                 withTimeoutOrNull(800L) {
@@ -2305,7 +2306,6 @@ class ChatRepository(
                 throw e
             } catch (e: Exception) {
                 _uploadProgressFlow.update { it - item.id }
-                OutboxRetryClassifier.recordUploadFailure(e)
                 recordRetryAttempt(outboxRef, item, e)
                 return Result.failure(e)
             }
@@ -2327,40 +2327,35 @@ class ChatRepository(
             }
             val safeName = ChatMediaManager.sanitizeStorageFileName(item.fileName, item.id, "bin")
             val docPath = resolvedStoragePath ?: "chats/${targetChat.id}/$uid/${item.id}_$safeName"
-            val docRefStorage = storage.reference.child(docPath)
             val resolvedMime = item.mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
-            val participantTag = ",${(targetChat.participantIds + uid).distinct().joinToString(",")},"
-            val docMeta = StorageMetadata.Builder()
-                .setContentType(resolvedMime)
-                .setCustomMetadata("senderUid", uid)
-                .setCustomMetadata("conversationId", targetChat.id)
-                .setCustomMetadata("messageId", item.id)
-                .setCustomMetadata("participantUids", participantTag)
-                .build()
             try {
                 _uploadProgressFlow.update {
                     it + (item.id to MediaUploadProgress(item.id, 0.05f, 0L, actualBytes, "جارٍ رفع المستند…"))
                 }
-                val uploadTask = docRefStorage.putFile(Uri.fromFile(localFile), docMeta)
-                uploadTask.addOnProgressListener { snap ->
-                    val total = snap.totalByteCount.takeIf { it > 0L } ?: actualBytes
-                    val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0.05f, 0.96f)
-                    _uploadProgressFlow.update {
-                        it + (item.id to MediaUploadProgress(item.id, fraction, snap.bytesTransferred, total, "جارٍ رفع المستند…"))
-                    }
-                }
-                activeUploadTasks[item.id] = uploadTask
-                try {
-                    uploadTask.await()
+                activeUploadJobs[item.id] = kotlin.coroutines.coroutineContext.job
+                val uploadResult = try {
+                    storageRepository.uploadFile(
+                        storagePath = docPath,
+                        file = localFile,
+                        contentType = resolvedMime,
+                        operationId = item.id,
+                        onProgress = { uploaded, total ->
+                            val safeTotal = total.takeIf { it > 0L } ?: actualBytes
+                            val fraction = (uploaded.toFloat() / safeTotal.toFloat()).coerceIn(0.05f, 0.96f)
+                            _uploadProgressFlow.update {
+                                it + (item.id to MediaUploadProgress(item.id, fraction, uploaded, safeTotal, "جارٍ رفع المستند…"))
+                            }
+                        },
+                    ).getOrThrow()
                 } finally {
-                    activeUploadTasks.remove(item.id)
+                    activeUploadJobs.remove(item.id)
                 }
                 if (item.id in cancelledUploadIds) {
-                    runCatching { docRefStorage.delete().await() }
+                    runCatching { storageRepository.deleteObject(uploadResult.storagePath) }
                     throw CancellationException("تم إلغاء رفع الملف")
                 }
-                resolvedMediaUrl = docRefStorage.downloadUrl.await().toString()
-                resolvedStoragePath = docPath
+                resolvedMediaUrl = uploadResult.mediaUrl
+                resolvedStoragePath = uploadResult.storagePath
                 resolvedUploadStatus = "UPLOADED"
                 withTimeoutOrNull(800L) {
                     runCatching {
@@ -2384,21 +2379,8 @@ class ChatRepository(
                 throw e
             } catch (e: Exception) {
                 _uploadProgressFlow.update { it - item.id }
-                OutboxRetryClassifier.recordUploadFailure(e)
-                if (actualBytes <= 420_000L && OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(e)) {
-                    val encoded = runCatching { Base64.encodeToString(localFile.readBytes(), Base64.NO_WRAP) }.getOrNull()
-                    if (!encoded.isNullOrBlank() && encoded.length <= 600_000) {
-                        resolvedMediaBase64 = encoded
-                        resolvedMediaUrl = null
-                        resolvedStoragePath = null
-                    } else {
-                        recordRetryAttempt(outboxRef, item, e)
-                        return Result.failure(e)
-                    }
-                } else {
-                    recordRetryAttempt(outboxRef, item, e)
-                    return Result.failure(e)
-                }
+                recordRetryAttempt(outboxRef, item, e)
+                return Result.failure(e)
             }
         } else if ((msgType == MessageType.IMAGE || msgType == MessageType.VIDEO) && resolvedMediaUrl == null && resolvedMediaBase64 == null && localPath != null) {
             val localFile = File(localPath)
@@ -2427,25 +2409,7 @@ class ChatRepository(
             val mediaPath = resolvedStoragePath ?: "chat_media/${targetChat.id}/${item.id}/$safeFileName"
             val thumbPath = resolvedThumbStoragePath ?: "chat_media/${targetChat.id}/${item.id}/thumb_${baseName}.jpg"
 
-            if (OutboxRetryClassifier.isUploadBucketUnavailable() &&
-                (msgType == MessageType.IMAGE || (msgType == MessageType.VIDEO && actualBytes <= 420_000L))
-            ) {
-                val fallbackEncoded = if (msgType == MessageType.IMAGE) {
-                    MediaCompressor.compressImageFileToBoundedBase64(localFile)
-                } else {
-                    runCatching { Base64.encodeToString(localFile.readBytes(), Base64.NO_WRAP) }.getOrNull()
-                }
-                if (!fallbackEncoded.isNullOrBlank() && fallbackEncoded.length <= 600_000) {
-                    resolvedMediaBase64 = fallbackEncoded
-                    resolvedMediaUrl = null
-                    resolvedStoragePath = null
-                } else {
-                    val cfgErr = IllegalStateException("خدمة التخزين السحابي غير مفعّلة لهذا المشروع بعد")
-                    recordRetryAttempt(outboxRef, item, cfgErr)
-                    return Result.failure(cfgErr)
-                }
-            } else {
-                try {
+            try {
                 // 1) Upload compact JPEG thumbnail first (if present and not yet uploaded)
                 if (resolvedThumbUrl == null && localThumbPath != null) {
                     val thumbFile = File(localThumbPath)
@@ -2453,28 +2417,23 @@ class ChatRepository(
                         _uploadProgressFlow.update {
                             it + (item.id to MediaUploadProgress(item.id, 0.03f, 0L, actualBytes, "جارٍ تجهيز المعاينة…"))
                         }
-                        val thumbRef = storage.reference.child(thumbPath)
-                        val participantTag = ",${(targetChat.participantIds + uid).distinct().joinToString(",")},"
-                        val thumbMeta = StorageMetadata.Builder()
-                            .setContentType("image/jpeg")
-                            .setCustomMetadata("senderUid", uid)
-                            .setCustomMetadata("conversationId", targetChat.id)
-                            .setCustomMetadata("messageId", item.id)
-                            .setCustomMetadata("participantUids", participantTag)
-                            .build()
-                        val thumbTask = thumbRef.putFile(Uri.fromFile(thumbFile), thumbMeta)
-                        activeUploadTasks[item.id] = thumbTask
-                        try {
-                            thumbTask.await()
+                        activeUploadJobs[item.id] = kotlin.coroutines.coroutineContext.job
+                        val thumbUpload = try {
+                            storageRepository.uploadFile(
+                                storagePath = thumbPath,
+                                file = thumbFile,
+                                contentType = "image/jpeg",
+                                operationId = item.id,
+                            ).getOrThrow()
                         } finally {
-                            activeUploadTasks.remove(item.id)
+                            activeUploadJobs.remove(item.id)
                         }
                         if (item.id in cancelledUploadIds) {
-                            runCatching { thumbRef.delete().await() }
+                            runCatching { storageRepository.deleteObject(thumbUpload.storagePath) }
                             throw CancellationException("تم إلغاء رفع المرفق")
                         }
-                        resolvedThumbUrl = thumbRef.downloadUrl.await().toString()
-                        resolvedThumbStoragePath = thumbPath
+                        resolvedThumbUrl = thumbUpload.mediaUrl
+                        resolvedThumbStoragePath = thumbUpload.storagePath
                         withTimeoutOrNull(800L) {
                             runCatching {
                                 outboxRef.update(
@@ -2494,62 +2453,54 @@ class ChatRepository(
                 }
 
                 // 2) Upload main media file with real progress callbacks
-                val mediaRef = storage.reference.child(mediaPath)
                 val resolvedMime = item.mimeType?.takeIf { it.isNotBlank() }
                     ?: if (msgType == MessageType.VIDEO) "video/mp4" else "image/jpeg"
-                val participantTag = ",${(targetChat.participantIds + uid).distinct().joinToString(",")},"
-                val mediaMeta = StorageMetadata.Builder()
-                    .setContentType(resolvedMime)
-                    .setCustomMetadata("senderUid", uid)
-                    .setCustomMetadata("conversationId", targetChat.id)
-                    .setCustomMetadata("messageId", item.id)
-                    .setCustomMetadata("participantUids", participantTag)
-                    .build()
 
                 _uploadProgressFlow.update {
                     it + (item.id to MediaUploadProgress(item.id, 0.05f, 0L, actualBytes, "جارٍ رفع الوسائط…"))
                 }
-                val uploadTask = mediaRef.putFile(Uri.fromFile(localFile), mediaMeta)
-                uploadTask.addOnProgressListener { snap ->
-                    val total = snap.totalByteCount.takeIf { it > 0L } ?: actualBytes
-                    val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0.05f, 0.96f)
-                    _uploadProgressFlow.update {
-                        it + (item.id to MediaUploadProgress(
-                            outboxId = item.id,
-                            fraction = fraction,
-                            bytesTransferred = snap.bytesTransferred,
-                            totalBytes = total,
-                            phaseLabel = "جارٍ رفع الوسائط…",
-                        ))
-                    }
-                }
-                activeUploadTasks[item.id] = uploadTask
-                val uploadSnapshot = try {
-                    uploadTask.await()
+                activeUploadJobs[item.id] = kotlin.coroutines.coroutineContext.job
+                val mediaUpload = try {
+                    storageRepository.uploadFile(
+                        storagePath = mediaPath,
+                        file = localFile,
+                        contentType = resolvedMime,
+                        operationId = item.id,
+                        onProgress = { uploaded, total ->
+                            val safeTotal = total.takeIf { it > 0L } ?: actualBytes
+                            val fraction = (uploaded.toFloat() / safeTotal.toFloat()).coerceIn(0.05f, 0.96f)
+                            _uploadProgressFlow.update {
+                                it + (item.id to MediaUploadProgress(
+                                    outboxId = item.id,
+                                    fraction = fraction,
+                                    bytesTransferred = uploaded,
+                                    totalBytes = safeTotal,
+                                    phaseLabel = "جارٍ رفع الوسائط…",
+                                ))
+                            }
+                        },
+                    ).getOrThrow()
                 } finally {
-                    activeUploadTasks.remove(item.id)
+                    activeUploadJobs.remove(item.id)
                 }
 
                 if (item.id in cancelledUploadIds) {
-                    runCatching { mediaRef.delete().await() }
+                    runCatching { storageRepository.deleteObject(mediaUpload.storagePath) }
                     if (!resolvedThumbStoragePath.isNullOrBlank()) {
-                        runCatching { storage.reference.child(resolvedThumbStoragePath).delete().await() }
+                        runCatching { storageRepository.deleteObject(resolvedThumbStoragePath) }
                     }
                     throw CancellationException("تم إلغاء رفع المرفق")
                 }
 
-                // Verify uploaded object integrity in Storage before creating Firestore message
-                val verifiedSize = uploadSnapshot.metadata?.sizeBytes
-                    ?: runCatching { mediaRef.metadata.await().sizeBytes }.getOrDefault(0L)
-                if (verifiedSize <= 0L) {
+                if (mediaUpload.fileSizeBytes <= 0L || mediaUpload.mediaUrl.isBlank()) {
                     throw IllegalStateException("تعذر التحقق من اكتمال رفع الملف إلى التخزين السحابي")
                 }
 
                 _uploadProgressFlow.update {
                     it + (item.id to MediaUploadProgress(item.id, 0.98f, actualBytes, actualBytes, "جارٍ تأكيد الإرسال…"))
                 }
-                resolvedMediaUrl = mediaRef.downloadUrl.await().toString()
-                resolvedStoragePath = mediaPath
+                resolvedMediaUrl = mediaUpload.mediaUrl
+                resolvedStoragePath = mediaUpload.storagePath
                 resolvedUploadStatus = "UPLOADED"
 
                 // Save uploaded URLs on outbox item so retry after transient Firestore failure never re-uploads to Storage
@@ -2577,28 +2528,8 @@ class ChatRepository(
                 throw e
             } catch (e: Exception) {
                 _uploadProgressFlow.update { it - item.id }
-                OutboxRetryClassifier.recordUploadFailure(e)
-                if (OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(e) &&
-                    (msgType == MessageType.IMAGE || (msgType == MessageType.VIDEO && actualBytes <= 420_000L))
-                ) {
-                    val fallbackEncoded = if (msgType == MessageType.IMAGE) {
-                        MediaCompressor.compressImageFileToBoundedBase64(localFile)
-                    } else {
-                        runCatching { Base64.encodeToString(localFile.readBytes(), Base64.NO_WRAP) }.getOrNull()
-                    }
-                    if (!fallbackEncoded.isNullOrBlank() && fallbackEncoded.length <= 600_000) {
-                        resolvedMediaBase64 = fallbackEncoded
-                        resolvedMediaUrl = null
-                        resolvedStoragePath = null
-                    } else {
-                        recordRetryAttempt(outboxRef, item, e)
-                        return Result.failure(e)
-                    }
-                } else {
-                    recordRetryAttempt(outboxRef, item, e)
-                    return Result.failure(e)
-                }
-            }
+                recordRetryAttempt(outboxRef, item, e)
+                return Result.failure(e)
             }
         }
 

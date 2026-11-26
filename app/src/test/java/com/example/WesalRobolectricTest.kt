@@ -18,8 +18,10 @@ import com.example.data.work.OutboxRetryClassifier
 import com.example.ui.screens.QrCodeUtils
 import com.example.ui.theme.AppAccentPalette
 import com.example.ui.theme.WallpaperPreset
+import com.example.data.media.SupabaseAccessDeniedException
+import com.example.data.media.SupabaseConfigurationException
+import com.example.data.media.SupabaseNetworkException
 import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.storage.StorageException
 import java.io.IOException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -166,22 +168,24 @@ class WesalRobolectricTest {
             )
         )
 
-        OutboxRetryClassifier.resetSessionUploadStateForTest()
-        val storage404 = requireNotNull(
-            StorageException.fromExceptionAndHttpCode(
-                IOException("The server has terminated the upload session"),
-                404,
-            )
+        val configErr = SupabaseConfigurationException(
+            "التخزين السحابي (Supabase) غير مهيّأ بعد."
         )
-        assertFalse(OutboxRetryClassifier.isRetryableFailure(storage404))
-        assertTrue(OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(storage404))
+        assertFalse(OutboxRetryClassifier.isRetryableFailure(configErr))
         assertEquals(
-            "خدمة التخزين السحابي غير مفعّلة لهذا المشروع بعد",
-            OutboxRetryClassifier.formatArabicFailureReason(storage404),
+            "التخزين السحابي (Supabase) غير مهيّأ بعد.",
+            OutboxRetryClassifier.formatArabicFailureReason(configErr),
         )
-        OutboxRetryClassifier.recordUploadFailure(storage404)
-        assertTrue(OutboxRetryClassifier.isUploadBucketUnavailable())
-        OutboxRetryClassifier.resetSessionUploadStateForTest()
+
+        val deniedErr = SupabaseAccessDeniedException(403, "ليست لديك صلاحية الوصول لهذا الملف")
+        assertFalse(OutboxRetryClassifier.isRetryableFailure(deniedErr))
+        assertEquals(
+            "ليست لديك صلاحية الوصول لهذا الملف",
+            OutboxRetryClassifier.formatArabicFailureReason(deniedErr),
+        )
+
+        val networkErr = SupabaseNetworkException(502, "انقطع الاتصال بخادم التخزين")
+        assertTrue(OutboxRetryClassifier.isRetryableFailure(networkErr))
     }
 
     @Test

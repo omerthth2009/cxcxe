@@ -20,7 +20,6 @@ import android.util.Base64
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.data.notifications.WesalNotificationHelper
-import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,10 +29,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.net.URL
 import kotlin.math.min
 
 data class RecordedVoiceNote(
@@ -68,7 +65,10 @@ sealed interface VoiceExportResult {
     data class ShareReady(val uri: Uri, val fileName: String) : VoiceExportResult
 }
 
-class VoiceNoteManager(private val context: Context) {
+class VoiceNoteManager(
+    private val context: Context,
+    private val storageRepository: SupabaseStorageRepository = SupabaseStorageRepository.getInstance(),
+) {
     companion object {
         const val MAX_RECORDING_DURATION_MS = 120_000L
         const val MAX_VOICE_BYTES = 10L * 1024L * 1024L
@@ -606,44 +606,17 @@ class VoiceNoteManager(private val context: Context) {
 
         var lastError: String? = null
 
-        if (!mediaUrl.isNullOrBlank()) {
-            val urlAttempt = runCatching {
-                val temp = File(cacheDir, "$safeKey.tmp")
-                if (mediaUrl.contains("firebasestorage.googleapis.com") || mediaUrl.startsWith("gs://")) {
-                    FirebaseStorage.getInstance().getReferenceFromUrl(mediaUrl).getFile(temp).await()
-                } else {
-                    URL(mediaUrl).openStream().use { input ->
-                        temp.outputStream().use { out -> input.copyTo(out) }
-                    }
-                }
-                if (temp.exists() && temp.length() > 0L) {
-                    if (cached.exists()) cached.delete()
-                    temp.renameTo(cached)
-                    cached
-                } else {
-                    temp.delete()
-                    null
-                }
+        if (!mediaUrl.isNullOrBlank() || !storagePath.isNullOrBlank()) {
+            val downloadResult = storageRepository.downloadToFile(
+                storagePath = storagePath,
+                mediaUrl = mediaUrl,
+                destFile = cached,
+            )
+            val resolvedFile = downloadResult.getOrNull()
+            if (resolvedFile != null && resolvedFile.exists() && resolvedFile.length() > 0L) {
+                return@withContext resolvedFile to null
             }
-            urlAttempt.getOrNull()?.let { return@withContext it to null }
-            lastError = urlAttempt.exceptionOrNull()?.localizedMessage
-        }
-
-        if (!storagePath.isNullOrBlank()) {
-            val storageAttempt = runCatching {
-                val temp = File(cacheDir, "$safeKey.tmp")
-                FirebaseStorage.getInstance().reference.child(storagePath).getFile(temp).await()
-                if (temp.exists() && temp.length() > 0L) {
-                    if (cached.exists()) cached.delete()
-                    temp.renameTo(cached)
-                    cached
-                } else {
-                    temp.delete()
-                    null
-                }
-            }
-            storageAttempt.getOrNull()?.let { return@withContext it to null }
-            lastError = storageAttempt.exceptionOrNull()?.localizedMessage ?: lastError
+            lastError = downloadResult.exceptionOrNull()?.localizedMessage
         }
 
         if (!base64.isNullOrBlank()) {

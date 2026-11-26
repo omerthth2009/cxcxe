@@ -161,9 +161,12 @@ import com.example.ui.components.GlassRecordingBar
 import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.GlassVoicePreviewBar
 import com.example.ui.components.GroupActivitiesBottomSheet
+import com.example.ui.components.LocationDetailPreviewDialog
+import com.example.ui.components.LocationSharePreviewDialog
 import com.example.ui.components.MediaAttachmentPreviewBar
 import com.example.ui.components.MessageContextOverlay
 import com.example.ui.components.MiniVoicePlayerBanner
+import com.example.ui.components.PendingLocationDraft
 import com.example.ui.components.PinnedMessageGlassBar
 import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.UnreadMessagesDivider
@@ -312,7 +315,8 @@ fun ChatRoomScreen(
     var showScheduledQueueSheet by remember { mutableStateOf(false) }
     var showCustomizationSheet by remember { mutableStateOf(false) }
     var showGroupActivitiesSheet by remember { mutableStateOf(false) }
-    var showLocationConfirmDialog by remember { mutableStateOf(false) }
+    var pendingLocationDraft by remember { mutableStateOf<PendingLocationDraft?>(null) }
+    var viewedLocationMessage by remember { mutableStateOf<Triple<Double, Double, String>?>(null) }
     var isFetchingLocation by remember { mutableStateOf(false) }
     var ephemeralNextMedia by remember { mutableStateOf(false) }
     var reminderTargetMessage by remember { mutableStateOf<Message?>(null) }
@@ -512,7 +516,7 @@ fun ChatRoomScreen(
     }
 
     @SuppressLint("MissingPermission")
-    fun fetchAndSendRealLocation() {
+    fun fetchLocationForPreview() {
         if (isFetchingLocation) return
         scope.launch {
             isFetchingLocation = true
@@ -539,7 +543,12 @@ fun ChatRoomScreen(
                     }.ifBlank {
                         String.format(Locale.US, "%.5f, %.5f", loc.latitude, loc.longitude)
                     }
-                    viewModel.sendLocation(loc.latitude, loc.longitude, label)
+                    pendingLocationDraft = PendingLocationDraft(
+                        lat = loc.latitude,
+                        lng = loc.longitude,
+                        label = label,
+                        accuracyMeters = if (loc.hasAccuracy()) loc.accuracy else null,
+                    )
                 }
             } finally {
                 isFetchingLocation = false
@@ -553,7 +562,7 @@ fun ChatRoomScreen(
             val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                 grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
             if (granted) {
-                fetchAndSendRealLocation()
+                fetchLocationForPreview()
             } else {
                 scope.launch {
                     snackbarHostState.showSnackbar("يرجى منح صلاحية الموقع لمشاركة موقعك الحالي")
@@ -1258,14 +1267,7 @@ fun ChatRoomScreen(
                                             },
                                             onRevealEphemeral = { msg -> viewModel.markEphemeralRevealed(msg) },
                                             onOpenLocation = { lat, lng, locLabel ->
-                                                val geoUri = Uri.parse("geo:$lat,$lng?q=$lat,$lng(${Uri.encode(locLabel)})")
-                                                runCatching {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, geoUri))
-                                                }.onFailure {
-                                                    scope.launch {
-                                                        snackbarHostState.showSnackbar("لا يوجد تطبيق خرائط لفتح الموقع")
-                                                    }
-                                                }
+                                                viewedLocationMessage = Triple(lat, lng, locLabel)
                                             },
                                             translationState = messageTranslations[message.id],
                                             onChangeTranslationLang = { lang ->
@@ -1714,7 +1716,7 @@ fun ChatRoomScreen(
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = "تنطبق على الرسالة الصوتية التالية",
+                                    text = "تنطبق على الرسالة أو الوسائط التالية",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1728,8 +1730,6 @@ fun ChatRoomScreen(
                     }
                 }
 
-                // Temporarily disabled non-voice media attachments (preserving architecture)
-                if (false) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1799,9 +1799,10 @@ fun ChatRoomScreen(
                             showAttachSheet = false
                             documentPickerLauncher.launch(arrayOf("*/*"))
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("attach_document_option"),
                     )
-                }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1810,11 +1811,28 @@ fun ChatRoomScreen(
                     AttachmentGlassOption(
                         icon = Icons.Rounded.LocationOn,
                         label = "موقعي الحالي",
-                        subtitle = "مشاركة دقيقة بالخريطة",
+                        subtitle = "معاينة الخريطة قبل الإرسال",
                         tint = Color(0xFF10B981),
                         onClick = {
                             showAttachSheet = false
-                            showLocationConfirmDialog = true
+                            val hasFine = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            val hasCoarse = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasFine || hasCoarse) {
+                                fetchLocationForPreview()
+                            } else {
+                                locationPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    )
+                                )
+                            }
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -1839,43 +1857,44 @@ fun ChatRoomScreen(
         }
     }
 
-    if (showLocationConfirmDialog) {
+    if (isFetchingLocation && pendingLocationDraft == null) {
         AlertDialog(
-            onDismissRequest = { showLocationConfirmDialog = false },
+            onDismissRequest = {},
             containerColor = glass.glassHigh,
-            title = { Text("مشاركة موقعك الحالي") },
-            text = { Text("هل تريد مشاركة موقعك الحالي الدقيق مع أطراف هذه المحادثة؟") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showLocationConfirmDialog = false
-                        val hasFine = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                        ) == PackageManager.PERMISSION_GRANTED
-                        val hasCoarse = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.ACCESS_COARSE_LOCATION,
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (hasFine || hasCoarse) {
-                            fetchAndSendRealLocation()
-                        } else {
-                            locationPermissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                )
-                            )
-                        }
-                    },
-                    modifier = Modifier.testTag("confirm_share_location_button"),
+            title = { Text("تحديد الموقع") },
+            text = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text("مشاركة الموقع")
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    Text("جاري التقاط إحداثيات موقعك الحالي…")
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { showLocationConfirmDialog = false }) { Text("إلغاء") }
+            confirmButton = {},
+        )
+    }
+
+    pendingLocationDraft?.let { draft ->
+        LocationSharePreviewDialog(
+            draft = draft,
+            isRefreshing = isFetchingLocation,
+            onRefreshLocation = { fetchLocationForPreview() },
+            onConfirmSend = { lat, lng, label ->
+                pendingLocationDraft = null
+                viewModel.sendLocation(lat, lng, label)
             },
+            onDismiss = { pendingLocationDraft = null },
+        )
+    }
+
+    viewedLocationMessage?.let { (lat, lng, locLabel) ->
+        LocationDetailPreviewDialog(
+            lat = lat,
+            lng = lng,
+            label = locLabel,
+            onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+            onDismiss = { viewedLocationMessage = null },
         )
     }
 

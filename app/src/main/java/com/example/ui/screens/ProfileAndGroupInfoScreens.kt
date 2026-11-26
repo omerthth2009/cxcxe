@@ -145,6 +145,7 @@ import com.example.ui.components.FullscreenVideoPlayerDialog
 import com.example.ui.components.GlassIconContainer
 import com.example.ui.components.GroupActivitiesBottomSheet
 import com.example.ui.components.SegmentedStatusRing
+import com.example.ui.components.SupabaseStorageAsyncImage
 import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.WesalActionIconButton
 import com.example.ui.components.WesalAvatar
@@ -1818,8 +1819,10 @@ private fun SharedContentSection(
                                     rowMsgs.forEach { msg ->
                                         val remoteThumb = msg.thumbnailUrl?.takeIf { it.isNotBlank() }
                                             ?: msg.mediaUrl?.takeIf { it.isNotBlank() }
-                                        val bmp = remember(msg.mediaBase64, remoteThumb) {
-                                            if (remoteThumb == null) MediaCompressor.decodeBase64ToBitmap(msg.mediaBase64) else null
+                                        val remoteThumbPath = msg.thumbnailStoragePath?.takeIf { it.isNotBlank() }
+                                            ?: msg.storagePath?.takeIf { it.isNotBlank() }
+                                        val bmp = remember(msg.mediaBase64, remoteThumb, remoteThumbPath) {
+                                            if (remoteThumb == null && remoteThumbPath == null) MediaCompressor.decodeBase64ToBitmap(msg.mediaBase64) else null
                                         }
                                         Box(
                                             modifier = Modifier
@@ -1830,25 +1833,13 @@ private fun SharedContentSection(
                                                 .clickable { onOpenImage(msg) },
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            if (remoteThumb != null) {
-                                                SubcomposeAsyncImage(
-                                                    model = ImageRequest.Builder(context)
-                                                        .data(remoteThumb)
-                                                        .crossfade(true)
-                                                        .build(),
+                                            if (remoteThumb != null || remoteThumbPath != null) {
+                                                SupabaseStorageAsyncImage(
+                                                    mediaUrl = remoteThumb,
+                                                    storagePath = remoteThumbPath,
                                                     contentDescription = "صورة مشتركة",
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),
-                                                    loading = {
-                                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                                        }
-                                                    },
-                                                    error = {
-                                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                                            Icon(Icons.Rounded.BrokenImage, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                        }
-                                                    },
                                                 )
                                             } else if (bmp != null) {
                                                 Image(
@@ -1879,6 +1870,7 @@ private fun SharedContentSection(
                                 ) {
                                     rowMsgs.forEach { vid ->
                                         val remoteThumb = vid.thumbnailUrl?.takeIf { it.isNotBlank() }
+                                        val remoteThumbPath = vid.thumbnailStoragePath?.takeIf { it.isNotBlank() }
                                         val thumb = remember(vid.thumbnailBase64) {
                                             MediaCompressor.decodeBase64ToBitmap(vid.thumbnailBase64)
                                         }
@@ -1898,12 +1890,10 @@ private fun SharedContentSection(
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),
                                                 )
-                                            } else if (remoteThumb != null) {
-                                                SubcomposeAsyncImage(
-                                                    model = ImageRequest.Builder(context)
-                                                        .data(remoteThumb)
-                                                        .crossfade(true)
-                                                        .build(),
+                                            } else if (remoteThumb != null || remoteThumbPath != null) {
+                                                SupabaseStorageAsyncImage(
+                                                    mediaUrl = remoteThumb,
+                                                    storagePath = remoteThumbPath,
                                                     contentDescription = "فيديو مشترك",
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),

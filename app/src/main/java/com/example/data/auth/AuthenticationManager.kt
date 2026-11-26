@@ -818,7 +818,7 @@ class AuthenticationManager(
                     com.example.data.work.CloudBackupScheduler.cancelAll(appContext)
                     com.example.data.work.MessageOutboxScheduler.cancelAll(appContext)
                     com.example.data.work.ScheduledMessageScheduler.cancelAll(appContext)
-                    com.example.data.work.OutboxRetryClassifier.resetSessionUploadStateForTest()
+                    com.example.data.media.SupabaseStorageRepository.getInstance().clearSessionCaches()
                     prefsRepo.clearUserSessionDataOnAccountSwitch()
                     listOf(
                         "voice_cache",

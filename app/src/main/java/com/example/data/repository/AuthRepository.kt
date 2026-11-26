@@ -52,9 +52,7 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.messaging.FirebaseMessaging
-import com.google.firebase.storage.FirebaseStorage
-import com.google.firebase.storage.StorageMetadata
-import com.example.data.work.OutboxRetryClassifier
+import com.example.data.media.SupabaseStorageRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
@@ -88,7 +86,7 @@ data class UploadedAvatarResult(
 class AuthRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
-    private val storage: FirebaseStorage = FirebaseStorage.getInstance(),
+    private val storageRepository: SupabaseStorageRepository = SupabaseStorageRepository.getInstance(),
 ) {
     constructor(context: Context) : this(
         FirestoreProvider.getInstance(context)
@@ -753,35 +751,23 @@ class AuthRepository(
             ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً."))
         val prepared = MediaCompressor.prepareAvatarForStorageUpload(context, imageUri)
             .getOrElse { return Result.failure(it) }
-        val fallbackPreview = prepared.previewBase64?.takeIf { it.isNotBlank() }
-        if (OutboxRetryClassifier.isUploadBucketUnavailable() && fallbackPreview != null) {
-            onProgress(1f)
-            runCatching { prepared.file.delete() }
-            return Result.success(
-                UploadedAvatarResult(
-                    downloadUrl = "",
-                    storagePath = "",
-                    previewBase64 = fallbackPreview,
-                    isInlineFallback = true,
-                )
-            )
-        }
 
         val storagePath = "avatars/$uid/avatar_${System.currentTimeMillis()}.jpg"
-        val storageRef = storage.reference.child(storagePath)
-        val metadata = StorageMetadata.Builder()
-            .setContentType(prepared.mimeType)
-            .build()
-
         return try {
-            val uploadTask = storageRef.putFile(Uri.fromFile(prepared.file), metadata)
-            uploadTask.addOnProgressListener { snap ->
-                if (snap.totalByteCount > 0L) {
-                    onProgress((snap.bytesTransferred.toFloat() / snap.totalByteCount.toFloat()).coerceIn(0f, 0.95f))
-                }
-            }
-            uploadTask.await()
-            val downloadUrl = storageRef.downloadUrl.await().toString().trim()
+            onProgress(0.05f)
+            val uploadResult = storageRepository.uploadFile(
+                storagePath = storagePath,
+                file = prepared.file,
+                contentType = prepared.mimeType,
+                operationId = "avatar_$uid",
+                onProgress = { uploaded, total ->
+                    if (total > 0L) {
+                        onProgress((uploaded.toFloat() / total.toFloat()).coerceIn(0.05f, 0.95f))
+                    }
+                },
+            ).getOrThrow()
+
+            val downloadUrl = uploadResult.mediaUrl.trim()
             if (downloadUrl.isBlank()) {
                 return Result.failure(IllegalStateException("تعذر الحصول على رابط الصورة المرفوعة"))
             }
@@ -792,29 +778,15 @@ class AuthRepository(
             Result.success(
                 UploadedAvatarResult(
                     downloadUrl = downloadUrl,
-                    storagePath = storagePath,
+                    storagePath = uploadResult.storagePath,
                     previewBase64 = prepared.previewBase64,
                 )
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            OutboxRetryClassifier.recordUploadFailure(e)
-            if (OutboxRetryClassifier.isStorageConfigurationOrAuthFailure(e) && fallbackPreview != null) {
-                Log.w("AuthRepository", "Firebase Storage unavailable for $storagePath; using compressed Firestore avatar fallback")
-                onProgress(1f)
-                Result.success(
-                    UploadedAvatarResult(
-                        downloadUrl = "",
-                        storagePath = "",
-                        previewBase64 = fallbackPreview,
-                        isInlineFallback = true,
-                    )
-                )
-            } else {
-                Log.e("AuthRepository", "Avatar upload to Firebase Storage failed at $storagePath", e)
-                Result.failure(e)
-            }
+            Log.e("AuthRepository", "Avatar upload to Supabase Storage failed at $storagePath", e)
+            Result.failure(e)
         } finally {
             runCatching { prepared.file.delete() }
         }

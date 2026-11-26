@@ -406,14 +406,31 @@ fun ZoomableFullscreenImageDialog(
 
                 when {
                     resolvedModel != null -> {
+                        var autoRefreshedInViewer by remember(message.id, retryToken) { mutableStateOf(false) }
                         SubcomposeAsyncImage(
                             model = ImageRequest.Builder(context)
                                 .data(resolvedModel)
+                                .setParameter("retry", retryToken, memoryCacheKey = null)
                                 .crossfade(true)
                                 .build(),
                             contentDescription = "عرض الصورة بالحجم الكامل",
                             contentScale = ContentScale.Fit,
                             modifier = transformModifier,
+                            onError = {
+                                if (!autoRefreshedInViewer && !message.storagePath.isNullOrBlank()) {
+                                    autoRefreshedInViewer = true
+                                    scope.launch {
+                                        val fresh = ChatMediaManager.resolveFreshDownloadUrl(
+                                            mediaUrl = null,
+                                            storagePath = message.storagePath,
+                                            forceRefresh = true,
+                                        )
+                                        if (!fresh.isNullOrBlank()) {
+                                            resolvedModel = fresh
+                                        }
+                                    }
+                                }
+                            },
                             loading = {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator(color = Color.White)
@@ -439,7 +456,11 @@ fun ZoomableFullscreenImageDialog(
                                         Button(
                                             onClick = {
                                                 scope.launch {
-                                                    val fresh = ChatMediaManager.resolveFreshDownloadUrl(null, message.storagePath)
+                                                    val fresh = ChatMediaManager.resolveFreshDownloadUrl(
+                                                        mediaUrl = null,
+                                                        storagePath = message.storagePath,
+                                                        forceRefresh = true,
+                                                    )
                                                     if (!fresh.isNullOrBlank()) {
                                                         resolvedModel = fresh
                                                     } else {
@@ -1009,3 +1030,92 @@ fun Media3VideoPlayerDialog(
         }
     }
 }
+
+@Composable
+fun SupabaseStorageAsyncImage(
+    mediaUrl: String?,
+    storagePath: String?,
+    contentDescription: String?,
+    contentScale: ContentScale = ContentScale.Crop,
+    sizePx: Int? = null,
+    modifier: Modifier = Modifier,
+    loading: @Composable (() -> Unit)? = null,
+    error: @Composable ((onRetry: () -> Unit) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var activeUrl by remember(mediaUrl, storagePath) { mutableStateOf(mediaUrl?.takeIf { it.isNotBlank() }) }
+    var attemptedRefresh by remember(mediaUrl, storagePath) { mutableStateOf(false) }
+    var refreshBusy by remember(mediaUrl, storagePath) { mutableStateOf(false) }
+    var retryCounter by remember(mediaUrl, storagePath) { mutableIntStateOf(0) }
+
+    LaunchedEffect(mediaUrl, storagePath) {
+        if (activeUrl.isNullOrBlank() && !storagePath.isNullOrBlank()) {
+            refreshBusy = true
+            activeUrl = ChatMediaManager.resolveFreshDownloadUrl(null, storagePath, forceRefresh = true)
+            attemptedRefresh = true
+            refreshBusy = false
+        }
+    }
+
+    val modelData = activeUrl
+    if (modelData.isNullOrBlank()) {
+        if (refreshBusy && loading != null) {
+            loading()
+        } else if (error != null) {
+            error {
+                scope.launch {
+                    refreshBusy = true
+                    activeUrl = ChatMediaManager.resolveFreshDownloadUrl(null, storagePath, forceRefresh = true)
+                    refreshBusy = false
+                    retryCounter++
+                }
+            }
+        }
+        return
+    }
+
+    val requestBuilder = ImageRequest.Builder(context)
+        .data(modelData)
+        .setParameter("retry", retryCounter, memoryCacheKey = null)
+        .crossfade(true)
+    if (sizePx != null && sizePx > 0) {
+        requestBuilder.size(sizePx)
+    }
+
+    SubcomposeAsyncImage(
+        model = requestBuilder.build(),
+        contentDescription = contentDescription,
+        contentScale = contentScale,
+        modifier = modifier,
+        onError = {
+            if (!attemptedRefresh && !storagePath.isNullOrBlank()) {
+                attemptedRefresh = true
+                scope.launch {
+                    val fresh = ChatMediaManager.resolveFreshDownloadUrl(null, storagePath, forceRefresh = true)
+                    if (!fresh.isNullOrBlank()) {
+                        activeUrl = fresh
+                        retryCounter++
+                    }
+                }
+            }
+        },
+        loading = {
+            loading?.invoke()
+        },
+        error = {
+            if (attemptedRefresh || storagePath.isNullOrBlank()) {
+                error?.invoke {
+                    scope.launch {
+                        val fresh = ChatMediaManager.resolveFreshDownloadUrl(null, storagePath, forceRefresh = true)
+                        if (!fresh.isNullOrBlank()) activeUrl = fresh
+                        retryCounter++
+                    }
+                }
+            } else {
+                loading?.invoke()
+            }
+        },
+    )
+}
+
