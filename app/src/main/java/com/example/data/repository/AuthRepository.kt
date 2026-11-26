@@ -83,7 +83,7 @@ data class UploadedAvatarResult(
     val isInlineFallback: Boolean = false,
 )
 
-class AuthRepository(
+open class AuthRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
     private val storageRepository: SupabaseStorageRepository = SupabaseStorageRepository.getInstance(),
@@ -95,8 +95,9 @@ class AuthRepository(
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
 
-    fun observePrivateProfile(uid: String): Flow<PrivateUser?> =
-        db.collection("users").document(uid)
+    open fun observePrivateProfile(uid: String): Flow<PrivateUser?> {
+        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(null)
+        return db.collection("users").document(uid)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObject(
@@ -104,9 +105,11 @@ class AuthRepository(
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
             }
+    }
 
-    fun observeBackups(uid: String): Flow<List<BackupRecord>> =
-        db.collection("users").document(uid).collection("backups")
+    fun observeBackups(uid: String): Flow<List<BackupRecord>> {
+        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("users").document(uid).collection("backups")
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -120,9 +123,11 @@ class AuthRepository(
                 }
                 throw error
             }
+    }
 
-    fun observeSessions(uid: String): Flow<List<SessionRecord>> =
-        db.collection("users").document(uid).collection("sessions")
+    fun observeSessions(uid: String): Flow<List<SessionRecord>> {
+        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("users").document(uid).collection("sessions")
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -136,9 +141,11 @@ class AuthRepository(
                 }
                 throw error
             }
+    }
 
-    fun observeBookmarks(uid: String): Flow<List<BookmarkedMessage>> =
-        db.collection("users").document(uid).collection("bookmarks")
+    fun observeBookmarks(uid: String): Flow<List<BookmarkedMessage>> {
+        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("users").document(uid).collection("bookmarks")
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -152,9 +159,11 @@ class AuthRepository(
                 }
                 throw error
             }
+    }
 
-    fun observeUserNotifications(uid: String): Flow<List<AppNotification>> =
-        db.collection("users").document(uid).collection("notifications")
+    fun observeUserNotifications(uid: String): Flow<List<AppNotification>> {
+        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("users").document(uid).collection("notifications")
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -168,9 +177,11 @@ class AuthRepository(
                 }
                 throw error
             }
+    }
 
-    fun observeRestoredMessages(uid: String): Flow<List<RestoredArchiveMessage>> =
-        db.collection("users").document(uid).collection("restoredMessages")
+    fun observeRestoredMessages(uid: String): Flow<List<RestoredArchiveMessage>> {
+        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("users").document(uid).collection("restoredMessages")
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -184,9 +195,11 @@ class AuthRepository(
                 }
                 throw error
             }
+    }
 
-    fun observeRestoredMessagesForChat(uid: String, chatId: String): Flow<List<Message>> =
-        db.collection("users").document(uid).collection("restoredMessages")
+    fun observeRestoredMessagesForChat(uid: String, chatId: String): Flow<List<Message>> {
+        if (uid.isBlank() || chatId.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("users").document(uid).collection("restoredMessages")
             .whereEqualTo("chatId", chatId)
             .snapshots()
             .map { snapshot ->
@@ -220,6 +233,7 @@ class AuthRepository(
                 }
                 emit(emptyList())
             }
+    }
 
     suspend fun ensureUserProfileSynced(firebaseUser: FirebaseUser): Result<Unit> {
         val uid = firebaseUser.uid
@@ -227,24 +241,23 @@ class AuthRepository(
         val directoryPath = "directory/$uid"
         return try {
             val rawName = firebaseUser.displayName?.trim()?.takeIf { it.isNotEmpty() }
-                ?: firebaseUser.email?.substringBefore("@")?.takeIf { it.isNotEmpty() }
+                ?: firebaseUser.email?.substringBefore("@")?.trim()?.takeIf { it.isNotEmpty() }
                 ?: "مستخدم وصال"
             val safeName = rawName.take(60)
-            val safeSearchName = safeName.lowercase().take(60)
             val safeEmail = firebaseUser.email?.trim()?.take(254)
             val safePhoto = firebaseUser.photoUrl?.toString()?.take(500)
             val colorIdx = (abs(uid.hashCode()) % 16).toLong()
 
             val privateRef = db.collection("users").document(uid)
             val existingPrivate = FirestoreProvider.getDocumentServerFirst(privateRef, timeoutMs = 10_000L)
-            if (existingPrivate == null) {
-                return Result.failure(IllegalStateException("تعذر الوصول للخادم لتجهيز الحساب، تحقق من الاتصال بالإنترنت ثم حاول مجدداً"))
-            }
+                ?: return Result.failure(IllegalStateException("تعذر الوصول للخادم لتجهيز الحساب، تحقق من الاتصال بالإنترنت ثم حاول مجدداً"))
+
             var showOnline = true
             var showPhoto = true
             var existingUsername: String? = null
             var existingNormalized: String? = null
             var existingObj: PrivateUser? = null
+            var resolvedPresence = PresenceStatus.AVAILABLE
 
             if (!existingPrivate.exists()) {
                 val payload = mutableMapOf<String, Any?>(
@@ -268,6 +281,7 @@ class AuthRepository(
                     "readReceiptsEnabled" to true,
                     "wallpaperPreset" to "AURORA_LAVENDER",
                     "onlineStatus" to "ONLINE",
+                    "presenceStatus" to PresenceStatus.AVAILABLE.name,
                     "lastSeen" to FieldValue.serverTimestamp(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
@@ -278,11 +292,19 @@ class AuthRepository(
                 existingObj = obj
                 showOnline = obj?.lastSeenPrivacy != "NOBODY"
                 showPhoto = obj?.profilePhotoPrivacy != "NOBODY"
-                existingUsername = obj?.username?.takeIf { it.isNotBlank() }
-                existingNormalized = obj?.normalizedUsername?.takeIf { it.isNotBlank() }
+                resolvedPresence = obj?.resolvedPresenceStatus() ?: PresenceStatus.AVAILABLE
+                val preservedOnlineStatus = if (!showOnline) {
+                    "OFFLINE"
+                } else if (resolvedPresence == PresenceStatus.AVAILABLE && obj?.onlineStatus == "ONLINE") {
+                    "ONLINE"
+                } else {
+                    resolvedPresence.name
+                }
+                existingUsername = obj?.username?.trim()?.takeIf { it.isNotEmpty() }
+                existingNormalized = obj?.normalizedUsername?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
                     ?: existingUsername?.lowercase()
                 val updates = mutableMapOf<String, Any>(
-                    "onlineStatus" to if (showOnline) "ONLINE" else "OFFLINE",
+                    "onlineStatus" to preservedOnlineStatus,
                     "lastSeen" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
@@ -290,53 +312,84 @@ class AuthRepository(
                     updates["email"] = safeEmail
                 }
                 if (safePhoto != null && obj?.photoUrl.isNullOrBlank()) updates["photoUrl"] = safePhoto
-                if (existingUsername != null && existingNormalized != null && obj?.normalizedUsername.isNullOrBlank()) {
-                    updates["normalizedUsername"] = existingNormalized
+                if (existingUsername != null &&
+                    existingNormalized != null &&
+                    obj?.normalizedUsername.isNullOrBlank() &&
+                    UsernamePolicy.validate(existingUsername) is UsernameValidationResult.Valid
+                ) {
+                    val usernameSnap = FirestoreProvider.getDocumentServerFirst(
+                        db.collection("usernames").document(existingNormalized),
+                        timeoutMs = 5_000L,
+                    )
+                    if (usernameSnap != null && usernameSnap.exists() && usernameSnap.getString("uid") == uid) {
+                        updates["normalizedUsername"] = existingNormalized
+                    }
                 }
                 privateRef.update(updates).await()
             }
 
             val dirRef = db.collection("directory").document(uid)
             val existingDir = FirestoreProvider.getDocumentServerFirst(dirRef, timeoutMs = 8_000L)
-            val canAttachClaimedUsername = !existingUsername.isNullOrBlank() && !existingNormalized.isNullOrBlank()
-            val resolvedProfileName = existingObj?.displayName?.takeIf { it.isNotBlank() } ?: safeName
-            val resolvedAbout = existingObj?.about?.takeIf { it.isNotBlank() } ?: "متاح على وصال"
+                ?: return Result.failure(IllegalStateException("تعذر مزامنة دليل الحساب، تحقق من الاتصال بالإنترنت ثم حاول مجدداً"))
+
+            val validatedUsername = existingUsername?.let { UsernamePolicy.validate(it) as? UsernameValidationResult.Valid }
+            val usernameOwnedInRegistry = if (validatedUsername != null) {
+                val existingDirNorm = existingDir.getString("normalizedUsername")
+                if (existingDir.exists() && existingDirNorm == validatedUsername.normalizedUsername) {
+                    true
+                } else {
+                    val usernameSnap = FirestoreProvider.getDocumentServerFirst(
+                        db.collection("usernames").document(validatedUsername.normalizedUsername),
+                        timeoutMs = 5_000L,
+                    )
+                    usernameSnap != null && usernameSnap.exists() && usernameSnap.getString("uid") == uid
+                }
+            } else {
+                false
+            }
+            val canAttachClaimedUsername = validatedUsername != null && usernameOwnedInRegistry
+            val resolvedProfileName = (existingObj?.displayName?.trim()?.takeIf { it.isNotEmpty() } ?: safeName).take(60)
+            val resolvedSearchName = resolvedProfileName.lowercase().ifBlank { "user" }.take(60)
+            val resolvedAbout = (existingObj?.about?.trim()?.takeIf { it.isNotEmpty() } ?: "متاح على وصال").take(140)
             val resolvedPhotoUrl = existingObj?.photoUrl?.takeIf { it.isNotBlank() } ?: safePhoto
             val resolvedPhotoBase64 = existingObj?.photoBase64?.takeIf { it.isNotBlank() }
+            val resolvedDirOnline = showOnline && resolvedPresence.showsOnlineDot
 
-            if (existingDir != null && !existingDir.exists()) {
+            if (!existingDir.exists()) {
                 val dirPayload = mutableMapOf<String, Any?>(
                     "uid" to uid,
-                    "displayName" to resolvedProfileName.take(60),
-                    "searchName" to resolvedProfileName.lowercase().take(60),
-                    "about" to resolvedAbout.take(140),
+                    "displayName" to resolvedProfileName,
+                    "searchName" to resolvedSearchName,
+                    "about" to resolvedAbout,
                     "avatarColorIndex" to colorIdx,
                     "photoUrl" to resolvedPhotoUrl,
                     "photoBase64" to resolvedPhotoBase64,
-                    "profileTheme" to existingObj?.profileTheme,
-                    "profileBadge" to existingObj?.profileBadge,
-                    "avatarFrame" to existingObj?.avatarFrame,
+                    "profileTheme" to existingObj?.profileTheme?.takeIf { it.isNotBlank() },
+                    "profileBadge" to existingObj?.profileBadge?.takeIf { it.isNotBlank() },
+                    "avatarFrame" to existingObj?.avatarFrame?.takeIf { it.isNotBlank() },
                     "profileLinks" to existingObj?.profileLinks?.takeIf { it.isNotEmpty() },
-                    "online" to showOnline,
+                    "online" to resolvedDirOnline,
+                    "presenceStatus" to resolvedPresence.name,
                     "discoverable" to true,
                     "showOnlineStatus" to showOnline,
                     "showPhoto" to showPhoto,
                     "lastSeenAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-                if (canAttachClaimedUsername) {
-                    dirPayload["username"] = existingUsername
-                    dirPayload["normalizedUsername"] = existingNormalized
-                    dirPayload["searchUsername"] = existingNormalized
+                if (canAttachClaimedUsername && validatedUsername != null) {
+                    dirPayload["username"] = validatedUsername.username
+                    dirPayload["normalizedUsername"] = validatedUsername.normalizedUsername
+                    dirPayload["searchUsername"] = validatedUsername.normalizedUsername
                 }
                 dirRef.set(dirPayload.filterValues { it != null }).await()
-            } else if (existingDir != null) {
-                val resolvedDirName = existingDir.getString("displayName")
-                    ?.takeIf { it.isNotBlank() }
-                    ?: existingPrivate.getString("displayName")?.takeIf { it.isNotBlank() }
-                    ?: safeName
+            } else {
+                val resolvedDirName = (
+                    existingDir.getString("displayName")?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: existingPrivate.getString("displayName")?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: safeName
+                    ).take(60)
                 val dirUpdates = mutableMapOf<String, Any>(
-                    "online" to showOnline,
+                    "online" to resolvedDirOnline,
                     "showOnlineStatus" to showOnline,
                     "showPhoto" to showPhoto,
                     "lastSeenAt" to FieldValue.serverTimestamp(),
@@ -344,20 +397,23 @@ class AuthRepository(
                 )
                 if (existingDir.getString("displayName").isNullOrBlank()) {
                     dirUpdates["displayName"] = resolvedDirName
-                    dirUpdates["searchName"] = resolvedDirName.lowercase()
+                    dirUpdates["searchName"] = resolvedDirName.lowercase().ifBlank { "user" }.take(60)
                 } else if (existingDir.getString("searchName").isNullOrBlank()) {
-                    dirUpdates["searchName"] = resolvedDirName.lowercase()
+                    dirUpdates["searchName"] = resolvedDirName.lowercase().ifBlank { "user" }.take(60)
                 }
                 if (!existingDir.contains("discoverable")) {
                     dirUpdates["discoverable"] = true
                 }
-                if (canAttachClaimedUsername) {
+                if (canAttachClaimedUsername && validatedUsername != null) {
                     val dirNorm = existingDir.getString("normalizedUsername")
                     val dirUser = existingDir.getString("username")
-                    if (dirNorm != existingNormalized || dirUser != existingUsername || existingDir.getString("searchUsername").isNullOrBlank()) {
-                        dirUpdates["username"] = existingUsername!!
-                        dirUpdates["normalizedUsername"] = existingNormalized!!
-                        dirUpdates["searchUsername"] = existingNormalized
+                    if (dirNorm != validatedUsername.normalizedUsername ||
+                        dirUser != validatedUsername.username ||
+                        existingDir.getString("searchUsername").isNullOrBlank()
+                    ) {
+                        dirUpdates["username"] = validatedUsername.username
+                        dirUpdates["normalizedUsername"] = validatedUsername.normalizedUsername
+                        dirUpdates["searchUsername"] = validatedUsername.normalizedUsername
                     }
                 }
                 if (resolvedPhotoUrl != null && existingDir.getString("photoUrl").isNullOrBlank()) {
@@ -372,6 +428,38 @@ class AuthRepository(
             handleFirestoreError(e, OperationType.WRITE, "$privatePath & $directoryPath")
             Result.failure(e)
         }
+    }
+
+    private suspend fun ensureProfileDocsReadyForUpdate(uid: String) {
+        val userRef = db.collection("users").document(uid)
+        val dirRef = db.collection("directory").document(uid)
+        val userCached = runCatching { userRef.get(Source.CACHE).await() }.getOrNull()?.exists() == true
+        val dirCached = runCatching { dirRef.get(Source.CACHE).await() }.getOrNull()?.exists() == true
+        if (userCached && dirCached) return
+
+        val userExists = userCached || (
+            FirestoreProvider.getDocumentServerFirst(userRef, timeoutMs = 2_500L)?.exists() == true
+            )
+        val dirExists = dirCached || (
+            FirestoreProvider.getDocumentServerFirst(dirRef, timeoutMs = 2_500L)?.exists() == true
+            )
+        if (!userExists || !dirExists) {
+            val currentUser = auth.currentUser
+                ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
+            ensureUserProfileSynced(currentUser).getOrThrow()
+        }
+    }
+
+    open suspend fun recoverProfileForUid(expectedUid: String): Result<Unit> {
+        if (expectedUid.isBlank()) {
+            return Result.failure(IllegalArgumentException("معرّف المستخدم غير صالح."))
+        }
+        val currentUser = auth.currentUser
+            ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً."))
+        if (currentUser.uid != expectedUid) {
+            return Result.failure(IllegalStateException("تعارض في هوية المستخدم؛ يرجى إعادة تسجيل الدخول بحساب Google."))
+        }
+        return ensureUserProfileSynced(currentUser)
     }
 
     suspend fun checkUsernameAvailability(rawUsername: String): UsernameAvailability {
@@ -698,13 +786,9 @@ class AuthRepository(
         }
         return try {
             val uid = requireUserId()
+            ensureProfileDocsReadyForUpdate(uid)
             val userRef = db.collection("users").document(uid)
             val dirRef = db.collection("directory").document(uid)
-            val userSnap = userRef.get().await()
-            val dirSnap = dirRef.get().await()
-            if (!userSnap.exists() || !dirSnap.exists()) {
-                auth.currentUser?.let { ensureUserProfileSynced(it) }
-            }
 
             val userUpdates = mutableMapOf<String, Any>(
                 "displayName" to cleanName,
@@ -821,13 +905,9 @@ class AuthRepository(
 
         return try {
             val uid = requireUserId()
+            ensureProfileDocsReadyForUpdate(uid)
             val userRef = db.collection("users").document(uid)
             val dirRef = db.collection("directory").document(uid)
-            val userSnap = userRef.get().await()
-            val dirSnap = dirRef.get().await()
-            if (!userSnap.exists() || !dirSnap.exists()) {
-                auth.currentUser?.let { ensureUserProfileSynced(it) }
-            }
 
             val showOnline = presenceStatus.showsOnlineDot
             val userUpdates = mutableMapOf<String, Any>(
@@ -892,11 +972,8 @@ class AuthRepository(
         val cleanEmail = EmailPolicy.normalize(rawEmail)
         return try {
             val uid = requireUserId()
+            ensureProfileDocsReadyForUpdate(uid)
             val userRef = db.collection("users").document(uid)
-            val snap = userRef.get().await()
-            if (!snap.exists()) {
-                auth.currentUser?.let { ensureUserProfileSynced(it) }
-            }
             userRef.update(
                 mapOf(
                     "email" to cleanEmail,
@@ -1027,6 +1104,7 @@ class AuthRepository(
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
+            ensureProfileDocsReadyForUpdate(uid)
             db.collection("users").document(uid).update(
                 mapOf(
                     "lastSeenPrivacy" to lastSeenPrivacy.name,
@@ -1058,6 +1136,7 @@ class AuthRepository(
     suspend fun saveCustomFolders(folders: List<CustomFolder>): Result<Unit> {
         return try {
             val uid = requireUserId()
+            ensureProfileDocsReadyForUpdate(uid)
             db.collection("users").document(uid).update(
                 mapOf(
                     "customFolders" to folders.take(20).map { it.encode() },
@@ -1086,6 +1165,7 @@ class AuthRepository(
         }
         return try {
             val uid = requireUserId()
+            ensureProfileDocsReadyForUpdate(uid)
             val exists = targetId in currentList
             val nextList = if (exists) {
                 currentList.filterNot { it == targetId }
@@ -1107,8 +1187,9 @@ class AuthRepository(
         }
     }
 
-    fun observeContacts(uid: String): Flow<List<ContactRecord>> =
-        db.collection("users").document(uid).collection("contacts")
+    fun observeContacts(uid: String): Flow<List<ContactRecord>> {
+        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("users").document(uid).collection("contacts")
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -1122,9 +1203,11 @@ class AuthRepository(
                 }
                 throw error
             }
+    }
 
-    fun observeIncomingContactRequests(uid: String): Flow<List<ContactRequest>> =
-        db.collection("contact_requests")
+    fun observeIncomingContactRequests(uid: String): Flow<List<ContactRequest>> {
+        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("contact_requests")
             .whereArrayContains("participantIds", uid)
             .snapshots()
             .map { snapshot ->
@@ -1141,9 +1224,11 @@ class AuthRepository(
                 }
                 throw error
             }
+    }
 
-    fun observeOutgoingContactRequests(uid: String): Flow<List<ContactRequest>> =
-        db.collection("contact_requests")
+    fun observeOutgoingContactRequests(uid: String): Flow<List<ContactRequest>> {
+        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("contact_requests")
             .whereArrayContains("participantIds", uid)
             .snapshots()
             .map { snapshot ->
@@ -1160,6 +1245,7 @@ class AuthRepository(
                 }
                 throw error
             }
+    }
 
     suspend fun sendContactRequest(
         target: DirectoryUser,
@@ -1363,10 +1449,11 @@ class AuthRepository(
             val token = tokenOverride?.takeIf { it.isNotBlank() }
                 ?: withTimeoutOrNull(2_000L) { FirebaseMessaging.getInstance().token.await() }.orEmpty()
             if (token.isNotBlank()) {
-                withTimeoutOrNull(1_500L) {
+                withTimeoutOrNull(3_000L) {
+                    ensureProfileDocsReadyForUpdate(uid)
                     db.collection("users").document(uid).update(
                         mapOf(
-                            "fcmToken" to token,
+                            "fcmToken" to token.take(512),
                             "updatedAt" to FieldValue.serverTimestamp(),
                         )
                     ).await()
@@ -2029,6 +2116,7 @@ class AuthRepository(
         val cleanText = customText.trim().take(60)
         return try {
             val uid = requireUserId()
+            ensureProfileDocsReadyForUpdate(uid)
             val showOnline = status.showsOnlineDot
             db.collection("users").document(uid).update(
                 mapOf(
@@ -2082,6 +2170,7 @@ class AuthRepository(
             .take(3)
         return try {
             val uid = requireUserId()
+            ensureProfileDocsReadyForUpdate(uid)
             val userUpdates = mutableMapOf<String, Any>(
                 "profileTheme" to cleanTheme,
                 "profileBadge" to cleanBadge,

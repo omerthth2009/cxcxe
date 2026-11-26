@@ -31,6 +31,7 @@ import com.example.data.repository.StatusRepository
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -65,13 +67,21 @@ class ContactProfileViewModel(
         .catch { emit(null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
-    private val allDirectory: StateFlow<List<DirectoryUser>> = chatRepository.observeDirectoryUsers()
-        .catch { emit(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    private val allDirectory: StateFlow<List<DirectoryUser>> = if (currentUserId.isBlank() || peerId.isBlank()) {
+        MutableStateFlow(emptyList())
+    } else {
+        chatRepository.observeDirectoryUsers()
+            .catch { emit(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    }
 
-    val peerUser: StateFlow<DirectoryUser?> = chatRepository.observeDirectoryUser(peerId)
-        .catch { emit(null) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+    val peerUser: StateFlow<DirectoryUser?> = if (peerId.isBlank() || currentUserId.isBlank()) {
+        MutableStateFlow(null)
+    } else {
+        chatRepository.observeDirectoryUser(peerId)
+            .catch { emit(null) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+    }
 
     val allChats: StateFlow<List<Chat>> = chatRepository.observeUserChats(currentUserId)
         .catch { emit(emptyList()) }
@@ -181,6 +191,10 @@ class ContactProfileViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     fun openOrCreateDirectChat(onReady: (String) -> Unit) {
+        if (peerId.isBlank() || currentUserId.isBlank()) {
+            viewModelScope.launch { _events.emit("معرّف المستخدم غير صالح") }
+            return
+        }
         val target = peerUser.value ?: DirectoryUser(uid = peerId, displayName = "مستخدم وصال")
         val myName = currentUserProfile.value?.displayName ?: "مستخدم وصال"
         viewModelScope.launch {
@@ -191,6 +205,10 @@ class ContactProfileViewModel(
     }
 
     fun startCall(callType: CallType, onCallStarted: (String) -> Unit) {
+        if (peerId.isBlank() || currentUserId.isBlank()) {
+            viewModelScope.launch { _events.emit("معرّف المستخدم غير صالح") }
+            return
+        }
         if (isBlocked.value) {
             viewModelScope.launch { _events.emit("قم بإلغاء حظر جهة الاتصال أولاً لإجراء مكالمة") }
             return
@@ -205,7 +223,7 @@ class ContactProfileViewModel(
     }
 
     fun toggleSavedContact() {
-        if (peerId == currentUserId) return
+        if (peerId.isBlank() || currentUserId.isBlank() || peerId == currentUserId) return
         val accepted = isAcceptedContact.value
         val incoming = incomingRequestFromPeer.value
         val outgoing = outgoingRequestToPeer.value
@@ -260,6 +278,7 @@ class ContactProfileViewModel(
     }
 
     fun toggleBlock() {
+        if (peerId.isBlank() || currentUserId.isBlank() || peerId == currentUserId) return
         viewModelScope.launch {
             val current = currentUserProfile.value?.blockedUserIds ?: emptyList()
             authRepository.updateChatPreferenceList("blockedUserIds", peerId, current)
@@ -270,6 +289,7 @@ class ContactProfileViewModel(
     }
 
     fun submitReport(reason: String, onDone: () -> Unit = {}) {
+        if (peerId.isBlank() || currentUserId.isBlank()) return
         viewModelScope.launch {
             authRepository.submitReport(peerId, "USER", reason)
                 .onSuccess {
@@ -549,6 +569,7 @@ sealed interface UserProfileSaveState {
     data class Error(val message: String) : UserProfileSaveState
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class UserProfileViewModel(
     private val authRepository: AuthRepository,
     val currentUserId: String,
@@ -561,16 +582,56 @@ class UserProfileViewModel(
     private val _saveState = MutableStateFlow<UserProfileSaveState>(UserProfileSaveState.Idle)
     val saveState: StateFlow<UserProfileSaveState> = _saveState.asStateFlow()
 
-    val profileState: StateFlow<UiState<PrivateUser?>> = authRepository.observePrivateProfile(currentUserId)
-        .map<PrivateUser?, UiState<PrivateUser?>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل بيانات الملف الشخصي")))
+    private val reloadNonce = MutableStateFlow(0)
+    private var attemptedAutoRecoveryForNonce = -1
+
+    val profileState: StateFlow<UiState<PrivateUser?>> = reloadNonce
+        .flatMapLatest { nonce ->
+            if (currentUserId.isBlank()) {
+                flowOf(UiState.Error("تعذر تحديد حساب المستخدم الحالي. يرجى إعادة تسجيل الدخول بحساب Google."))
+            } else {
+                authRepository.observePrivateProfile(currentUserId)
+                    .flatMapLatest { user ->
+                        if (user != null) {
+                            flowOf<UiState<PrivateUser?>>(UiState.Success(user))
+                        } else if (attemptedAutoRecoveryForNonce != nonce) {
+                            attemptedAutoRecoveryForNonce = nonce
+                            flow {
+                                emit(UiState.Loading)
+                                val recovery = authRepository.recoverProfileForUid(currentUserId)
+                                if (recovery.isFailure) {
+                                    val err = recovery.exceptionOrNull()
+                                    emit(
+                                        UiState.Error(
+                                            extractRootFirestoreMessage(
+                                                err ?: IllegalStateException("تعذر مزامنة الملف الشخصي"),
+                                                "تعذر مزامنة الملف الشخصي",
+                                            )
+                                        )
+                                    )
+                                } else {
+                                    delay(350L)
+                                    emit(UiState.Success(null))
+                                }
+                            }
+                        } else {
+                            flowOf<UiState<PrivateUser?>>(UiState.Success(null))
+                        }
+                    }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل بيانات الملف الشخصي")))
+                    }
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    fun retryProfileLoad() {
+        reloadNonce.value += 1
+    }
 
     fun saveProfile(
         displayName: String,
@@ -581,6 +642,10 @@ class UserProfileViewModel(
         clearAvatar: Boolean,
         onSaved: () -> Unit = {},
     ) {
+        if (currentUserId.isBlank()) {
+            _saveState.value = UserProfileSaveState.Error("يرجى تسجيل الدخول بحساب Google أولاً")
+            return
+        }
         val currentState = _saveState.value
         if (currentState is UserProfileSaveState.UploadingAvatar || currentState is UserProfileSaveState.SavingProfile) {
             return

@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -27,11 +26,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,29 +41,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -85,27 +80,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.ui.res.painterResource
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
-import com.example.R
 import com.example.data.media.MediaCompressor
 import com.example.data.model.AvatarFramePreset
 import com.example.ui.theme.AvatarPalette
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WallpaperPreset
+import com.example.ui.theme.WesalDimens
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.abs
-
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Surface
 
 @Composable
 fun AuroraGlassBackground(
@@ -113,7 +100,6 @@ fun AuroraGlassBackground(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val glass = LocalWesalColors.current
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -125,22 +111,23 @@ fun AuroraGlassBackground(
 @Composable
 fun FrostedGlassSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(20.dp),
+    shape: Shape = RoundedCornerShape(WesalDimens.RadiusLg),
     containerColor: Color = LocalWesalColors.current.glassHigh,
     borderHighlight: Boolean = true,
-    elevation: Dp = 1.dp,
+    @Suppress("UNUSED_PARAMETER")
+    elevation: Dp = 0.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val borderColor = if (borderHighlight) {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+        MaterialTheme.colorScheme.outlineVariant
     } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     }
     val baseMod = modifier
         .clip(shape)
         .background(containerColor)
-        .border(BorderStroke(0.8.dp, borderColor), shape)
+        .border(BorderStroke(WesalDimens.HairlineWidth, borderColor), shape)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
 
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
@@ -152,10 +139,10 @@ fun FrostedGlassSurface(
 fun GlassIconContainer(
     icon: ImageVector,
     tint: Color = MaterialTheme.colorScheme.primary,
-    backgroundColor: Color = tint.copy(alpha = 0.12f),
-    containerSize: Dp = 44.dp,
-    iconSize: Dp = 22.dp,
-    shape: Shape = RoundedCornerShape(14.dp),
+    backgroundColor: Color = tint.copy(alpha = 0.11f),
+    containerSize: Dp = 38.dp,
+    iconSize: Dp = 20.dp,
+    shape: Shape = RoundedCornerShape(WesalDimens.RadiusSm),
     contentDescription: String? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -186,28 +173,28 @@ fun GlassGradientButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(WesalDimens.RadiusMd),
         contentPadding = PaddingValues(horizontal = 20.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
-            disabledContainerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f),
+            disabledContainerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f),
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
-        modifier = modifier.height(50.dp),
+        modifier = modifier.height(48.dp),
     ) {
         if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(19.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
         }
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }
@@ -231,7 +218,6 @@ fun FloatingGlassBottomDock(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = glass.canvasSecondary,
-        tonalElevation = 2.dp,
     ) {
         Column(
             modifier = Modifier
@@ -239,13 +225,13 @@ fun FloatingGlassBottomDock(
                 .navigationBarsPadding(),
         ) {
             HorizontalDivider(
-                thickness = 0.6.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                thickness = WesalDimens.DividerThickness,
+                color = MaterialTheme.colorScheme.outlineVariant,
             )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(68.dp)
+                    .height(WesalDimens.BottomBarHeight)
                     .padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
@@ -284,49 +270,49 @@ fun GlassNavDockItem(
         } else {
             Color.Transparent
         },
-        animationSpec = tween(200),
+        animationSpec = tween(180),
         label = "dockIndicatorBg",
     )
     val indicatorWidth by animateDpAsState(
-        targetValue = if (selected) 58.dp else 32.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        targetValue = if (selected) 54.dp else 28.dp,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 460f),
         label = "dockIndicatorWidth",
     )
     val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.07f else 1f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f),
+        targetValue = if (selected) 1.04f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
         label = "dockIconScale",
     )
     val iconColor by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = tween(180),
+        animationSpec = tween(160),
         label = "dockIconTint",
     )
     val labelColor by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = tween(180),
+        animationSpec = tween(160),
         label = "dockLabelTint",
     )
 
     Column(
         modifier = modifier
-            .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .defaultMinSize(minHeight = WesalDimens.TouchMin)
+            .clip(RoundedCornerShape(WesalDimens.RadiusMd))
             .clickable(onClick = onClick)
-            .padding(vertical = 5.dp, horizontal = 2.dp),
+            .padding(vertical = 4.dp, horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Box(
             modifier = Modifier
-                .width(58.dp)
-                .height(32.dp),
+                .width(54.dp)
+                .height(28.dp),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
                     .width(indicatorWidth)
-                    .height(30.dp)
+                    .height(28.dp)
                     .clip(CircleShape)
                     .background(indicatorColor),
             )
@@ -352,7 +338,7 @@ fun GlassNavDockItem(
                     contentDescription = label,
                     tint = iconColor,
                     modifier = Modifier
-                        .size(22.dp)
+                        .size(WesalDimens.IconLg)
                         .graphicsLayer {
                             scaleX = iconScale
                             scaleY = iconScale
@@ -365,7 +351,7 @@ fun GlassNavDockItem(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
             color = labelColor,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -377,7 +363,7 @@ fun GlassNavDockItem(
 fun WesalAvatar(
     name: String,
     colorIndex: Int = abs(name.hashCode()) % AvatarPalette.size,
-    size: Dp = 50.dp,
+    size: Dp = WesalDimens.AvatarRow,
     online: Boolean = false,
     isGroup: Boolean = false,
     isSavedMessages: Boolean = false,
@@ -388,13 +374,13 @@ fun WesalAvatar(
     photoUrl: String? = null,
 ) {
     val primaryColor = if (isSavedMessages) MaterialTheme.colorScheme.primary else AvatarPalette[abs(colorIndex) % AvatarPalette.size]
-    val secondaryColor = if (isSavedMessages) MaterialTheme.colorScheme.secondary else AvatarPalette[(abs(colorIndex) + 3) % AvatarPalette.size]
+    val secondaryColor = if (isSavedMessages) MaterialTheme.colorScheme.tertiary else AvatarPalette[(abs(colorIndex) + 3) % AvatarPalette.size]
     val initials = rememberInitials(name, isGroup)
     val glass = LocalWesalColors.current
-    val resolvedGapColor = frameGapColor ?: glass.glassHigh
+    val resolvedGapColor = frameGapColor ?: glass.canvasSecondary
     val hasCustomFrame = !isSavedMessages && framePreset != AvatarFramePreset.CLASSIC
-    val outerRingWidth = if (hasCustomFrame) (size.value * 0.062f).dp.coerceIn(2.2.dp, 4.5.dp) else 1.5.dp
-    val innerGapWidth = if (hasCustomFrame) (size.value * 0.032f).dp.coerceIn(1.2.dp, 2.5.dp) else 0.dp
+    val outerRingWidth = if (hasCustomFrame) (size.value * 0.056f).dp.coerceIn(2.dp, 4.dp) else 0.8.dp
+    val innerGapWidth = if (hasCustomFrame) (size.value * 0.028f).dp.coerceIn(1.2.dp, 2.2.dp) else 0.dp
     val avatarBitmap by androidx.compose.runtime.produceState(
         initialValue = if (isSavedMessages) null else MediaCompressor.getCachedBitmap(photoBase64),
         key1 = photoBase64,
@@ -407,20 +393,6 @@ fun WesalAvatar(
         }
     }
 
-    val pulseScale = if (online) {
-        val infiniteTransition = rememberInfiniteTransition(label = "onlinePulse")
-        val scale by infiniteTransition.animateFloat(
-            initialValue = 0.94f,
-            targetValue = 1.14f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(1400, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "onlineScale",
-        )
-        scale
-    } else 1f
-
     val frameBrush = if (hasCustomFrame) {
         Brush.sweepGradient(
             colors = listOf(
@@ -432,9 +404,8 @@ fun WesalAvatar(
             )
         )
     } else {
-        Brush.linearGradient(
-            colors = listOf(Color.White.copy(alpha = 0.82f), Color.White.copy(alpha = 0.42f))
-        )
+        val rim = MaterialTheme.colorScheme.outlineVariant
+        Brush.linearGradient(colors = listOf(rim, rim))
     }
 
     Box(modifier = modifier.size(size)) {
@@ -477,7 +448,7 @@ fun WesalAvatar(
                         imageVector = Icons.Rounded.Group,
                         contentDescription = "مجموعة",
                         tint = Color.White,
-                        modifier = Modifier.size(size * 0.48f),
+                        modifier = Modifier.size(size * 0.46f),
                     )
                 } else {
                     Text(
@@ -485,10 +456,10 @@ fun WesalAvatar(
                         color = Color.White,
                         style = when {
                             size >= 72.dp -> MaterialTheme.typography.headlineSmall
-                            size >= 54.dp -> MaterialTheme.typography.titleLarge
+                            size >= 52.dp -> MaterialTheme.typography.titleLarge
                             else -> MaterialTheme.typography.titleMedium
                         },
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
@@ -497,7 +468,7 @@ fun WesalAvatar(
                     imageVector = Icons.Rounded.Bookmark,
                     contentDescription = "الرسائل المحفوظة",
                     tint = Color.White,
-                    modifier = Modifier.size(size * 0.48f),
+                    modifier = Modifier.size(size * 0.46f),
                 )
             } else if (cleanPhotoUrl != null) {
                 val context = LocalContext.current
@@ -522,11 +493,7 @@ fun WesalAvatar(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size((size.value * 0.27f).dp.coerceIn(11.dp, 18.dp))
-                    .graphicsLayer {
-                        scaleX = pulseScale
-                        scaleY = pulseScale
-                    }
+                    .size((size.value * 0.25f).dp.coerceIn(10.dp, 16.dp))
                     .clip(CircleShape)
                     .background(glass.onlinePulse)
                     .border(2.dp, resolvedGapColor, CircleShape)
@@ -550,21 +517,18 @@ private fun rememberInitials(name: String, isGroup: Boolean): String {
 fun SegmentedStatusRing(
     segmentCount: Int,
     hasUnseen: Boolean,
-    size: Dp = 66.dp,
+    size: Dp = 60.dp,
     content: @Composable () -> Unit,
 ) {
     val glass = LocalWesalColors.current
     val count = segmentCount.coerceAtLeast(1)
+    val unseenColor = MaterialTheme.colorScheme.primary
+    val unseenSecondary = MaterialTheme.colorScheme.tertiary
     val unseenBrush = Brush.sweepGradient(
-        colors = listOf(
-            MaterialTheme.colorScheme.primary,
-            MaterialTheme.colorScheme.secondary,
-            MaterialTheme.colorScheme.tertiary,
-            MaterialTheme.colorScheme.primary,
-        )
+        colors = listOf(unseenColor, unseenSecondary, unseenColor)
     )
     val seenBrush = Brush.sweepGradient(
-        colors = listOf(glass.statusSeenMuted.copy(alpha = 0.55f), glass.statusSeenMuted.copy(alpha = 0.55f))
+        colors = listOf(glass.statusSeenMuted.copy(alpha = 0.5f), glass.statusSeenMuted.copy(alpha = 0.5f))
     )
 
     Box(
@@ -572,7 +536,7 @@ fun SegmentedStatusRing(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokePx = 3.dp.toPx()
+            val strokePx = 2.5.dp.toPx()
             val gapDegrees = if (count == 1) 0f else 10f
             val sweepPerSegment = (360f - count * gapDegrees) / count
             for (i in 0 until count) {
@@ -586,7 +550,7 @@ fun SegmentedStatusRing(
                 )
             }
         }
-        Box(modifier = Modifier.size(size - 9.dp), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.size(size - 8.dp), contentAlignment = Alignment.Center) {
             content()
         }
     }
@@ -598,107 +562,39 @@ fun ChatAuroraWallpaper(
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalWesalColors.current
-    val useDarkTexture = glass.isDark || preset.isDarkWallpaper
-    val patternColor = if (useDarkTexture) {
-        MaterialTheme.colorScheme.primary.copy(alpha = preset.patternAlpha * 0.16f)
-    } else {
-        MaterialTheme.colorScheme.primary.copy(alpha = preset.patternAlpha * 0.25f)
-    }
-    Box(modifier = modifier.fillMaxSize()) {
-        if (useDarkTexture) {
-            Image(
-                painter = painterResource(id = R.drawable.img_nocturnal_wallpaper),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alpha = 0.14f,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithCache {
-                    val bgBrush = if (useDarkTexture) {
-                        Brush.linearGradient(
-                            colors = listOf(
-                                glass.canvasBase.copy(alpha = 0.94f),
-                                preset.primaryTint.copy(alpha = 0.80f),
-                                preset.secondaryTint.copy(alpha = 0.76f),
-                                glass.canvasBase.copy(alpha = 0.94f),
-                            ),
-                            start = Offset.Zero,
-                            end = Offset(size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f)),
-                        )
-                    } else {
-                        Brush.linearGradient(
-                            colors = listOf(
-                                glass.canvasBase,
-                                preset.primaryTint.copy(alpha = 0.52f),
-                                preset.secondaryTint.copy(alpha = 0.58f),
-                                glass.canvasBase,
-                            ),
-                            start = Offset.Zero,
-                            end = Offset(size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f)),
-                        )
-                    }
-                    val step = 68.dp.toPx()
-                    val stroke = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round)
-                    val path = Path().apply {
-                        val circleR = 6.dp.toPx()
-                        val halfRectW = 7.dp.toPx()
-                        val halfRectH = 5.dp.toPx()
-                        val rectRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
-                        val crossR = 5.5.dp.toPx()
-                        val arcW = 16.dp.toPx()
-                        val arcH = 10.dp.toPx()
-                        val arcHalfW = 8.dp.toPx()
-                        val arcHalfH = 5.dp.toPx()
-                        var row = 0
-                        var y = step / 2f
-                        while (y < size.height + step) {
-                            var x = if (row % 2 == 0) 0f else step / 2f
-                            while (x < size.width + step) {
-                                when ((row + (x / step).toInt()) % 4) {
-                                    0 -> addOval(Rect(x - circleR, y - circleR, x + circleR, y + circleR))
-                                    1 -> addRoundRect(
-                                        RoundRect(
-                                            left = x - halfRectW,
-                                            top = y - halfRectH,
-                                            right = x + halfRectW,
-                                            bottom = y + halfRectH,
-                                            cornerRadius = rectRadius,
-                                        )
-                                    )
-                                    2 -> {
-                                        moveTo(x - crossR, y)
-                                        lineTo(x + crossR, y)
-                                        moveTo(x, y - crossR)
-                                        lineTo(x, y + crossR)
-                                    }
-                                    else -> addArc(
-                                        oval = Rect(
-                                            left = x - arcHalfW,
-                                            top = y - arcHalfH,
-                                            right = x - arcHalfW + arcW,
-                                            bottom = y - arcHalfH + arcH,
-                                        ),
-                                        startAngleDegrees = 20f,
-                                        sweepAngleDegrees = 140f,
-                                    )
-                                }
-                                x += step
-                            }
-                            y += step
-                            row++
+    val dotColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (glass.isDark) 0.032f else 0.035f)
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val bgBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        glass.canvasBase,
+                        preset.primaryTint,
+                        preset.secondaryTint,
+                        glass.canvasBase,
+                    )
+                )
+                val step = 28.dp.toPx()
+                val radius = 1.1.dp.toPx()
+                onDrawBehind {
+                    drawRect(brush = bgBrush)
+                    var y = step / 2f
+                    while (y < size.height) {
+                        var x = step / 2f
+                        while (x < size.width) {
+                            drawCircle(
+                                color = dotColor,
+                                radius = radius,
+                                center = Offset(x, y),
+                            )
+                            x += step
                         }
-                    }
-                    onDrawBehind {
-                        drawRect(brush = bgBrush)
-                        drawPath(path = path, color = patternColor, style = stroke)
+                        y += step
                     }
                 }
-        )
-    }
+            }
+    )
 }
 
 @Composable
@@ -710,7 +606,7 @@ fun AnimatedTypingDots(
     val dotOffsets = List(3) { index ->
         transition.animateFloat(
             initialValue = 0f,
-            targetValue = -4f,
+            targetValue = -3.5f,
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = 450, delayMillis = index * 130, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse,
@@ -726,7 +622,7 @@ fun AnimatedTypingDots(
         dotOffsets.forEach { offsetState ->
             Box(
                 modifier = Modifier
-                    .size(5.dp)
+                    .size(4.5.dp)
                     .graphicsLayer { translationY = offsetState.value }
                     .clip(CircleShape)
                     .background(color)
@@ -744,9 +640,11 @@ fun WaveformBars(
     modifier: Modifier = Modifier,
     @Suppress("UNUSED_PARAMETER")
     isPlaying: Boolean = false,
+    height: Dp = 20.dp,
+    maxBarHeightDp: Float = 18f,
     onSeek: ((Float) -> Unit)? = null,
 ) {
-    val bars = if (amplitudes.isEmpty()) List(26) { 8L } else amplitudes
+    val bars = if (amplitudes.isEmpty()) List(26) { 18L } else amplitudes
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val seekModifier = if (onSeek != null) {
         Modifier
@@ -770,7 +668,7 @@ fun WaveformBars(
     }
     Row(
         modifier = modifier
-            .height(30.dp)
+            .height(height)
             .then(seekModifier),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -780,15 +678,16 @@ fun WaveformBars(
             val isActive = fraction <= progress
             val color by animateColorAsState(
                 targetValue = if (isActive) activeColor else inactiveColor,
-                animationSpec = tween(durationMillis = 110),
+                animationSpec = tween(durationMillis = 100),
                 label = "waveBarColor",
             )
-            val barHeight = (4f + (amp.coerceIn(8L, 100L) / 100f) * 24f).coerceIn(4f, 28f).dp
+            val span = (maxBarHeightDp - 3.5f).coerceAtLeast(4f)
+            val barHeight = (3.5f + (amp.coerceIn(8L, 100L) / 100f) * span).coerceIn(3.5f, maxBarHeightDp).dp
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(barHeight)
-                    .clip(RoundedCornerShape(3.dp))
+                    .clip(RoundedCornerShape(2.dp))
                     .background(color)
             )
         }
@@ -807,74 +706,57 @@ fun EmptyStatePanel(
     modifier: Modifier = Modifier,
 ) {
     val accent = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-    val accentSecondary = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 24.dp, vertical = 20.dp),
         contentAlignment = Alignment.Center,
     ) {
-        FrostedGlassSurface(
+        Column(
             modifier = Modifier
-                .widthIn(max = 420.dp)
-                .fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
-            containerColor = LocalWesalColors.current.glassHigh,
-            elevation = 8.dp,
+                .widthIn(max = 360.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
-            Column(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(84.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    accent.copy(alpha = 0.16f),
-                                    accentSecondary.copy(alpha = 0.18f),
-                                )
-                            )
-                        )
-                        .border(1.dp, accent.copy(alpha = 0.16f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (isError) Icons.Rounded.ErrorOutline else icon,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(38.dp),
-                    )
-                }
+                Icon(
+                    imageVector = if (isError) Icons.Rounded.ErrorOutline else icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            if (!actionLabel.isNullOrBlank() && onActionClick != null) {
                 Spacer(modifier = Modifier.height(18.dp))
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
+                GlassGradientButton(
+                    text = actionLabel,
+                    icon = actionIcon,
+                    onClick = onActionClick,
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                if (!actionLabel.isNullOrBlank() && onActionClick != null) {
-                    Spacer(modifier = Modifier.height(20.dp))
-                    GlassGradientButton(
-                        text = actionLabel,
-                        icon = actionIcon,
-                        onClick = onActionClick,
-                    )
-                }
             }
         }
     }
@@ -885,63 +767,58 @@ fun GlassSkeletonList(
     count: Int = 5,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalWesalColors.current
     val transition = rememberInfiniteTransition(label = "skeletonPulse")
     val alpha by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.72f,
+        initialValue = 0.25f,
+        targetValue = 0.55f,
         animationSpec = infiniteRepeatable(
             animation = tween(900, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "skeletonAlpha",
     )
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    val baseFill = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(modifier = modifier.fillMaxWidth()) {
         repeat(count) { idx ->
-            FrostedGlassSurface(
-                shape = RoundedCornerShape(22.dp),
-                containerColor = glass.glassMedium,
-                elevation = 0.dp,
-                modifier = Modifier.fillMaxWidth(),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = WesalDimens.RowHorizontal, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .size(WesalDimens.AvatarRow)
+                        .clip(CircleShape)
+                        .background(baseFill.copy(alpha = alpha * 0.28f))
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha * 0.25f))
+                            .fillMaxWidth(if (idx % 2 == 0) 0.42f else 0.56f)
+                            .height(13.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(baseFill.copy(alpha = alpha * 0.28f))
                     )
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(if (idx % 2 == 0) 0.45f else 0.6f)
-                                .height(14.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha * 0.24f))
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.85f)
-                                .height(11.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha * 0.16f))
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.78f)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(baseFill.copy(alpha = alpha * 0.18f))
+                    )
                 }
+            }
+            if (idx < count - 1) {
+                HorizontalDivider(
+                    thickness = WesalDimens.DividerThickness,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(start = 76.dp, end = 16.dp),
+                )
             }
         }
     }
@@ -1011,7 +888,7 @@ fun formatFileSize(bytes: Long?): String {
     return if (b < 1024) "$b B" else "${b / 1024} KB"
 }
 
-fun parseHexColor(hex: String, fallback: Color = Color(0xFF00A884)): Color {
+fun parseHexColor(hex: String, fallback: Color = Color(0xFF5B7CFA)): Color {
     return try {
         Color(android.graphics.Color.parseColor(hex))
     } catch (_: Exception) {

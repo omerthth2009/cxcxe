@@ -484,7 +484,7 @@ fun FullscreenAvatarViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xEA060B14))
+                .background(Color(0xEE0E1013))
                 .clickable(onClick = onDismiss)
                 .padding(24.dp),
         ) {
@@ -505,17 +505,17 @@ fun FullscreenAvatarViewerDialog(
                 WesalAvatar(
                     name = displayName,
                     colorIndex = colorIndex,
-                    size = 220.dp,
+                    size = 200.dp,
                     photoBase64 = photoBase64,
                     framePreset = frame,
-                    frameGapColor = Color(0xFF0B1320),
+                    frameGapColor = Color(0xFF15181D),
                     photoUrl = photoUrl,
                 )
 
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = glass.glassHigh.copy(alpha = 0.16f),
-                    border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.18f)),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF15181D),
+                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -530,17 +530,17 @@ fun FullscreenAvatarViewerDialog(
                                 text = displayName,
                                 style = MaterialTheme.typography.titleLarge,
                                 color = Color.White,
-                                fontWeight = FontWeight.ExtraBold,
+                                fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
                             )
-                            WesalProfileBadgeIcon(badge = badge, size = 21.dp)
+                            WesalProfileBadgeIcon(badge = badge, size = 20.dp)
                         }
                         if (!username.isNullOrBlank()) {
                             Text(
                                 text = "@$username",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = Color(0xFF5EEAD4),
-                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF91A7FF),
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                         if (badge != ProfileBadgePreset.NONE || frame != AvatarFramePreset.CLASSIC) {

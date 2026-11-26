@@ -125,9 +125,9 @@ fun LocationMapPreviewBox(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF0E1D1B))
-            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(16.dp)),
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF131720))
+            .border(0.8.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)),
     ) {
         val boxW = maxWidth
         val boxH = maxHeight
@@ -136,12 +136,12 @@ fun LocationMapPreviewBox(
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.linearGradient(
-                    colors = listOf(Color(0xFF0E2924), Color(0xFF143832), Color(0xFF0A1B19))
+                    colors = listOf(Color(0xFF141923), Color(0xFF1A212E), Color(0xFF11151D))
                 )
             )
             val stepX = size.width / 8f
             val stepY = size.height / 5f
-            val gridColor = Color.White.copy(alpha = 0.08f)
+            val gridColor = Color.White.copy(alpha = 0.06f)
             for (i in 1..7) {
                 drawLine(gridColor, Offset(stepX * i, 0f), Offset(stepX * i, size.height), strokeWidth = 1.2f)
             }
@@ -150,13 +150,13 @@ fun LocationMapPreviewBox(
             }
             // Diagonal road accent lines
             drawLine(
-                color = Color(0xFF2DD4BF).copy(alpha = 0.16f),
+                color = primaryColor.copy(alpha = 0.24f),
                 start = Offset(0f, size.height * 0.78f),
                 end = Offset(size.width, size.height * 0.22f),
                 strokeWidth = 6f,
             )
             drawLine(
-                color = Color.White.copy(alpha = 0.10f),
+                color = Color.White.copy(alpha = 0.09f),
                 start = Offset(size.width * 0.22f, 0f),
                 end = Offset(size.width * 0.68f, size.height),
                 strokeWidth = 4f,

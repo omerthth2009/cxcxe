@@ -2642,5 +2642,64 @@ test("Participant can update single unreadCounts.<uid> entry via dot-notation wh
   assert.equal(finalChat.data().unreadCounts[ALICE_UID], 0);
 });
 
+test("Regression: themePreset enforces 40-char limit and directory/users allow PresenceStatus values", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const past = new Date(Date.now() - 2000);
+  const dmId = [ALICE_UID, BOB_UID].sort().join("_");
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "أحمد",
+      about: "متاح على وصال",
+      onlineStatus: "STUDYING",
+      presenceStatus: "STUDYING",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("directory").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "أحمد",
+      searchName: "أحمد",
+      about: "متاح على وصال",
+      avatarColorIndex: 2,
+      online: true,
+      presenceStatus: "STUDYING",
+      discoverable: true,
+      showOnlineStatus: true,
+      showPhoto: true,
+      lastSeenAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(dmId).set({
+      type: "DIRECT",
+      title: "",
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "سارة" },
+      adminIds: [ALICE_UID, BOB_UID],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      themePreset: "A".repeat(40),
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertFails(
+    aliceDb.collection("chats").doc(dmId).update({
+      themePreset: "A".repeat(41),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
 
 

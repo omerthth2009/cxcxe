@@ -1,13 +1,13 @@
 # Wesal (وصال) — Firebase Architecture, Messaging & Deployment Guide
 
 ## 1. Provisioned Runtime Backend
-This project (`gen-lang-client-0475217599`) connects to Firebase Authentication (Google Sign-In via Jetpack Credential Manager), Cloud Firestore Enterprise using named database ID `ai-studio-android-cxcxe-70c4eed2-af11-4fbd-8326-f7e2d305332a` (configured in `app/src/main/res/values/firebase_applet_config.xml`), Firebase Storage (`gen-lang-client-0475217599.firebasestorage.app`), and Firebase Cloud Messaging (`WesalMessagingService`).
+This project (`gen-lang-client-0220507137`) connects to Firebase Authentication (Google Sign-In via Jetpack Credential Manager), Cloud Firestore Enterprise using named database ID `ai-studio-android-cxcxe-87092b03-6151-4531-a974-b339277020a6` (configured in `app/src/main/res/values/firebase_applet_config.xml`), Firebase AI Logic + App Check, Firebase Cloud Messaging (`WesalMessagingService`), and Supabase Storage (`wesal-voice`, `wesal-chat-media`, `wesal-statuses`, `wesal-avatars`) gated by the `media-gate` Edge Function.
 
 > **Environment & Storage Notes:**
-> - Voice messages up to 120 seconds record to `.m4a` and upload to Firebase Storage at `voice_messages/{conversationId}/{messageId}.m4a` via durable WorkManager retries (`MessageOutboxWorker`), storing metadata and `mediaUrl` in Firestore (inline audio Base64 in Firestore is strictly disabled).
-> - Text Status stories (`TEXT`) operate end-to-end via Firestore (`statuses/{statusId}`) with backend-enforced `audienceUids` privacy (`CONTACTS` default, `CUSTOM`, `EXCLUDE`, `EVERYONE`); photo/video attachments, image/video story creation, and voice/video calling UI workflows are temporarily disabled while keeping their architecture intact for a future phase.
+> - Voice messages up to 120 seconds record to `.m4a` and upload to Supabase Storage (`wesal-voice` at `voice_messages/{conversationId}/{messageId}.m4a` via `media-gate` signed URLs) through durable WorkManager retries (`MessageOutboxWorker`), storing metadata and `storagePath`/`mediaUrl` in Firestore.
+> - Text Status stories (`TEXT`) operate end-to-end via Firestore (`statuses/{statusId}`) with backend-enforced `audienceUids` privacy (`CONTACTS` default, `CUSTOM`, `EXCLUDE`, `EVERYONE`); photo/video story creation and voice/video calling UI workflows are temporarily disabled while keeping their architecture intact for a future phase.
 > - FCM push notifications suppress foreground banners when the user is already viewing the target conversation (`WesalNotificationHelper.activeChatId`).
-> - Production `/storage.rules`, `/functions/index.js`, and `/firestore.indexes.json` are included at the repository root for Firebase CLI deployment.
+> - Production `/storage.rules`, `/functions/index.js`, `/firestore.indexes.json`, and `/supabase/functions/media-gate/index.ts` are included at the repository root for CLI deployment.
 
 ## 2. Firestore Data Model
 - `/users/{userId}` (`PrivateUser`): Private account metadata, email, `photoBase64`, pinned/archived/muted chat lists, `blockedUserIds`, `customFolders`, privacy settings (`lastSeenPrivacy`, `profilePhotoPrivacy`, `storyPrivacyDefault`, `readReceiptsEnabled`), `fcmToken`, and `wallpaperPreset`.

@@ -316,8 +316,8 @@ fun ChatsTabScreen(
         )
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             items(filters) { (filter, label) ->
                 val selected = selectedCustomFolderId == null && selectedFilter == filter
@@ -328,10 +328,10 @@ fun ChatsTabScreen(
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         )
                     },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(8.dp),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -355,10 +355,10 @@ fun ChatsTabScreen(
                         Text(
                             text = folder.name,
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         )
                     },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(8.dp),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -384,7 +384,7 @@ fun ChatsTabScreen(
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(8.dp),
                     )
                     DropdownMenu(
                         expanded = showSortMenu,
@@ -426,7 +426,7 @@ fun ChatsTabScreen(
                             style = MaterialTheme.typography.labelMedium,
                         )
                     },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(8.dp),
                 )
             }
         }
@@ -607,7 +607,7 @@ fun ChatsTabScreen(
                                     val isSaved = peerId == null && chat.resolvedType() == ChatType.DIRECT
                                     val isChatPinned = chat.id in pinnedIds
                                     val isChatArchived = chat.id in archivedIds
-                                    val showDivider = !isChatPinned && index < state.data.lastIndex && (state.data[index + 1].id !in pinnedIds)
+                                    val showDivider = index < state.data.lastIndex
                                     val dismissState = rememberSwipeToDismissBoxState(
                                         confirmValueChange = { value ->
                                             when (value) {
@@ -649,15 +649,13 @@ fun ChatsTabScreen(
                                             backgroundContent = {
                                                 val dir = dismissState.dismissDirection
                                                 val bgColor = when (dir) {
-                                                    SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
-                                                    SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                                    SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
+                                                    SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                                                     SwipeToDismissBoxValue.Settled -> Color.Transparent
                                                 }
                                                 Box(
                                                     modifier = Modifier
                                                         .fillMaxSize()
-                                                        .padding(horizontal = if (isChatPinned) 12.dp else 0.dp)
-                                                        .clip(RoundedCornerShape(if (isChatPinned) 20.dp else 0.dp))
                                                         .background(bgColor)
                                                         .padding(horizontal = 20.dp),
                                                     contentAlignment = if (dir == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
@@ -695,8 +693,8 @@ fun ChatsTabScreen(
                                         if (showDivider) {
                                             HorizontalDivider(
                                                 thickness = 0.6.dp,
-                                                color = glass.glassBorderSubtle.copy(alpha = 0.28f),
-                                                modifier = Modifier.padding(start = 84.dp, end = 16.dp),
+                                                color = glass.glassBorderSubtle,
+                                                modifier = Modifier.padding(start = 78.dp, end = 16.dp),
                                             )
                                         }
                                     }
@@ -705,7 +703,7 @@ fun ChatsTabScreen(
 
                         if (showLookupCard) {
                             item(key = "chats_username_lookup_card") {
-                                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                                     UsernameLookupResultPanel(
                                         state = usernameLookupState,
                                         currentUserId = viewModel.currentUserId,
@@ -724,72 +722,69 @@ fun ChatsTabScreen(
                                 Text(
                                     text = "جهات اتصال على وصال",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                                 )
                             }
                             items(matchingContacts, key = { "contact_${it.uid}" }) { contact ->
-                                FrostedGlassSurface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    containerColor = glass.glassMedium,
-                                    elevation = 2.dp,
-                                    onClick = { viewModel.startDirectChat(contact, onOpenChat) },
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                                        .clickable { viewModel.startDirectChat(contact, onOpenChat) }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Row(
+                                    WesalAvatar(
+                                        name = contact.displayName,
+                                        colorIndex = contact.avatarColorIndex.toInt(),
+                                        size = 46.dp,
+                                        online = contact.online && contact.showOnlineStatus,
+                                        photoBase64 = contact.visiblePhotoBase64(),
+                                        framePreset = contact.resolvedAvatarFrame(),
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        WesalAvatar(
-                                            name = contact.displayName,
-                                            colorIndex = contact.avatarColorIndex.toInt(),
-                                            size = 48.dp,
-                                            online = contact.online && contact.showOnlineStatus,
-                                            photoBase64 = contact.visiblePhotoBase64(),
-                                            framePreset = contact.resolvedAvatarFrame(),
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .clickable { onOpenContactInfo(contact.uid) },
-                                        )
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                            ) {
-                                                Text(
-                                                    text = contact.displayName,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false),
-                                                )
-                                                WesalProfileBadgeIcon(
-                                                    badge = contact.resolvedProfileBadge(),
-                                                    size = 16.dp,
-                                                )
-                                            }
+                                            .clip(CircleShape)
+                                            .clickable { onOpenContactInfo(contact.uid) },
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
                                             Text(
-                                                text = if (!contact.username.isNullOrBlank()) "@${contact.username} • ${contact.about}" else contact.about.ifBlank { "متاح على وصال" },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                text = contact.displayName,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            WesalProfileBadgeIcon(
+                                                badge = contact.resolvedProfileBadge(),
+                                                size = 16.dp,
                                             )
                                         }
-                                        GlassIconContainer(
-                                            icon = Icons.Rounded.AddComment,
-                                            containerSize = 40.dp,
-                                            iconSize = 20.dp,
+                                        Text(
+                                            text = if (!contact.username.isNullOrBlank()) "@${contact.username} • ${contact.about}" else contact.about.ifBlank { "متاح على وصال" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
+                                    Icon(
+                                        imageVector = Icons.Rounded.AddComment,
+                                        contentDescription = "بدء محادثة",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
                                 }
+                                HorizontalDivider(
+                                    thickness = 0.6.dp,
+                                    color = glass.glassBorderSubtle,
+                                    modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                                )
                             }
                         }
                     }
@@ -965,27 +960,26 @@ private fun ChatActionSheetRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    FrostedGlassSurface(
-        shape = RoundedCornerShape(18.dp),
-        containerColor = LocalWesalColors.current.glassMedium,
-        elevation = 2.dp,
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            GlassIconContainer(icon = icon, containerSize = 40.dp, iconSize = 21.dp)
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Medium,
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 
@@ -1006,7 +1000,6 @@ private fun GlassChatRowCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val glass = LocalWesalColors.current
     val title = chat.displayTitle(currentUserId, directoryMap)
     val unread = chat.unreadCountFor(currentUserId)
     val chatType = chat.resolvedType()
@@ -1029,26 +1022,16 @@ private fun GlassChatRowCard(
     } else null
     val peerPresence = peerDir?.visiblePresenceStatus()
 
-    val pinnedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(
-        alpha = if (glass.isDark) 0.34f else 0.42f
-    )
-    val rowBgModifier = if (isPinned) {
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 3.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(pinnedContainerColor)
-    } else {
-        Modifier
-            .fillMaxWidth()
-            .background(
-                if (unread > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.04f)
-                else Color.Transparent
-            )
+    val rowBackground = when {
+        isPinned -> MaterialTheme.colorScheme.primary.copy(alpha = 0.055f)
+        unread > 0 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.03f)
+        else -> Color.Transparent
     }
 
     Box(
-        modifier = rowBgModifier
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(rowBackground)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -1058,20 +1041,28 @@ private fun GlassChatRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (isPinned) 12.dp else 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (isChannel) {
-                GlassIconContainer(
-                    icon = Icons.Rounded.Campaign,
-                    containerSize = 56.dp,
-                    iconSize = 27.dp,
-                    shape = CircleShape,
-                )
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Campaign,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             } else {
                 WesalAvatar(
                     name = title,
-                    size = 56.dp,
+                    size = 50.dp,
                     online = isOnline && !isGroup && !isSavedMessages,
                     isGroup = isGroup,
                     isSavedMessages = isSavedMessages,
@@ -1085,7 +1076,7 @@ private fun GlassChatRowCard(
                 )
             }
 
-            Spacer(modifier = Modifier.width(13.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(

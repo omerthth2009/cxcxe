@@ -150,6 +150,7 @@ fun UserProfileScreen(
             )
         },
         onDismissStatusFeedback = viewModel::resetSaveState,
+        onRetryLoad = viewModel::retryProfileLoad,
     )
 }
 
@@ -170,6 +171,7 @@ fun UserProfileContent(
     ) -> Unit,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     onDismissStatusFeedback: () -> Unit = {},
+    onRetryLoad: () -> Unit = {},
 ) {
     val glass = LocalWesalColors.current
     val context = LocalContext.current
@@ -222,12 +224,32 @@ fun UserProfileContent(
                                 .padding(24.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            EmptyStatePanel(
-                                icon = Icons.Rounded.ErrorOutline,
-                                title = "تعذر تحميل الملف الشخصي",
-                                subtitle = profileState.message,
-                                isError = true,
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                EmptyStatePanel(
+                                    icon = Icons.Rounded.ErrorOutline,
+                                    title = "تعذر تحميل الملف الشخصي",
+                                    subtitle = profileState.message,
+                                    isError = true,
+                                )
+                                Button(
+                                    onClick = onRetryLoad,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("user_profile_retry_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("إعادة المزامنة والمحاولة")
+                                }
+                            }
                         }
                     }
 
@@ -240,11 +262,31 @@ fun UserProfileContent(
                                     .padding(24.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                EmptyStatePanel(
-                                    icon = Icons.Rounded.Person,
-                                    title = "لا توجد بيانات للملف الشخصي",
-                                    subtitle = "يرجى المحاولة مرة أخرى بعد المزامنة",
-                                )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    EmptyStatePanel(
+                                        icon = Icons.Rounded.Person,
+                                        title = "لا توجد بيانات للملف الشخصي",
+                                        subtitle = "يرجى المحاولة مرة أخرى بعد المزامنة",
+                                    )
+                                    Button(
+                                        onClick = onRetryLoad,
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("user_profile_retry_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("إعادة المزامنة والمحاولة")
+                                    }
+                                }
                             }
                         } else {
                             var displayNameInput by remember(user.uid, user.displayName) {

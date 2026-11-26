@@ -483,7 +483,13 @@ fun SettingsTabScreen(
                                         type = "text/plain"
                                         putExtra(Intent.EXTRA_TEXT, shareText)
                                     }
-                                    context.startActivity(Intent.createChooser(intent, "مشاركة معرّفك على $appName"))
+                                    val chooser = Intent.createChooser(intent, "مشاركة معرّفك على $appName").apply {
+                                        if (context !is android.app.Activity) {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    }
+                                    runCatching { context.startActivity(chooser) }
+                                        .onFailure { onShowMessage("لا يوجد تطبيق متاح للمشاركة") }
                                 },
                                 modifier = Modifier
                                     .size(48.dp)

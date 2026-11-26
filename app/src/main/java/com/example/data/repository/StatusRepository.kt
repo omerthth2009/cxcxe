@@ -43,6 +43,7 @@ class StatusRepository(
         auth.currentUser?.uid ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
 
     fun observeActiveStatuses(uid: String): Flow<List<StatusItem>> {
+        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
         val audienceFlow = db.collection("statuses")
             .whereEqualTo("active", true)
             .whereArrayContains("audienceUids", uid)
@@ -88,8 +89,9 @@ class StatusRepository(
         }
     }
 
-    fun observeMyStoryArchive(uid: String): Flow<List<StatusItem>> =
-        db.collection("statuses")
+    fun observeMyStoryArchive(uid: String): Flow<List<StatusItem>> {
+        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("statuses")
             .whereEqualTo("authorId", uid)
             .snapshots()
             .map { snapshot ->
@@ -104,6 +106,7 @@ class StatusRepository(
                 }
                 throw error
             }
+    }
 
     suspend fun postStatusFromFile(
         authorName: String,

@@ -17,7 +17,7 @@ admin.initializeApp();
 
 const DATABASE_ID =
   process.env.WESAL_FIRESTORE_DB ||
-  "ai-studio-android-cxcxe-eca08cdc-8393-4dff-9081-1253e11373cd";
+  "ai-studio-android-cxcxe-87092b03-6151-4531-a974-b339277020a6";
 const db = getFirestore(DATABASE_ID);
 
 async function dispatchFcmPush(uid, userData, payload) {

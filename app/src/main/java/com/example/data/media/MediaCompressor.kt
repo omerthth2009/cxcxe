@@ -1037,7 +1037,12 @@ object MediaCompressor {
                 }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(shareIntent, "مشاركة القصة"))
+            val chooser = Intent.createChooser(shareIntent, "مشاركة القصة").apply {
+                if (context !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(chooser)
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
@@ -1129,7 +1134,12 @@ object MediaCompressor {
                 setDataAndType(uri, mimeType.ifBlank { "*/*" })
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(intent, fileName))
+            val chooser = Intent.createChooser(intent, fileName).apply {
+                if (context !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(chooser)
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)

@@ -304,16 +304,24 @@ fun ChatScreenContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (isChannel) {
-                            GlassIconContainer(
-                                icon = Icons.Rounded.Campaign,
-                                containerSize = 44.dp,
-                                iconSize = 22.dp,
-                                shape = CircleShape,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Campaign,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         } else {
                             WesalAvatar(
                                 name = title,
-                                size = 44.dp,
+                                size = 38.dp,
                                 online = !isGroup && !isSavedMessages && peerUser?.online == true && peerUser.showOnlineStatus,
                                 isGroup = isGroup,
                                 isSavedMessages = isSavedMessages,
@@ -572,10 +580,10 @@ fun ChatScreenContent(
                             .align(Alignment.BottomEnd)
                             .padding(14.dp),
                     ) {
-                        FrostedGlassSurface(
+                        Surface(
                             shape = CircleShape,
-                            containerColor = glass.glassHigh,
-                            elevation = 8.dp,
+                            color = glass.glassHigh,
+                            border = BorderStroke(0.8.dp, glass.glassBorderSubtle),
                             onClick = {
                                 scope.launch {
                                     if (displayedMessages.isNotEmpty()) {
@@ -584,7 +592,7 @@ fun ChatScreenContent(
                                 }
                             },
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(46.dp)
                                 .testTag("chat_screen_scroll_bottom_button"),
                         ) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -592,7 +600,7 @@ fun ChatScreenContent(
                                     imageVector = Icons.Rounded.KeyboardArrowDown,
                                     contentDescription = "النزول إلى أحدث رسالة",
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(26.dp),
+                                    modifier = Modifier.size(24.dp),
                                 )
                             }
                         }
@@ -614,17 +622,16 @@ fun ChatScreenContent(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(
-                                topStart = 18.dp,
-                                topEnd = 18.dp,
-                                bottomEnd = 18.dp,
-                                bottomStart = 6.dp,
+                                topStart = 16.dp,
+                                topEnd = 16.dp,
+                                bottomEnd = 16.dp,
+                                bottomStart = 4.dp,
                             ),
                             color = glass.glassHigh,
-                            tonalElevation = 2.dp,
-                            shadowElevation = 2.dp,
+                            border = BorderStroke(0.8.dp, glass.glassBorderSubtle),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
@@ -716,114 +723,107 @@ fun ChatScreenContent(
                 } else {
                     val isSending = sendState is ChatSendState.Sending
                     val canSend = draftText.isNotBlank() && !isSending
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                            .testTag("chat_screen_composer"),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            .background(glass.canvasSecondary),
                     ) {
-                        FrostedGlassSurface(
-                            shape = RoundedCornerShape(26.dp),
-                            containerColor = glass.glassHigh,
-                            elevation = 6.dp,
+                        androidx.compose.material3.HorizontalDivider(
+                            thickness = 0.6.dp,
+                            color = glass.glassBorderSubtle,
+                        )
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 50.dp),
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .testTag("chat_screen_composer"),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Box(
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = glass.surfaceTierInner,
+                                border = BorderStroke(0.8.dp, glass.glassBorderSubtle),
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                contentAlignment = Alignment.CenterStart,
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 46.dp),
                             ) {
-                                if (draftText.isEmpty()) {
-                                    Text(
-                                        text = stringResource(id = R.string.type_message_hint),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                    )
-                                }
-                                BasicTextField(
-                                    value = draftText,
-                                    onValueChange = { updated ->
-                                        val capped = updated.take(4000)
-                                        draftText = capped
-                                        onDraftChanged(capped)
-                                    },
-                                    enabled = !isSending,
-                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    ),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                    keyboardActions = KeyboardActions(
-                                        onSend = {
-                                            if (canSend) {
-                                                onSendMessage(draftText) { draftText = "" }
-                                            }
-                                        },
-                                    ),
-                                    maxLines = 5,
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .testTag("chat_screen_input"),
-                                )
+                                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    if (draftText.isEmpty()) {
+                                        Text(
+                                            text = stringResource(id = R.string.type_message_hint),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = draftText,
+                                        onValueChange = { updated ->
+                                            val capped = updated.take(4000)
+                                            draftText = capped
+                                            onDraftChanged(capped)
+                                        },
+                                        enabled = !isSending,
+                                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                        keyboardActions = KeyboardActions(
+                                            onSend = {
+                                                if (canSend) {
+                                                    onSendMessage(draftText) { draftText = "" }
+                                                }
+                                            },
+                                        ),
+                                        maxLines = 5,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("chat_screen_input"),
+                                    )
+                                }
                             }
-                        }
 
-                        Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .shadow(
-                                    elevation = if (canSend) 8.dp else 2.dp,
-                                    shape = CircleShape,
-                                    ambientColor = glass.emeraldGlow.copy(alpha = 0.45f),
-                                    spotColor = glass.emeraldGlow.copy(alpha = 0.45f),
-                                )
-                                .clip(CircleShape)
-                                .background(
-                                    if (canSend || isSending) {
-                                        Brush.linearGradient(
-                                            colors = listOf(glass.sentBubbleStart, glass.sentBubbleEnd),
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (canSend || isSending) MaterialTheme.colorScheme.primary
+                                        else glass.surfaceTierInner
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        if (canSend) {
+                                            onSendMessage(draftText) { draftText = "" }
+                                        }
+                                    },
+                                    enabled = canSend,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("chat_screen_send_button"),
+                                ) {
+                                    if (isSending) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            strokeWidth = 2.dp,
+                                            color = Color.White,
                                         )
                                     } else {
-                                        Brush.linearGradient(
-                                            colors = listOf(
-                                                MaterialTheme.colorScheme.surfaceVariant,
-                                                MaterialTheme.colorScheme.surfaceVariant,
-                                            ),
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = "إرسال الرسالة",
+                                            tint = if (canSend) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp),
                                         )
                                     }
-                                )
-                                .border(1.dp, Color.White.copy(alpha = 0.30f), CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    if (canSend) {
-                                        onSendMessage(draftText) { draftText = "" }
-                                    }
-                                },
-                                enabled = canSend,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .testTag("chat_screen_send_button"),
-                            ) {
-                                if (isSending) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp,
-                                        color = Color.White,
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                                        contentDescription = "إرسال الرسالة",
-                                        tint = if (canSend) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(22.dp),
-                                    )
                                 }
                             }
                         }
@@ -843,10 +843,10 @@ private fun ChatScreenMessageBubble(
 ) {
     val glass = LocalWesalColors.current
     val bubbleShape = RoundedCornerShape(
-        topStart = 20.dp,
-        topEnd = 20.dp,
-        bottomStart = if (isMine) 20.dp else 6.dp,
-        bottomEnd = if (isMine) 6.dp else 20.dp,
+        topStart = 16.dp,
+        topEnd = 16.dp,
+        bottomStart = if (isMine) 16.dp else 4.dp,
+        bottomEnd = if (isMine) 4.dp else 16.dp,
     )
     val textColor = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface
     val subTextColor = if (isMine) Color.White.copy(alpha = 0.80f) else MaterialTheme.colorScheme.onSurfaceVariant
@@ -863,12 +863,6 @@ private fun ChatScreenMessageBubble(
         Box(
             modifier = Modifier
                 .widthIn(min = 96.dp, max = 312.dp)
-                .shadow(
-                    elevation = if (isMine) 5.dp else 2.dp,
-                    shape = bubbleShape,
-                    ambientColor = if (isMine) glass.emeraldGlow.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.08f),
-                    spotColor = if (isMine) glass.emeraldGlow.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.08f),
-                )
                 .clip(bubbleShape)
                 .then(
                     if (isMine) {
@@ -880,10 +874,10 @@ private fun ChatScreenMessageBubble(
                     } else {
                         Modifier
                             .background(glass.glassHigh)
-                            .border(0.8.dp, glass.glassBorderSubtle.copy(alpha = 0.45f), bubbleShape)
+                            .border(0.8.dp, glass.glassBorderSubtle, bubbleShape)
                     }
                 )
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (!isMine && isGroupChat && message.senderName.isNotBlank()) {

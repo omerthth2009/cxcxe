@@ -808,18 +808,26 @@ class ChatRoomViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
-    val chatState: StateFlow<UiState<Chat?>> = chatRepository.observeChat(chatId, currentUserId)
-        .map<Chat?, UiState<Chat?>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل بيانات المحادثة")))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    val chatState: StateFlow<UiState<Chat?>> = if (chatId.isBlank() || currentUserId.isBlank()) {
+        MutableStateFlow(UiState.Error("معرّف المحادثة غير صالح"))
+    } else {
+        chatRepository.observeChat(chatId, currentUserId)
+            .map<Chat?, UiState<Chat?>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل بيانات المحادثة")))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    }
 
-    private val liveMessagesFlow = chatRepository.observeMessages(chatId, currentUserId, PAGE_SIZE.toLong())
+    private val liveMessagesFlow = if (chatId.isBlank() || currentUserId.isBlank()) {
+        flowOf(emptyList())
+    } else {
+        chatRepository.observeMessages(chatId, currentUserId, PAGE_SIZE.toLong())
+    }
     private val restoredMessagesFlow = authRepository.observeRestoredMessagesForChat(currentUserId, chatId)
         .catch { emit(emptyList()) }
 
@@ -868,24 +876,32 @@ class ChatRoomViewModel(
         private const val PAGE_SIZE = 50
     }
 
-    val groupActivitiesState: StateFlow<UiState<List<GroupActivity>>> = chatRepository.observeGroupActivities(chatId, currentUserId)
-        .map<List<GroupActivity>, UiState<List<GroupActivity>>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل أنشطة المجموعة")))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    val groupActivitiesState: StateFlow<UiState<List<GroupActivity>>> = if (chatId.isBlank() || currentUserId.isBlank()) {
+        MutableStateFlow(UiState.Success(emptyList()))
+    } else {
+        chatRepository.observeGroupActivities(chatId, currentUserId)
+            .map<List<GroupActivity>, UiState<List<GroupActivity>>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل أنشطة المجموعة")))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    }
 
     val allUserChats: StateFlow<List<Chat>> = chatRepository.observeUserChats(currentUserId)
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val directoryUsers: StateFlow<List<DirectoryUser>> = chatRepository.observeDirectoryUsers()
-        .catch { emit(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    val directoryUsers: StateFlow<List<DirectoryUser>> = if (currentUserId.isBlank()) {
+        MutableStateFlow(emptyList())
+    } else {
+        chatRepository.observeDirectoryUsers()
+            .catch { emit(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val directPeerUser: StateFlow<DirectoryUser?> = chatState
@@ -3038,16 +3054,20 @@ class ActiveCallViewModel(
     private val chatRepository: ChatRepository? = null,
 ) : ViewModel() {
 
-    val callState: StateFlow<UiState<CallRecord?>> = callRepository.observeCall(callId, currentUserId)
-        .map<CallRecord?, UiState<CallRecord?>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر الاتصال بالمكالمة")))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    val callState: StateFlow<UiState<CallRecord?>> = if (callId.isBlank() || currentUserId.isBlank()) {
+        MutableStateFlow(UiState.Error("معرّف المكالمة غير صالح"))
+    } else {
+        callRepository.observeCall(callId, currentUserId)
+            .map<CallRecord?, UiState<CallRecord?>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر الاتصال بالمكالمة")))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    }
 
     val directoryMap: StateFlow<Map<String, DirectoryUser>> = (chatRepository?.observeDirectoryUsers()
         ?: flowOf(emptyList()))
@@ -3055,10 +3075,13 @@ class ActiveCallViewModel(
         .catch { emit(emptyMap()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
 
-    private val peerSignalsState: StateFlow<List<CallPeerSignal>> =
+    private val peerSignalsState: StateFlow<List<CallPeerSignal>> = if (callId.isBlank() || currentUserId.isBlank()) {
+        MutableStateFlow(emptyList())
+    } else {
         callRepository.observePeerSignals(callId, currentUserId)
             .catch { emit(emptyList()) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    }
 
     private val _connectionState = MutableStateFlow(WebRtcConnectionState.IDLE)
     val connectionState: StateFlow<WebRtcConnectionState> = _connectionState.asStateFlow()

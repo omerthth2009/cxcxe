@@ -195,9 +195,9 @@ fun MediaAttachmentPreviewBar(
                             modifier = Modifier
                                 .width(92.dp)
                                 .height(106.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color(0xFF0F172A))
-                                .border(1.dp, glass.glassBorderSubtle, RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF15181D))
+                                .border(0.8.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
                                 .testTag("staged_media_card_$index"),
                         ) {
                             SubcomposeAsyncImage(
@@ -358,7 +358,7 @@ fun ZoomableFullscreenImageDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF070B12))
+                .background(Color(0xFF0E1013))
                 .systemBarsPadding(),
         ) {
             Box(
@@ -598,7 +598,13 @@ fun ZoomableFullscreenImageDialog(
                             scope.launch {
                                 isSharing = true
                                 ChatMediaManager.buildShareIntentForChatMedia(context, message)
-                                    .onSuccess { intent -> context.startActivity(intent) }
+                                    .onSuccess { intent ->
+                                        if (context !is android.app.Activity) {
+                                            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        runCatching { context.startActivity(intent) }
+                                            .onFailure { onShowSnackbar("لا يوجد تطبيق متاح لمشاركة الصورة") }
+                                    }
                                     .onFailure { err -> onShowSnackbar(err.localizedMessage ?: "تعذر مشاركة الصورة") }
                                 isSharing = false
                             }
@@ -932,7 +938,13 @@ fun Media3VideoPlayerDialog(
                         scope.launch {
                             isSharing = true
                             ChatMediaManager.buildShareIntentForChatMedia(context, syntheticMessage)
-                                .onSuccess { intent -> context.startActivity(intent) }
+                                .onSuccess { intent ->
+                                    if (context !is android.app.Activity) {
+                                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    runCatching { context.startActivity(intent) }
+                                        .onFailure { onShowSnackbar("لا يوجد تطبيق متاح لمشاركة الفيديو") }
+                                }
                                 .onFailure { err -> onShowSnackbar(err.localizedMessage ?: "تعذر مشاركة الفيديو") }
                             isSharing = false
                         }

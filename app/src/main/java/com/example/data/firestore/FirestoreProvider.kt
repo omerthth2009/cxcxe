@@ -64,6 +64,11 @@ object FirestoreProvider {
         }
     }
 
+    suspend fun getReadyInstance(context: Context): FirebaseFirestore {
+        val databaseId = context.applicationContext.getString(R.string.firestore_database_id)
+        return getReadyInstance(databaseId)
+    }
+
     suspend fun getReadyInstance(databaseId: String): FirebaseFirestore =
         persistenceResetMutex.withLock {
             getInstance(databaseId)

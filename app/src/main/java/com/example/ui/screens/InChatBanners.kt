@@ -56,7 +56,7 @@ fun InChatAdvancedSearchFilterStrip(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         item {
             FilterPillChip(
@@ -113,15 +113,15 @@ fun InChatAdvancedSearchFilterStrip(
         if (filter.isActive) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(8.dp),
                     color = glass.missedCallRed.copy(alpha = 0.14f),
-                    modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onReset),
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onReset),
                 ) {
                     Text(
                         text = "مسح",
                         style = MaterialTheme.typography.labelMedium,
                         color = glass.missedCallRed,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
             }
@@ -137,16 +137,16 @@ private fun FilterPillChip(
 ) {
     val glass = LocalWesalColors.current
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else glass.glassHigh,
-        border = if (selected) null else BorderStroke(1.dp, glass.glassBorderSubtle),
-        modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick),
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else glass.surfaceTierInner,
+        border = if (selected) null else BorderStroke(0.8.dp, glass.glassBorderSubtle),
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
         )
     }
 }
@@ -160,47 +160,54 @@ fun UnreadReminderBanner(
     val glass = LocalWesalColors.current
     val isDue = reminder.remindAtMillis <= System.currentTimeMillis()
     val statusLabel = if (isDue) {
-        "حان وقت التذكير ⏰"
+        "حان وقت التذكير"
     } else {
         val fmt = java.text.SimpleDateFormat("d MMM • hh:mm a", java.util.Locale("ar"))
         "تذكير مجدول • ${fmt.format(java.util.Date(reminder.remindAtMillis))}"
     }
-    FrostedGlassSurface(
-        shape = RoundedCornerShape(16.dp),
-        containerColor = glass.glassHigh,
-        elevation = 4.dp,
-        onClick = onJumpClick,
+    val tint = if (isDue) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 3.dp),
+            .background(glass.canvasSecondary)
+            .clickable(onClick = onJumpClick),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlassIconContainer(
-                icon = Icons.Rounded.Alarm,
-                tint = if (isDue) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-                containerSize = 32.dp,
-                iconSize = 17.dp,
-                shape = CircleShape,
+            Icon(
+                imageVector = Icons.Rounded.Alarm,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(18.dp),
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = statusLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isDue) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.Bold,
+                    color = tint,
+                    fontWeight = FontWeight.SemiBold,
                 )
-                Text(reminder.previewText, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = reminder.previewText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Rounded.Close, contentDescription = "إغلاق التذكير", modifier = Modifier.size(18.dp))
             }
         }
+        androidx.compose.material3.HorizontalDivider(
+            thickness = 0.6.dp,
+            color = glass.glassBorderSubtle,
+        )
     }
 }
 
@@ -219,7 +226,7 @@ fun SavedMessagesFilterStrip(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         items(categories) { (key, label) ->
             FilterPillChip(

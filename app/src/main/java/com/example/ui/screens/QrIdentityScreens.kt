@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,6 +13,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.net.Uri
 import android.util.Size
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -237,7 +239,7 @@ object QrCodeUtils {
         username: String,
         displayName: String,
         appName: String,
-    ) {
+    ): Result<Unit> = runCatching {
         val card = Bitmap.createBitmap(720, 880, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(card)
         canvas.drawColor(AndroidColor.rgb(244, 249, 247))
@@ -276,7 +278,12 @@ object QrCodeUtils {
             putExtra(Intent.EXTRA_TEXT, "تواصل معي على $appName عبر @$username\n${wesalUriFor(username)}")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "مشاركة بطاقة QR"))
+        val chooser = Intent.createChooser(intent, "مشاركة بطاقة QR").apply {
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        context.startActivity(chooser)
     }
 }
 
@@ -307,10 +314,12 @@ fun QrIdentityScreen(
         if (uri != null) {
             scope.launch {
                 val decoded = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { stream ->
-                        val bmp = BitmapFactory.decodeStream(stream)
-                        bmp?.let { QrCodeUtils.decodeQrFromBitmap(it) }
-                    }
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            val bmp = BitmapFactory.decodeStream(stream)
+                            bmp?.let { QrCodeUtils.decodeQrFromBitmap(it) }
+                        }
+                    }.getOrNull()
                 }
                 val parsed = decoded?.let { QrCodeUtils.extractUsernameFromQr(it) }
                 if (parsed != null) {
@@ -465,6 +474,11 @@ fun QrIdentityScreen(
                                 FilledTonalButton(
                                     onClick = {
                                         QrCodeUtils.shareQrCard(context, qrBitmap, username, displayName, appName)
+                                            .onFailure {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("تعذر فتح شاشة مشاركة بطاقة QR")
+                                                }
+                                            }
                                     },
                                     shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
@@ -553,10 +567,12 @@ fun QrScannerScreen(
         if (uri != null) {
             scope.launch {
                 val decoded = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { stream ->
-                        val bmp = BitmapFactory.decodeStream(stream)
-                        bmp?.let { QrCodeUtils.decodeQrFromBitmap(it) }
-                    }
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            val bmp = BitmapFactory.decodeStream(stream)
+                            bmp?.let { QrCodeUtils.decodeQrFromBitmap(it) }
+                        }
+                    }.getOrNull()
                 }
                 val parsed = decoded?.let { QrCodeUtils.extractUsernameFromQr(it) }
                 if (parsed != null) {
@@ -592,41 +608,41 @@ fun QrScannerScreen(
                     val previewView = PreviewView(ctx)
                     val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                     cameraProviderFuture.addListener({
-                        val provider = cameraProviderFuture.get()
-                        val preview = Preview.Builder().build().also {
-                            it.surfaceProvider = previewView.surfaceProvider
-                        }
-                        val analysis = ImageAnalysis.Builder()
-                            .setTargetResolution(Size(960, 720))
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .build()
-                            .also { imageAnalysis ->
-                                imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
-                                    try {
-                                        val plane = imageProxy.planes.firstOrNull()
-                                        if (plane != null && !handledOnce.get()) {
-                                            val buffer = plane.buffer
-                                            val bytes = ByteArray(buffer.remaining())
-                                            buffer.get(bytes)
-                                            val raw = QrCodeUtils.decodeQrFromYuvPlane(
-                                                yData = bytes,
-                                                width = imageProxy.width,
-                                                height = imageProxy.height,
-                                                rowStride = plane.rowStride,
-                                            )
-                                            val parsed = raw?.let { QrCodeUtils.extractUsernameFromQr(it) }
-                                            if (parsed != null && handledOnce.compareAndSet(false, true)) {
-                                                scope.launch(Dispatchers.Main) {
-                                                    onScannedUsername(parsed)
+                        runCatching {
+                            val provider = cameraProviderFuture.get()
+                            val preview = Preview.Builder().build().also {
+                                it.surfaceProvider = previewView.surfaceProvider
+                            }
+                            val analysis = ImageAnalysis.Builder()
+                                .setTargetResolution(Size(960, 720))
+                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                .build()
+                                .also { imageAnalysis ->
+                                    imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
+                                        try {
+                                            val plane = imageProxy.planes.firstOrNull()
+                                            if (plane != null && !handledOnce.get()) {
+                                                val buffer = plane.buffer
+                                                val bytes = ByteArray(buffer.remaining())
+                                                buffer.get(bytes)
+                                                val raw = QrCodeUtils.decodeQrFromYuvPlane(
+                                                    yData = bytes,
+                                                    width = imageProxy.width,
+                                                    height = imageProxy.height,
+                                                    rowStride = plane.rowStride,
+                                                )
+                                                val parsed = raw?.let { QrCodeUtils.extractUsernameFromQr(it) }
+                                                if (parsed != null && handledOnce.compareAndSet(false, true)) {
+                                                    scope.launch(Dispatchers.Main) {
+                                                        onScannedUsername(parsed)
+                                                    }
                                                 }
                                             }
+                                        } finally {
+                                            imageProxy.close()
                                         }
-                                    } finally {
-                                        imageProxy.close()
                                     }
                                 }
-                            }
-                        runCatching {
                             provider.unbindAll()
                             cameraRef = provider.bindToLifecycle(
                                 lifecycleOwner,
@@ -634,6 +650,10 @@ fun QrScannerScreen(
                                 preview,
                                 analysis,
                             )
+                        }.onFailure {
+                            scope.launch {
+                                snackbarHostState.showSnackbar("تعذر تشغيل الكاميرا لمسح رمز QR؛ يمكنك اختيار صورة من المعرض")
+                            }
                         }
                     }, ContextCompat.getMainExecutor(ctx))
                     previewView
@@ -812,6 +832,9 @@ fun QrProfileModalDialog(
                 ) {
                     TextButton(onClick = {
                         QrCodeUtils.shareQrCard(context, qrBitmap, username, displayName, appName)
+                            .onFailure {
+                                Toast.makeText(context, "تعذر مشاركة بطاقة QR", Toast.LENGTH_SHORT).show()
+                            }
                     }) {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))

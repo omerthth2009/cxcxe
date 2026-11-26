@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.app.Application
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -158,18 +159,30 @@ object Routes {
     const val QR_SCANNER = "qr_scanner"
     const val USER_PROFILE = "user_profile"
 
-    fun chatRoute(chatId: String, focusMessageId: String = ""): String =
-        if (focusMessageId.isBlank()) "chat/$chatId" else "chat/$chatId?focusMessageId=$focusMessageId"
+    fun chatRoute(chatId: String, focusMessageId: String = ""): String {
+        val encodedChatId = Uri.encode(chatId)
+        return if (focusMessageId.isBlank()) {
+            "chat/$encodedChatId"
+        } else {
+            "chat/$encodedChatId?focusMessageId=${Uri.encode(focusMessageId)}"
+        }
+    }
 
-    fun realtimeChatRoute(chatId: String): String = "realtime_chat/$chatId"
+    fun realtimeChatRoute(chatId: String): String = "realtime_chat/${Uri.encode(chatId)}"
 
     fun callRoute(callId: String, autoAccept: Boolean = false): String =
-        "call/$callId?autoAccept=$autoAccept"
+        "call/${Uri.encode(callId)}?autoAccept=$autoAccept"
 
-    fun contactInfoRoute(peerId: String, chatId: String = ""): String =
-        if (chatId.isBlank()) "contact/$peerId" else "contact/$peerId?chatId=$chatId"
+    fun contactInfoRoute(peerId: String, chatId: String = ""): String {
+        val encodedPeerId = Uri.encode(peerId)
+        return if (chatId.isBlank()) {
+            "contact/$encodedPeerId"
+        } else {
+            "contact/$encodedPeerId?chatId=${Uri.encode(chatId)}"
+        }
+    }
 
-    fun groupInfoRoute(chatId: String): String = "group/$chatId"
+    fun groupInfoRoute(chatId: String): String = "group/${Uri.encode(chatId)}"
 }
 
 private data class BottomTab(
@@ -361,11 +374,13 @@ fun MainAppNavHost(
                     val peer = res.user
                     if (peer.uid == currentUserId) {
                         homeVm.openSavedMessages { chatId ->
-                            navController.navigate(Routes.chatRoute(chatId)) {
-                                popUpTo(Routes.HOME)
+                            if (chatId.isNotBlank()) {
+                                navController.navigate(Routes.chatRoute(chatId)) {
+                                    popUpTo(Routes.HOME)
+                                }
                             }
                         }
-                    } else {
+                    } else if (peer.uid.isNotBlank()) {
                         navController.navigate(Routes.contactInfoRoute(peer.uid)) {
                             launchSingleTop = true
                         }
@@ -542,22 +557,22 @@ fun MainAppNavHost(
                 settingsViewModel = settingsVm,
                 authRepository = authRepository,
                 onOpenChat = { chatId ->
-                    navController.navigate(Routes.chatRoute(chatId))
+                    if (chatId.isNotBlank()) navController.navigate(Routes.chatRoute(chatId))
                 },
                 onOpenRealtimeChat = { chatId ->
-                    navController.navigate(Routes.realtimeChatRoute(chatId))
+                    if (chatId.isNotBlank()) navController.navigate(Routes.realtimeChatRoute(chatId))
                 },
                 onOpenContacts = {
                     navController.navigate(Routes.CONTACTS)
                 },
                 onOpenCall = { callId ->
-                    navController.navigate(Routes.callRoute(callId, autoAccept = false))
+                    if (callId.isNotBlank()) navController.navigate(Routes.callRoute(callId, autoAccept = false))
                 },
                 onAcceptCall = { callId ->
-                    navController.navigate(Routes.callRoute(callId, autoAccept = true))
+                    if (callId.isNotBlank()) navController.navigate(Routes.callRoute(callId, autoAccept = true))
                 },
                 onOpenContactInfo = { peerId ->
-                    navController.navigate(Routes.contactInfoRoute(peerId))
+                    if (peerId.isNotBlank()) navController.navigate(Routes.contactInfoRoute(peerId))
                 },
                 onOpenGlobalSearch = {
                     navController.navigate(Routes.GLOBAL_SEARCH)
@@ -607,12 +622,14 @@ fun MainAppNavHost(
                 viewModel = homeVm,
                 onBack = { navController.popBackStack() },
                 onOpenChat = { chatId ->
-                    navController.navigate(Routes.chatRoute(chatId)) {
-                        popUpTo(Routes.HOME)
+                    if (chatId.isNotBlank()) {
+                        navController.navigate(Routes.chatRoute(chatId)) {
+                            popUpTo(Routes.HOME)
+                        }
                     }
                 },
                 onOpenContactInfo = { peerId ->
-                    navController.navigate(Routes.contactInfoRoute(peerId))
+                    if (peerId.isNotBlank()) navController.navigate(Routes.contactInfoRoute(peerId))
                 },
                 onOpenNewGroup = {
                     requestedHomeTab = 2
@@ -665,9 +682,9 @@ fun MainAppNavHost(
                 viewModel = chatRoomVm,
                 focusMessageId = focusMessageId,
                 onBack = { navController.popBackStack() },
-                onStartCall = { callId -> navController.navigate(Routes.callRoute(callId)) },
-                onOpenContactInfo = { peerId -> navController.navigate(Routes.contactInfoRoute(peerId, chatId)) },
-                onOpenGroupInfo = { id -> navController.navigate(Routes.groupInfoRoute(id)) },
+                onStartCall = { callId -> if (callId.isNotBlank()) navController.navigate(Routes.callRoute(callId)) },
+                onOpenContactInfo = { peerId -> if (peerId.isNotBlank()) navController.navigate(Routes.contactInfoRoute(peerId, chatId)) },
+                onOpenGroupInfo = { id -> if (id.isNotBlank()) navController.navigate(Routes.groupInfoRoute(id)) },
                 sharedVoiceManager = sharedVoiceManager,
             )
         }
@@ -696,8 +713,8 @@ fun MainAppNavHost(
             ChatScreen(
                 viewModel = chatVm,
                 onBack = { navController.popBackStack() },
-                onOpenContactInfo = { peerId -> navController.navigate(Routes.contactInfoRoute(peerId, chatId)) },
-                onOpenGroupInfo = { id -> navController.navigate(Routes.groupInfoRoute(id)) },
+                onOpenContactInfo = { peerId -> if (peerId.isNotBlank()) navController.navigate(Routes.contactInfoRoute(peerId, chatId)) },
+                onOpenGroupInfo = { id -> if (id.isNotBlank()) navController.navigate(Routes.groupInfoRoute(id)) },
             )
         }
 
@@ -732,8 +749,8 @@ fun MainAppNavHost(
             ContactProfileScreen(
                 viewModel = contactProfileVm,
                 onBack = { navController.popBackStack() },
-                onStartCall = { callId -> navController.navigate(Routes.callRoute(callId)) },
-                onOpenChat = { nextChatId -> navController.navigate(Routes.chatRoute(nextChatId)) },
+                onStartCall = { callId -> if (callId.isNotBlank()) navController.navigate(Routes.callRoute(callId)) },
+                onOpenChat = { nextChatId -> if (nextChatId.isNotBlank()) navController.navigate(Routes.chatRoute(nextChatId)) },
                 sharedVoiceManager = sharedVoiceManager,
             )
         }
@@ -762,8 +779,8 @@ fun MainAppNavHost(
             GroupInfoScreen(
                 viewModel = chatRoomVm,
                 onBack = { navController.popBackStack() },
-                onOpenChat = { nextChatId -> navController.navigate(Routes.chatRoute(nextChatId)) },
-                onOpenContactInfo = { peerId -> navController.navigate(Routes.contactInfoRoute(peerId, chatId)) },
+                onOpenChat = { nextChatId -> if (nextChatId.isNotBlank()) navController.navigate(Routes.chatRoute(nextChatId)) },
+                onOpenContactInfo = { peerId -> if (peerId.isNotBlank()) navController.navigate(Routes.contactInfoRoute(peerId, chatId)) },
                 sharedVoiceManager = sharedVoiceManager,
             )
         }
@@ -825,17 +842,21 @@ fun MainAppNavHost(
                 directoryMap = directoryMap,
                 savedContactIds = currentUserProfile?.savedContactIds?.toSet() ?: emptySet(),
                 onBack = { navController.popBackStack() },
-                onOpenChat = { chatId, focusMsgId -> navController.navigate(Routes.chatRoute(chatId, focusMsgId)) },
-                onOpenContactInfo = { peerId -> navController.navigate(Routes.contactInfoRoute(peerId)) },
+                onOpenChat = { chatId, focusMsgId ->
+                    if (chatId.isNotBlank()) navController.navigate(Routes.chatRoute(chatId, focusMsgId))
+                },
+                onOpenContactInfo = { peerId ->
+                    if (peerId.isNotBlank()) navController.navigate(Routes.contactInfoRoute(peerId))
+                },
                 onStartDirectChat = { peer ->
                     homeVm.startDirectChat(peer) { chatId ->
-                        navController.navigate(Routes.chatRoute(chatId))
+                        if (chatId.isNotBlank()) navController.navigate(Routes.chatRoute(chatId))
                     }
                 },
                 onToggleSaveContact = { peer -> homeVm.toggleSavedContact(peer.uid) },
                 onSubscribeChannel = { channel ->
                     homeVm.subscribeToChannel(channel) { chatId ->
-                        navController.navigate(Routes.chatRoute(chatId))
+                        if (chatId.isNotBlank()) navController.navigate(Routes.chatRoute(chatId))
                     }
                 },
             )
@@ -846,7 +867,7 @@ fun MainAppNavHost(
                 viewModel = bookmarksAndNotificationsVm,
                 onBack = { navController.popBackStack() },
                 onOpenMessage = { chatId, messageId ->
-                    navController.navigate(Routes.chatRoute(chatId, messageId))
+                    if (chatId.isNotBlank()) navController.navigate(Routes.chatRoute(chatId, messageId))
                 },
             )
         }
@@ -857,10 +878,10 @@ fun MainAppNavHost(
                 directoryMap = directoryMap,
                 onBack = { navController.popBackStack() },
                 onOpenChat = { chatId, messageId ->
-                    navController.navigate(Routes.chatRoute(chatId, messageId))
+                    if (chatId.isNotBlank()) navController.navigate(Routes.chatRoute(chatId, messageId))
                 },
                 onOpenContact = { peerId ->
-                    navController.navigate(Routes.contactInfoRoute(peerId))
+                    if (peerId.isNotBlank()) navController.navigate(Routes.contactInfoRoute(peerId))
                 },
             )
         }

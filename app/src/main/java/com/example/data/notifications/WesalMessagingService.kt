@@ -2,30 +2,42 @@ package com.example.data.notifications
 
 import android.util.Log
 import com.example.data.firestore.FirestoreProvider
+import com.example.data.repository.AuthRepository
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FieldValue
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class WesalMessagingService : FirebaseMessagingService() {
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onNewToken(token: String) {
         super.onNewToken(token)
+        if (token.isBlank()) return
         val uid = Firebase.auth.currentUser?.uid ?: return
-        runCatching {
-            FirestoreProvider.getInstance(applicationContext)
-                .collection("users")
-                .document(uid)
-                .update(
-                    mapOf(
-                        "fcmToken" to token,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                )
-        }.onFailure { err ->
-            Log.w(TAG, "Failed to update refreshed FCM token: ${err.message}")
+        serviceScope.launch {
+            runCatching {
+                val db = FirestoreProvider.getReadyInstance(applicationContext)
+                if (Firebase.auth.currentUser?.uid == uid) {
+                    AuthRepository(db, Firebase.auth).syncFcmToken(tokenOverride = token)
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w(TAG, "Failed to update refreshed FCM token: ${err.message}")
+            }
         }
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
     }
 
     override fun onMessageReceived(message: RemoteMessage) {

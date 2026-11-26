@@ -1209,7 +1209,15 @@ fun ChatRoomScreen(
                                             onOpenFile = {
                                                 scope.launch {
                                                     ChatMediaManager.resolveAndBuildOpenFileIntent(context, message)
-                                                        .onSuccess { intent -> context.startActivity(intent) }
+                                                        .onSuccess { intent ->
+                                                            if (context !is android.app.Activity) {
+                                                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                            }
+                                                            runCatching { context.startActivity(intent) }
+                                                                .onFailure {
+                                                                    snackbarHostState.showSnackbar("لا يوجد تطبيق متاح لفتح هذا الملف")
+                                                                }
+                                                        }
                                                         .onFailure { err ->
                                                             snackbarHostState.showSnackbar(
                                                                 err.localizedMessage ?: "تعذر فتح هذا الملف"
@@ -1255,7 +1263,15 @@ fun ChatRoomScreen(
                                                                             putExtra(Intent.EXTRA_STREAM, res.uri)
                                                                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                                                         }
-                                                                        context.startActivity(Intent.createChooser(shareIntent, "حفظ الرسالة الصوتية"))
+                                                                        val chooser = Intent.createChooser(shareIntent, "حفظ الرسالة الصوتية").apply {
+                                                                            if (context !is android.app.Activity) {
+                                                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                                            }
+                                                                        }
+                                                                        runCatching { context.startActivity(chooser) }
+                                                                            .onFailure {
+                                                                                snackbarHostState.showSnackbar("تعذر فتح شاشة المشاركة")
+                                                                            }
                                                                     }
                                                                 }
                                                             }

@@ -255,9 +255,8 @@ fun VideoMessageContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(ratio)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF0B1220))
-                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF131720))
                 .clickable(onClick = onPlayClick),
             contentAlignment = Alignment.Center,
         ) {
@@ -446,8 +445,13 @@ fun CreatePollBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                GlassIconContainer(icon = Icons.Rounded.Poll, containerSize = 42.dp, iconSize = 22.dp)
-                Text("استطلاع رأي جديد", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Icon(
+                    imageVector = Icons.Rounded.Poll,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Text("استطلاع رأي جديد", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             }
 
             OutlinedTextField(

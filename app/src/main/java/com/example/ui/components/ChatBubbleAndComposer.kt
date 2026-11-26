@@ -157,16 +157,15 @@ fun GlassDateSeparator(label: String, modifier: Modifier = Modifier) {
     ) {
         Surface(
             shape = CircleShape,
-            color = glass.glassHigh.copy(alpha = if (glass.isDark) 0.84f else 0.90f),
-            border = BorderStroke(0.75.dp, glass.glassBorderSubtle.copy(alpha = 0.45f)),
-            shadowElevation = 2.dp,
+            color = glass.canvasSecondary,
+            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
     }
@@ -174,22 +173,28 @@ fun GlassDateSeparator(label: String, modifier: Modifier = Modifier) {
 
 @Composable
 fun UnreadMessagesDivider(count: Int, modifier: Modifier = Modifier) {
-    FrostedGlassSurface(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(16.dp),
-        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-        elevation = 0.dp,
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            thickness = 0.75.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+        )
         Text(
             text = if (count == 1) "رسالة واحدة غير مقروءة" else "$count رسائل غير مقروءة",
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(vertical = 6.dp),
+            fontWeight = FontWeight.SemiBold,
+        )
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            thickness = 0.75.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
         )
     }
 }
@@ -201,42 +206,39 @@ fun PinnedMessageGlassBar(
     onUnpin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    FrostedGlassSurface(
+    val glass = LocalWesalColors.current
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(18.dp),
-        containerColor = LocalWesalColors.current.glassHigh,
-        elevation = 4.dp,
-        onClick = onClick,
+            .background(glass.canvasSecondary)
+            .clickable(onClick = onClick),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .width(3.5.dp)
-                    .height(32.dp)
+                    .width(2.5.dp)
+                    .height(28.dp)
                     .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp))
             )
             Spacer(modifier = Modifier.width(10.dp))
-            GlassIconContainer(
-                icon = Icons.Rounded.PushPin,
+            Icon(
+                imageVector = Icons.Rounded.PushPin,
+                contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                containerSize = 34.dp,
-                iconSize = 18.dp,
-                shape = CircleShape,
+                modifier = Modifier.size(18.dp),
             )
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "رسالة مثبتة",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     text = preview,
@@ -248,16 +250,20 @@ fun PinnedMessageGlassBar(
             }
             IconButton(
                 onClick = onUnpin,
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(48.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "إلغاء التثبيت",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
+        HorizontalDivider(
+            thickness = 0.6.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
+        )
     }
 }
 
@@ -337,48 +343,30 @@ fun GlassMessageBubble(
 
     val bubbleModifier = if (isMine) {
         Modifier
-            .shadow(
-                elevation = if (isHighlighted || isImportant) 12.dp else 7.dp,
-                shape = shape,
-                ambientColor = if (isImportant) goldAccent.copy(alpha = 0.45f) else glass.emeraldGlow.copy(alpha = 0.36f),
-                spotColor = if (isImportant) goldAccent.copy(alpha = 0.45f) else glass.emeraldGlow.copy(alpha = 0.36f),
-            )
             .clip(shape)
             .background(
                 Brush.linearGradient(
                     colors = listOf(glass.sentBubbleStart, glass.sentBubbleEnd),
                 )
             )
-            .border(
-                width = if (isImportant) 1.6.dp else 1.dp,
-                brush = Brush.verticalGradient(
-                    colors = if (isImportant) {
-                        listOf(goldAccent, goldAccent.copy(alpha = 0.7f))
-                    } else {
-                        listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.14f))
-                    }
-                ),
-                shape = shape,
+            .then(
+                when {
+                    isImportant -> Modifier.border(1.4.dp, goldAccent, shape)
+                    isHighlighted -> Modifier.border(1.4.dp, Color.White.copy(alpha = 0.7f), shape)
+                    else -> Modifier
+                }
             )
     } else {
         Modifier
-            .shadow(
-                elevation = if (isHighlighted || isImportant) 10.dp else 5.dp,
-                shape = shape,
-                ambientColor = if (isImportant) goldAccent.copy(alpha = 0.38f) else glass.glassShadow,
-                spotColor = if (isImportant) goldAccent.copy(alpha = 0.38f) else glass.glassShadow,
-            )
             .clip(shape)
             .background(glass.receivedBubble)
             .border(
-                width = if (isImportant) 1.6.dp else 1.dp,
-                brush = Brush.verticalGradient(
-                    colors = if (isImportant) {
-                        listOf(goldAccent, goldAccent.copy(alpha = 0.7f))
-                    } else {
-                        listOf(glass.glassBorderHighlight, glass.receivedBubbleBorder)
-                    }
-                ),
+                width = if (isImportant || isHighlighted) 1.4.dp else 0.8.dp,
+                color = when {
+                    isImportant -> goldAccent
+                    isHighlighted -> MaterialTheme.colorScheme.primary
+                    else -> glass.receivedBubbleBorder
+                },
                 shape = shape,
             )
     }
@@ -475,9 +463,10 @@ fun GlassMessageBubble(
                     !(isEphemeralMedia && !isMine)
                 val innerTextPad = if (isMediaFrame) Modifier.padding(horizontal = 9.dp) else Modifier
 
+                val isAudioFrame = resolvedMsgType == MessageType.AUDIO && !message.deleted && !(isEphemeralMedia && !isMine)
                 Box(
                     modifier = bubbleModifier
-                        .widthIn(min = 112.dp, max = 312.dp)
+                        .widthIn(min = 104.dp, max = 308.dp)
                         .combinedClickable(
                             onClick = {
                                 if (selectionMode) {
@@ -513,8 +502,16 @@ fun GlassMessageBubble(
                 ) {
                     Column(
                         modifier = Modifier.padding(
-                            horizontal = if (isMediaFrame) 5.dp else 14.dp,
-                            vertical = if (isMediaFrame) 5.dp else 10.dp,
+                            horizontal = when {
+                                isMediaFrame -> 4.dp
+                                isAudioFrame -> 10.dp
+                                else -> 12.dp
+                            },
+                            vertical = when {
+                                isMediaFrame -> 4.dp
+                                isAudioFrame -> 5.dp
+                                else -> 8.dp
+                            },
                         ),
                     ) {
                         if (!message.forwardedFrom.isNullOrBlank() && !message.deleted) {
@@ -700,13 +697,8 @@ fun GlassMessageBubble(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .aspectRatio(ratio)
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(Color(0xFF0B1220))
-                                                .border(
-                                                    1.dp,
-                                                    Color.White.copy(alpha = 0.22f),
-                                                    RoundedCornerShape(16.dp),
-                                                ),
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xFF131720)),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             when {
@@ -809,79 +801,64 @@ fun GlassMessageBubble(
                                     val playbackError = if (isActiveAudio) playbackState.errorMessage else null
                                     val progress = if (isActiveAudio) playbackState.progress else 0f
                                     var showTranscript by remember(message.id) { mutableStateOf(false) }
+                                    val inlineTranscript = message.text.takeIf { it.isNotBlank() }
+                                        ?: voiceTranscriptState?.transcript?.takeIf { it.isNotBlank() }
+                                    val canTranscribe = aiOptInEnabled && onTranscribeAudio != null &&
+                                        (!message.mediaUrl.isNullOrBlank() || !message.mediaBase64.isNullOrBlank())
+
                                     Column(
-                                        modifier = Modifier.widthIn(min = 240.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.widthIn(min = 216.dp, max = 276.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            IconButton(
-                                                onClick = onToggleAudio,
+                                            Box(
                                                 modifier = Modifier
                                                     .size(48.dp)
                                                     .clip(CircleShape)
-                                                    .background(if (isMine) Color.White.copy(alpha = 0.24f) else MaterialTheme.colorScheme.primary)
+                                                    .clickable(onClick = onToggleAudio)
                                                     .testTag("audio_play_button_${message.id}"),
+                                                contentAlignment = Alignment.Center,
                                             ) {
-                                                if (isLoadingThis) {
-                                                    CircularProgressIndicator(
-                                                        color = Color.White,
-                                                        strokeWidth = 2.dp,
-                                                        modifier = Modifier.size(20.dp),
-                                                    )
-                                                } else {
-                                                    Icon(
-                                                        imageVector = if (isPlayingThis) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                        contentDescription = if (isPlayingThis) "إيقاف مؤقت" else "تشغيل الرسالة الصوتية",
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(24.dp),
-                                                    )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(36.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (isMine) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primary),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    if (isLoadingThis) {
+                                                        CircularProgressIndicator(
+                                                            color = Color.White,
+                                                            strokeWidth = 2.dp,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            imageVector = if (isPlayingThis) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                            contentDescription = if (isPlayingThis) "إيقاف مؤقت" else "تشغيل الرسالة الصوتية",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(20.dp),
+                                                        )
+                                                    }
                                                 }
                                             }
-                                            Column(modifier = Modifier.weight(1f)) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
                                                 WaveformBars(
                                                     amplitudes = message.waveform ?: emptyList(),
                                                     progress = progress,
                                                     activeColor = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
-                                                    inactiveColor = if (isMine) Color.White.copy(alpha = 0.35f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                                                    inactiveColor = if (isMine) Color.White.copy(alpha = 0.34f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f),
                                                     isPlaying = isPlayingThis,
+                                                    height = 18.dp,
+                                                    maxBarHeightDp = 16f,
                                                     onSeek = if (isActiveAudio) onSeekAudio else null,
                                                 )
-                                                if (!playbackError.isNullOrBlank()) {
-                                                    Surface(
-                                                        onClick = onToggleAudio,
-                                                        shape = RoundedCornerShape(10.dp),
-                                                        color = if (isMine) {
-                                                            Color(0xFFFEE2E2).copy(alpha = 0.22f)
-                                                        } else {
-                                                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
-                                                        },
-                                                        modifier = Modifier
-                                                            .padding(top = 4.dp)
-                                                            .testTag("audio_retry_button_${message.id}"),
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.Refresh,
-                                                                contentDescription = "إعادة تحميل البصمة الصوتية",
-                                                                tint = if (isMine) Color(0xFFFEE2E2) else MaterialTheme.colorScheme.onErrorContainer,
-                                                                modifier = Modifier.size(14.dp),
-                                                            )
-                                                            Text(
-                                                                text = "$playbackError • إعادة المحاولة",
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = if (isMine) Color(0xFFFEE2E2) else MaterialTheme.colorScheme.onErrorContainer,
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                Spacer(modifier = Modifier.height(2.dp))
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
                                                     verticalAlignment = Alignment.CenterVertically,
@@ -897,117 +874,153 @@ fun GlassMessageBubble(
                                                         text = posLabel,
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = subTextColor,
+                                                        maxLines = 1,
                                                     )
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                                                     ) {
                                                         Box(
                                                             modifier = Modifier
-                                                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                                                .clip(RoundedCornerShape(12.dp))
+                                                                .height(22.dp)
+                                                                .clip(RoundedCornerShape(6.dp))
+                                                                .background(if (isMine) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                                                                 .clickable(onClick = onCycleAudioSpeed)
+                                                                .padding(horizontal = 6.dp)
                                                                 .testTag("audio_speed_button_${message.id}"),
                                                             contentAlignment = Alignment.Center,
                                                         ) {
-                                                            Surface(
-                                                                shape = RoundedCornerShape(10.dp),
-                                                                color = if (isMine) Color.White.copy(alpha = 0.20f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                                            ) {
-                                                                Text(
-                                                                    text = playbackState.speedLabel(),
-                                                                    style = MaterialTheme.typography.labelSmall,
-                                                                    color = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                                                )
-                                                            }
+                                                            Text(
+                                                                text = playbackState.speedLabel(),
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                                                color = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                                                fontWeight = FontWeight.Bold,
+                                                            )
                                                         }
-                                                        IconButton(
-                                                            onClick = onDownloadAudio,
+                                                        Box(
                                                             modifier = Modifier
-                                                                .size(48.dp)
+                                                                .size(22.dp)
+                                                                .clip(CircleShape)
+                                                                .background(if (isMine) Color.White.copy(alpha = 0.14f) else glass.surfaceTierInner)
+                                                                .clickable(onClick = onDownloadAudio)
                                                                 .testTag("audio_download_button_${message.id}"),
+                                                            contentAlignment = Alignment.Center,
                                                         ) {
                                                             Icon(
                                                                 imageVector = Icons.Rounded.Download,
                                                                 contentDescription = "تنزيل الرسالة الصوتية",
                                                                 tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
-                                                                modifier = Modifier.size(19.dp),
+                                                                modifier = Modifier.size(14.dp),
                                                             )
+                                                        }
+                                                        if (inlineTranscript != null && voiceTranscriptState == null) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .height(22.dp)
+                                                                    .clip(RoundedCornerShape(6.dp))
+                                                                    .background(if (isMine) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                                                                    .clickable { showTranscript = !showTranscript }
+                                                                    .padding(horizontal = 6.dp),
+                                                                contentAlignment = Alignment.Center,
+                                                            ) {
+                                                                Text(
+                                                                    text = if (showTranscript) "إخفاء" else "النص",
+                                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                                    color = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                )
+                                                            }
+                                                        } else if (inlineTranscript == null && canTranscribe) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(22.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(if (isMine) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                                                    .clickable(
+                                                                        enabled = voiceTranscriptState?.isLoading != true,
+                                                                        onClick = onTranscribeAudio,
+                                                                    )
+                                                                    .testTag("audio_transcribe_button_${message.id}"),
+                                                                contentAlignment = Alignment.Center,
+                                                            ) {
+                                                                if (voiceTranscriptState?.isLoading == true) {
+                                                                    CircularProgressIndicator(
+                                                                        modifier = Modifier.size(12.dp),
+                                                                        strokeWidth = 1.6.dp,
+                                                                        color = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                                                    )
+                                                                } else {
+                                                                    Icon(
+                                                                        imageVector = Icons.Rounded.RecordVoiceOver,
+                                                                        contentDescription = "تفريغ النص ذكياً",
+                                                                        tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                                                        modifier = Modifier.size(14.dp),
+                                                                    )
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
                                             }
                                         }
-                                        val inlineTranscript = message.text.takeIf { it.isNotBlank() }
-                                            ?: voiceTranscriptState?.transcript?.takeIf { it.isNotBlank() }
-                                        if (inlineTranscript != null) {
+
+                                        if (!playbackError.isNullOrBlank()) {
                                             Surface(
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = if (isMine) Color.White.copy(alpha = 0.15f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .defaultMinSize(minHeight = 48.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .clickable { showTranscript = !showTranscript },
+                                                onClick = onToggleAudio,
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (isMine) {
+                                                    Color(0xFFFEE2E2).copy(alpha = 0.22f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+                                                },
+                                                modifier = Modifier.testTag("audio_retry_button_${message.id}"),
                                             ) {
-                                                Box(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                                    contentAlignment = Alignment.CenterStart,
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                                 ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Refresh,
+                                                        contentDescription = "إعادة تحميل البصمة الصوتية",
+                                                        tint = if (isMine) Color(0xFFFEE2E2) else MaterialTheme.colorScheme.onErrorContainer,
+                                                        modifier = Modifier.size(14.dp),
+                                                    )
                                                     Text(
-                                                        text = if (showTranscript || voiceTranscriptState != null) inlineTranscript else "عرض النص المفرّغ ▾",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = textColor,
+                                                        text = "$playbackError • إعادة المحاولة",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isMine) Color(0xFFFEE2E2) else MaterialTheme.colorScheme.onErrorContainer,
                                                     )
                                                 }
                                             }
-                                        } else if (aiOptInEnabled && onTranscribeAudio != null && (!message.mediaUrl.isNullOrBlank() || !message.mediaBase64.isNullOrBlank())) {
+                                        }
+
+                                        if ((showTranscript || voiceTranscriptState?.transcript?.isNotBlank() == true) && inlineTranscript != null) {
                                             Surface(
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = if (isMine) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .defaultMinSize(minHeight = 48.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .clickable(
-                                                        enabled = voiceTranscriptState?.isLoading != true,
-                                                        onClick = onTranscribeAudio,
-                                                    )
-                                                    .testTag("audio_transcribe_button_${message.id}"),
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (isMine) Color.White.copy(alpha = 0.14f) else glass.surfaceTierInner,
+                                                modifier = Modifier.fillMaxWidth(),
                                             ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                ) {
-                                                    if (voiceTranscriptState?.isLoading == true) {
-                                                        CircularProgressIndicator(
-                                                            modifier = Modifier.size(16.dp),
-                                                            strokeWidth = 2.dp,
-                                                            color = if (isMine) Color.White else MaterialTheme.colorScheme.secondary,
-                                                        )
-                                                        Text(
-                                                            text = "جارٍ تفريغ الصوت…",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = textColor,
-                                                        )
-                                                    } else {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.RecordVoiceOver,
-                                                            contentDescription = null,
-                                                            tint = if (isMine) Color.White else MaterialTheme.colorScheme.secondary,
-                                                            modifier = Modifier.size(17.dp),
-                                                        )
-                                                        Text(
-                                                            text = voiceTranscriptState?.error?.let { "تعذر التفريغ • إعادة المحاولة" } ?: "تفريغ النص ذكياً",
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            color = textColor,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                        )
-                                                    }
-                                                }
+                                                Text(
+                                                    text = inlineTranscript,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = textColor,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                )
+                                            }
+                                        } else if (voiceTranscriptState?.error != null && canTranscribe) {
+                                            Surface(
+                                                onClick = onTranscribeAudio,
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(
+                                                    text = "تعذر التفريغ • إعادة المحاولة",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                )
                                             }
                                         }
                                     }
@@ -1148,7 +1161,7 @@ fun GlassMessageBubble(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(if (isAudioFrame) 1.dp else 3.dp))
                         Row(
                             modifier = innerTextPad
                                 .then(if (isMediaFrame) Modifier.padding(bottom = 3.dp) else Modifier)
@@ -1496,7 +1509,7 @@ fun MessageContextOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(if (glass.isDark) Color(0x99060D12) else Color(0x88E5F3F0))
+                .background(if (glass.isDark) Color(0xAA0A0C0F) else Color(0x77111418))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1726,20 +1739,19 @@ private fun ContextMenuItem(
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        GlassIconContainer(
-            icon = icon,
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
             tint = tint,
-            containerSize = 36.dp,
-            iconSize = 20.dp,
-            shape = RoundedCornerShape(11.dp),
+            modifier = Modifier.size(20.dp),
         )
         Text(
             text = label,
             style = MaterialTheme.typography.titleSmall,
             color = labelColor,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
         )
     }
 }
@@ -1773,9 +1785,12 @@ fun FloatingGlassComposer(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .background(glass.canvasSecondary),
     ) {
+        HorizontalDivider(
+            thickness = 0.6.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
+        )
         AnimatedVisibility(
             visible = replyingTo != null || editingMessage != null,
             enter = expandVertically(spring()) + fadeIn(),
@@ -1783,22 +1798,17 @@ fun FloatingGlassComposer(
         ) {
             val title = if (isEditing) "تعديل الرسالة" else replyingTo?.senderName.orEmpty()
             val body = if (isEditing) editingMessage?.text.orEmpty() else replyingTo?.text?.ifBlank { "مرفق وسائط" }.orEmpty()
-            FrostedGlassSurface(
-                shape = RoundedCornerShape(18.dp),
-                containerColor = glass.glassHigh,
-                elevation = 6.dp,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(3.5.dp)
-                            .height(34.dp)
+                            .width(2.5.dp)
+                            .height(30.dp)
                             .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp))
                     )
                     Spacer(modifier = Modifier.width(10.dp))
@@ -1807,7 +1817,7 @@ fun FloatingGlassComposer(
                             text = title,
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                         )
                         Text(
                             text = body,
@@ -1817,118 +1827,119 @@ fun FloatingGlassComposer(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    IconButton(onClick = onCancelReplyOrEdit, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "إلغاء", modifier = Modifier.size(20.dp))
+                    IconButton(onClick = onCancelReplyOrEdit, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "إلغاء", modifier = Modifier.size(18.dp))
                     }
                 }
+                HorizontalDivider(
+                    thickness = 0.6.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
             }
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FrostedGlassSurface(
-                shape = RoundedCornerShape(28.dp),
-                containerColor = glass.glassHigh,
-                elevation = 8.dp,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .weight(1f)
-                    .defaultMinSize(minHeight = 52.dp),
+                    .defaultMinSize(minHeight = 46.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(glass.surfaceTierInner)
+                    .border(0.8.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                IconButton(
+                    onClick = onToggleEmojiDrawer,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .size(48.dp)
+                        .testTag("emoji_drawer_button"),
                 ) {
-                    IconButton(
-                        onClick = onToggleEmojiDrawer,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("emoji_drawer_button"),
-                    ) {
-                        Icon(
-                            imageVector = if (showEmojiDrawer) Icons.Rounded.Keyboard else Icons.Rounded.Mood,
-                            contentDescription = "الرموز التعبيرية",
-                            tint = if (showEmojiDrawer) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(24.dp),
+                    Icon(
+                        imageVector = if (showEmojiDrawer) Icons.Rounded.Keyboard else Icons.Rounded.Mood,
+                        contentDescription = "الرموز التعبيرية",
+                        tint = if (showEmojiDrawer) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (text.isEmpty()) {
+                        Text(
+                            text = if (hasAttachments) "أضف تعليقاً… (اختياري)" else stringResource(id = R.string.type_message_hint),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                         )
                     }
-
-                    Box(
+                    BasicTextField(
+                        value = text,
+                        onValueChange = onTextChange,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        maxLines = 5,
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (text.isEmpty()) {
-                            Text(
-                                text = if (hasAttachments) "أضف تعليقاً… (اختياري)" else stringResource(id = R.string.type_message_hint),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            .fillMaxWidth()
+                            .testTag("message_text_input"),
+                    )
+                }
+
+                if (!isEditing) {
+                    if (hasText && onScheduleClick != null) {
+                        IconButton(
+                            onClick = onScheduleClick,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("schedule_message_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = "جدولة الرسالة",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(21.dp),
                             )
                         }
-                        BasicTextField(
-                            value = text,
-                            onValueChange = onTextChange,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            maxLines = 5,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("message_text_input"),
-                        )
                     }
-
-                    if (!isEditing) {
-                        if (hasText && onScheduleClick != null) {
-                            IconButton(
-                                onClick = onScheduleClick,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("schedule_message_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Schedule,
-                                    contentDescription = "جدولة الرسالة",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
+                    if (isSpeechSupported && onToggleDictation != null) {
+                        IconButton(
+                            onClick = onToggleDictation,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("dictation_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RecordVoiceOver,
+                                contentDescription = if (isDictating) "إيقاف الإملاء الصوتي" else "تحويل الكلام إلى نص",
+                                tint = if (isDictating) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
-                        if (isSpeechSupported && onToggleDictation != null) {
-                            IconButton(
-                                onClick = onToggleDictation,
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .testTag("dictation_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.RecordVoiceOver,
-                                    contentDescription = if (isDictating) "إيقاف الإملاء الصوتي" else "تحويل الكلام إلى نص",
-                                    tint = if (isDictating) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            }
-                        }
-                        if (showAttachButton) {
-                            IconButton(
-                                onClick = onAttachClick,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("attach_media_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AttachFile,
-                                    contentDescription = "خيارات ومرفقات المحادثة",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(23.dp),
-                                )
-                            }
+                    }
+                    if (showAttachButton) {
+                        IconButton(
+                            onClick = onAttachClick,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("attach_media_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AttachFile,
+                                contentDescription = "خيارات ومرفقات المحادثة",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
                         }
                     }
                 }
@@ -1936,20 +1947,9 @@ fun FloatingGlassComposer(
 
             Box(
                 modifier = Modifier
-                    .size(52.dp)
-                    .shadow(
-                        elevation = 10.dp,
-                        shape = CircleShape,
-                        ambientColor = glass.emeraldGlow.copy(alpha = 0.50f),
-                        spotColor = glass.emeraldGlow.copy(alpha = 0.50f),
-                    )
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(glass.sentBubbleStart, glass.sentBubbleEnd),
-                        )
-                    )
-                    .border(1.1.dp, Color.White.copy(alpha = 0.36f), CircleShape),
+                    .background(MaterialTheme.colorScheme.primary),
                 contentAlignment = Alignment.Center,
             ) {
                 IconButton(
@@ -1977,7 +1977,7 @@ fun FloatingGlassComposer(
                                 else -> "تسجيل صوتي"
                             },
                             tint = Color.White,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }
@@ -1989,18 +1989,14 @@ fun FloatingGlassComposer(
             enter = expandVertically(spring()) + fadeIn(),
             exit = shrinkVertically() + fadeOut(),
         ) {
-            FrostedGlassSurface(
-                shape = RoundedCornerShape(24.dp),
-                containerColor = glass.glassHigh,
-                elevation = 8.dp,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     maxItemsInEachRow = 8,
                 ) {
                     ComposerEmojiPalette.forEach { emoji ->
@@ -2011,7 +2007,7 @@ fun FloatingGlassComposer(
                                 .clickable { onEmojiSelected(emoji) },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(text = emoji, fontSize = 23.sp)
+                            Text(text = emoji, fontSize = 22.sp)
                         }
                     }
                 }

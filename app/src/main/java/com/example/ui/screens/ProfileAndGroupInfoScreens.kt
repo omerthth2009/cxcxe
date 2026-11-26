@@ -633,7 +633,15 @@ fun ContactProfileScreen(
                                             type = "text/plain"
                                             putExtra(Intent.EXTRA_TEXT, shareText)
                                         }
-                                        context.startActivity(Intent.createChooser(intent, "مشاركة المعرّف @$peerUsername"))
+                                        val chooser = Intent.createChooser(intent, "مشاركة المعرّف @$peerUsername").apply {
+                                            if (context !is android.app.Activity) {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                        }
+                                        runCatching { context.startActivity(chooser) }
+                                            .onFailure {
+                                                scope.launch { snackbarHostState.showSnackbar("لا يوجد تطبيق متاح للمشاركة") }
+                                            }
                                     },
                                     modifier = Modifier
                                         .weight(1f)

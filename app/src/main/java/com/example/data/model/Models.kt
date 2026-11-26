@@ -229,7 +229,7 @@ enum class ProfileThemePreset(
     val startColorLong: Long,
     val endColorLong: Long,
 ) {
-    DEFAULT("الإفتراضي الزمردي", 0xFF0EA5A4, 0xFF2DD4BF),
+    DEFAULT("افتراضي أنيق", 0xFF283B70, 0xFF4C6EF5),
     EMERALD_GOLD("زمردي ذهبي", 0xFF047857, 0xFFF59E0B),
     OCEAN_MIST("ضباب المحيط", 0xFF0284C7, 0xFF38BDF8),
     ROSE_QUARTZ("كوارتز وردي", 0xFFBE185D, 0xFFFB7185),

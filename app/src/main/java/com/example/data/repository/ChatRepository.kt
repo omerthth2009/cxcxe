@@ -357,8 +357,9 @@ class ChatRepository(
         }
     }
 
-    fun observeUserChats(uid: String): Flow<List<Chat>> =
-        db.collection("chats")
+    fun observeUserChats(uid: String): Flow<List<Chat>> {
+        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("chats")
             .whereArrayContains("participantIds", uid)
             .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
@@ -375,9 +376,11 @@ class ChatRepository(
                 }
                 throw error
             }
+    }
 
-    fun observePublicChannels(uid: String): Flow<List<Chat>> =
-        db.collection("chats")
+    fun observePublicChannels(uid: String): Flow<List<Chat>> {
+        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("chats")
             .whereEqualTo("type", "CHANNEL")
             .whereEqualTo("publicChannel", true)
             .snapshots()
@@ -393,9 +396,11 @@ class ChatRepository(
                 }
                 throw error
             }
+    }
 
-    fun observeChat(chatId: String, uid: String): Flow<Chat?> =
-        db.collection("chats").document(chatId)
+    fun observeChat(chatId: String, uid: String): Flow<Chat?> {
+        if (chatId.isBlank() || uid.isBlank()) return kotlinx.coroutines.flow.flowOf(null)
+        return db.collection("chats").document(chatId)
             .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
                 snapshot.toObject(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -412,6 +417,7 @@ class ChatRepository(
                 }
                 throw error
             }
+    }
 
     suspend fun getChatById(chatId: String): Chat? {
         if (chatId.isBlank()) return null
@@ -436,8 +442,9 @@ class ChatRepository(
         }
     }
 
-    fun observeMessages(chatId: String, uid: String, pageSize: Long = 50L): Flow<List<Message>> =
-        db.collection("chats").document(chatId).collection("messages")
+    fun observeMessages(chatId: String, uid: String, pageSize: Long = 50L): Flow<List<Message>> {
+        if (chatId.isBlank() || uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("chats").document(chatId).collection("messages")
             .orderBy("createdAt", Query.Direction.ASCENDING)
             .limitToLast(pageSize)
             .snapshots(MetadataChanges.INCLUDE)
@@ -462,6 +469,7 @@ class ChatRepository(
                 }
                 throw error
             }
+    }
 
     suspend fun fetchOlderMessages(
         chatId: String,
@@ -1302,7 +1310,7 @@ class ChatRepository(
                 updates["disappearAfterSeconds"] = disappearAfterSeconds.coerceIn(0L, 2_592_000L)
             }
             if (themePreset != null) {
-                updates["themePreset"] = themePreset.take(64)
+                updates["themePreset"] = themePreset.take(40)
             }
             db.collection("chats").document(chatId).update(updates).await()
             Result.success(Unit)
@@ -1765,6 +1773,10 @@ class ChatRepository(
 
     fun observeGroupActivities(chatId: String, uid: String): Flow<List<GroupActivity>> = flow {
         val activeUid = auth.currentUser?.uid ?: uid
+        if (chatId.isBlank() || activeUid.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "chats/$chatId/activities"
         emitAll(
             db.collection("chats").document(chatId).collection("activities")

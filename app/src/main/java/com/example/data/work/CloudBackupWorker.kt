@@ -35,7 +35,7 @@ class CloudBackupWorker(
         val autoEnabled = runCatching { themePrefs.autoBackupEnabledFlow.first() }.getOrDefault(true)
         if (!autoEnabled) return Result.success()
 
-        val db = FirestoreProvider.getInstance(applicationContext)
+        val db = FirestoreProvider.getReadyInstance(applicationContext)
         val authRepository = AuthRepository(db, Firebase.auth)
         val profile = runCatching {
             val snap = FirestoreProvider.getDocumentWithCacheFallback(

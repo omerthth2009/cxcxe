@@ -27,7 +27,7 @@ class ScheduledMessageWorker(
         val uid = Firebase.auth.currentUser?.uid ?: return Result.success()
         val expectedUid = inputData.getString(KEY_EXPECTED_UID)?.takeIf { it.isNotBlank() }
         if (expectedUid != null && expectedUid != uid) return Result.success()
-        val db = FirestoreProvider.getInstance(applicationContext)
+        val db = FirestoreProvider.getReadyInstance(applicationContext)
         val chatRepository = ChatRepository(db, Firebase.auth)
 
         val senderName = runCatching {

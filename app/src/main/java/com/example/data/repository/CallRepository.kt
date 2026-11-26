@@ -34,8 +34,9 @@ class CallRepository(
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
 
-    fun observeCalls(uid: String): Flow<List<CallRecord>> =
-        db.collection("calls")
+    fun observeCalls(uid: String): Flow<List<CallRecord>> {
+        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("calls")
             .whereArrayContains("participantIds", uid)
             .snapshots()
             .map { snapshot ->
@@ -50,9 +51,11 @@ class CallRepository(
                 }
                 throw error
             }
+    }
 
-    fun observeCall(callId: String, uid: String): Flow<CallRecord?> =
-        db.collection("calls").document(callId)
+    fun observeCall(callId: String, uid: String): Flow<CallRecord?> {
+        if (callId.isBlank() || uid.isBlank()) return kotlinx.coroutines.flow.flowOf(null)
+        return db.collection("calls").document(callId)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObject(
@@ -66,9 +69,11 @@ class CallRepository(
                 }
                 throw error
             }
+    }
 
-    fun observePeerSignals(callId: String, uid: String): Flow<List<com.example.data.model.CallPeerSignal>> =
-        db.collection("calls").document(callId)
+    fun observePeerSignals(callId: String, uid: String): Flow<List<com.example.data.model.CallPeerSignal>> {
+        if (callId.isBlank() || uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("calls").document(callId)
             .collection("peerSignals")
             .whereArrayContains("participantIds", uid)
             .snapshots()
@@ -84,9 +89,11 @@ class CallRepository(
                 }
                 throw error
             }
+    }
 
-    fun observeIceCandidates(callId: String, uid: String): Flow<List<IceCandidateSignal>> =
-        db.collection("calls").document(callId)
+    fun observeIceCandidates(callId: String, uid: String): Flow<List<IceCandidateSignal>> {
+        if (callId.isBlank() || uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection("calls").document(callId)
             .collection("iceCandidates")
             .whereArrayContains("participantIds", uid)
             .snapshots()
@@ -102,6 +109,7 @@ class CallRepository(
                 }
                 throw error
             }
+    }
 
     suspend fun startCall(
         callerName: String,

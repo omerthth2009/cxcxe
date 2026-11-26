@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,6 +40,7 @@ import com.example.ui.theme.AppAccentPalette
 import com.example.ui.theme.BubbleStylePreset
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WallpaperPreset
+import com.example.ui.theme.WesalDimens
 import kotlin.math.roundToInt
 
 @Composable
@@ -61,29 +60,29 @@ fun AppearanceSettingsCard(
     val tailCorner = bubbleStyle.tailCornerDp.dp
 
     FrostedGlassSurface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(WesalDimens.RadiusLg),
         containerColor = glass.glassHigh,
-        elevation = 6.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.padding(WesalDimens.CardPadding),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                GlassIconContainer(
-                    icon = Icons.Rounded.Palette,
-                    containerSize = 42.dp,
-                    iconSize = 22.dp,
+                Icon(
+                    imageVector = Icons.Rounded.Palette,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(WesalDimens.IconLg),
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "المظهر والخط والفقاعات",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                     )
                     Text(
                         text = "${accentPalette.displayName} • ${bubbleStyle.displayName}",
@@ -93,26 +92,24 @@ fun AppearanceSettingsCard(
                 }
             }
 
-            // Live Glass Chat Preview
+            // Live Chat Preview
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 126.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .heightIn(min = 110.dp)
+                    .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                     .border(
-                        width = 1.2.dp,
-                        brush = Brush.verticalGradient(
-                            listOf(glass.glassBorderHighlight, glass.glassBorderSubtle)
-                        ),
-                        shape = RoundedCornerShape(22.dp),
+                        width = WesalDimens.HairlineWidth,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        shape = RoundedCornerShape(WesalDimens.RadiusMd),
                     ),
             ) {
                 ChatAuroraWallpaper(preset = wallpaperPreset)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val receivedShape = RoundedCornerShape(
                         topStart = primaryCorner,
@@ -131,8 +128,8 @@ fun AppearanceSettingsCard(
                             .align(Alignment.Start)
                             .clip(receivedShape)
                             .background(glass.receivedBubble)
-                            .border(1.dp, glass.glassBorderHighlight, receivedShape)
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                            .border(WesalDimens.HairlineWidth, glass.receivedBubbleBorder, receivedShape)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Text(
                             text = "أهلاً! تبدو ألوان المحادثة واضحة ومريحة.",
@@ -149,8 +146,7 @@ fun AppearanceSettingsCard(
                                     listOf(accentPalette.sentBubbleStart, accentPalette.sentBubbleEnd)
                                 )
                             )
-                            .border(0.9.dp, Color.White.copy(alpha = 0.24f), sentShape)
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Text(
                             text = "معاينة فورية للألوان وحجم الخط",
@@ -161,9 +157,8 @@ fun AppearanceSettingsCard(
                 }
             }
 
-            // Accent Palettes
             Text(
-                text = "لوحة الألوان المخصصة",
+                text = "لوحة الألوان",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -175,25 +170,25 @@ fun AppearanceSettingsCard(
                     val selected = accentPalette == palette
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                             .clickable { onSelectAccent(palette) }
                             .padding(4.dp)
                             .testTag("accent_palette_${palette.name.lowercase()}"),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(52.dp)
+                                .size(44.dp)
                                 .clip(CircleShape)
                                 .background(
                                     Brush.linearGradient(
-                                        listOf(palette.sentBubbleStart, palette.sentBubbleEnd)
+                                        listOf(palette.primary, palette.sentBubbleStart)
                                     )
                                 )
                                 .border(
-                                    width = if (selected) 3.dp else 1.5.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.onSurface else glass.glassBorderHighlight,
+                                    width = if (selected) 2.5.dp else WesalDimens.HairlineWidth,
+                                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
                                     shape = CircleShape,
                                 ),
                             contentAlignment = Alignment.Center,
@@ -203,7 +198,7 @@ fun AppearanceSettingsCard(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = "محدد",
                                     tint = Color.White,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
@@ -211,15 +206,14 @@ fun AppearanceSettingsCard(
                             text = palette.displayName,
                             style = MaterialTheme.typography.labelSmall,
                             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         )
                     }
                 }
             }
 
-            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.22f))
+            HorizontalDivider(thickness = WesalDimens.DividerThickness, color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Bubble Style Chips
             Text(
                 text = "نمط فقاعات الرسائل",
                 style = MaterialTheme.typography.labelLarge,
@@ -248,9 +242,8 @@ fun AppearanceSettingsCard(
                 }
             }
 
-            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.22f))
+            HorizontalDivider(thickness = WesalDimens.DividerThickness, color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Font Scale Slider
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -258,7 +251,7 @@ fun AppearanceSettingsCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "حجم الخط داخل التطبيق (${(fontScale * 100).roundToInt()}%)",
+                        text = "حجم الخط (${(fontScale * 100).roundToInt()}%)",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -271,7 +264,7 @@ fun AppearanceSettingsCard(
                 if (fontScale != 1f) {
                     IconButton(
                         onClick = { onFontScaleChange(1f) },
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(WesalDimens.TouchMin),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
@@ -290,9 +283,8 @@ fun AppearanceSettingsCard(
                     .testTag("font_scale_slider"),
             )
 
-            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.22f))
+            HorizontalDivider(thickness = WesalDimens.DividerThickness, color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Wallpaper Presets
             Text(
                 text = "خلفية المحادثة",
                 style = MaterialTheme.typography.labelLarge,
@@ -306,42 +298,39 @@ fun AppearanceSettingsCard(
                     val selected = wallpaperPreset == preset
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                             .clickable { onSelectWallpaper(preset) }
                             .padding(4.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(62.dp)
-                                .clip(RoundedCornerShape(18.dp))
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                                 .background(
                                     Brush.linearGradient(listOf(preset.primaryTint, preset.secondaryTint))
                                 )
                                 .border(
-                                    width = if (selected) 2.5.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle,
-                                    shape = RoundedCornerShape(18.dp),
+                                    width = if (selected) 2.dp else WesalDimens.HairlineWidth,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = RoundedCornerShape(WesalDimens.RadiusMd),
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (selected) {
                                 Box(
                                     modifier = Modifier
-                                        .size(28.dp)
+                                        .size(22.dp)
                                         .clip(CircleShape)
-                                        .background(
-                                            Brush.linearGradient(listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
-                                        )
-                                        .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+                                        .background(MaterialTheme.colorScheme.primary),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = "محدد",
                                         tint = Color.White,
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier.size(14.dp),
                                     )
                                 }
                             }
@@ -350,7 +339,7 @@ fun AppearanceSettingsCard(
                             text = preset.displayName,
                             style = MaterialTheme.typography.labelSmall,
                             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         )
                     }
                 }
