@@ -8,11 +8,17 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.firestore.FirestoreProvider
+import com.example.data.media.SupabaseConfigurationException
+import com.example.data.media.SupabaseStorageConfig
+import com.example.data.media.SupabaseStorageRepository
 import com.example.data.model.PresenceStatus
 import com.example.data.model.PrivateUser
 import com.example.data.model.UiState
+import com.example.data.notifications.WesalNotificationHelper
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.CallRepository
 import com.example.data.repository.ChatRepository
@@ -65,7 +71,7 @@ class WesalRecoveryRegressionTest {
                 FirebaseOptions.Builder()
                     .setApplicationId("1:696303654935:android:testapp")
                     .setApiKey("AIzaSyTestKeyForRobolectricUnitTests0000")
-                    .setProjectId("gen-lang-client-0220507137")
+                    .setProjectId("gen-lang-client-0353427623")
                     .build(),
             )
         }
@@ -304,5 +310,55 @@ class WesalRecoveryRegressionTest {
         PresenceStatus.entries.forEach { status ->
             assertTrue(status.name.isNotBlank())
         }
+    }
+
+    @Test
+    fun `tracked backend config supplies supabase URL and rejects blank publishable key cleanly`() {
+        assertEquals("https://fdljfaohfwlqdcroxpen.supabase.co", BuildConfig.SUPABASE_URL)
+        val missingKeyConfig = SupabaseStorageConfig(
+            baseUrl = BuildConfig.SUPABASE_URL,
+            anonKey = "",
+        )
+        assertFalse(missingKeyConfig.isConfigured())
+
+        val repo = SupabaseStorageRepository(
+            configProvider = { missingKeyConfig },
+            firebaseTokenProvider = { "fake-token" },
+            currentUidProvider = { "uid_1" },
+        )
+        val result = runBlocking {
+            repo.createSignedDownloadUrl("chat_media/c1/test.jpg")
+        }
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is SupabaseConfigurationException)
+    }
+
+    @Test
+    fun `cancelAllNotifications clears active chat id on sign out`() {
+        WesalNotificationHelper.activeChatId = "chat_isolation_test"
+        WesalNotificationHelper.cancelAllNotifications(appContext)
+        assertNull(WesalNotificationHelper.activeChatId)
+    }
+
+    @Test
+    fun `session ViewModelStore clear disposes cached ViewModels across account switches`() {
+        var cleared = false
+        val sessionStore = ViewModelStore()
+        val testVm = object : ViewModel() {
+            override fun onCleared() {
+                cleared = true
+            }
+        }
+        val provider = androidx.lifecycle.ViewModelProvider(
+            sessionStore,
+            object : androidx.lifecycle.ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = testVm as T
+            },
+        )
+        provider["home_uid_a", testVm::class.java]
+        assertFalse(cleared)
+        sessionStore.clear()
+        assertTrue(cleared)
     }
 }

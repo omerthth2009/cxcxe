@@ -9,10 +9,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { createRemoteJWKSet, jwtVerify } from "https://esm.sh/jose@5.9.6";
 
 const FIREBASE_PROJECT_ID =
-  Deno.env.get("FIREBASE_PROJECT_ID") ?? "gen-lang-client-0220507137";
+  Deno.env.get("FIREBASE_PROJECT_ID") ?? "gen-lang-client-0353427623";
 const FIRESTORE_DATABASE_ID =
   Deno.env.get("FIRESTORE_DATABASE_ID") ??
-  "ai-studio-android-cxcxe-87092b03-6151-4531-a974-b339277020a6";
+  "ai-studio-android-cxcxe-ca154abc-c439-4f41-87dc-427ca074b010";
 
 const FIREBASE_JWKS = createRemoteJWKSet(
   new URL(
@@ -307,10 +307,22 @@ async function authorizeRequest(
       return { ok: false, status: 403, message: "Not authorized to view this status" };
     }
     const sFields = statusRes.doc.fields;
+    const authorId = getString(sFields, "authorId");
+    if (authorId === uid) {
+      return { ok: true };
+    }
     const isActive = getBoolean(sFields, "active", false);
     const isArchived = getBoolean(sFields, "archived", false);
+    const privacyMode = getString(sFields, "privacyMode");
+    const audienceUids = getStringArray(sFields, "audienceUids");
+    const allowedViewerIds = getStringArray(sFields, "allowedViewerIds");
     const excluded = getStringArray(sFields, "excludedViewerIds");
-    if (!isActive || isArchived || excluded.includes(uid)) {
+    const allowedByMode =
+      privacyMode === "EVERYONE" ||
+      audienceUids.includes(uid) ||
+      (audienceUids.length === 0 && privacyMode === "EXCLUDE") ||
+      (privacyMode === "CUSTOM" && allowedViewerIds.includes(uid));
+    if (!isActive || isArchived || excluded.includes(uid) || !allowedByMode) {
       return { ok: false, status: 403, message: "Status is unavailable" };
     }
     return { ok: true };

@@ -1,4 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.File
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -20,6 +22,35 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    fun loadPropertiesFile(file: File): Properties {
+      val props = Properties()
+      if (file.exists() && file.isFile) {
+        file.inputStream().use { input -> props.load(input) }
+      }
+      return props
+    }
+
+    val trackedBackendProps = loadPropertiesFile(rootProject.file("backend-config.properties"))
+    val localEnvProps = loadPropertiesFile(rootProject.file(".env"))
+
+    fun resolvePublicBackendConfig(key: String): String {
+      val envVal = System.getenv(key)?.trim().orEmpty()
+      if (envVal.isNotEmpty()) return envVal
+      val localVal = localEnvProps.getProperty(key)?.trim().orEmpty()
+      if (localVal.isNotEmpty()) return localVal
+      return trackedBackendProps.getProperty(key)?.trim().orEmpty()
+    }
+
+    fun toBuildConfigString(value: String): String {
+      val escaped = value
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+      return "\"$escaped\""
+    }
+
+    buildConfigField("String", "SUPABASE_URL", toBuildConfigString(resolvePublicBackendConfig("SUPABASE_URL")))
+    buildConfigField("String", "SUPABASE_ANON_KEY", toBuildConfigString(resolvePublicBackendConfig("SUPABASE_ANON_KEY")))
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -76,9 +107,11 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("SUPABASE_URL")
+  ignoreList.add("SUPABASE_ANON_KEY")
 }
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.ERROR }
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

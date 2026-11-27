@@ -66,6 +66,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -93,8 +94,11 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -228,9 +232,18 @@ fun MainAppNavHost(
 
     val navController = rememberNavController()
     val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val sessionViewModelStoreOwner = remember(currentUserId, db) {
+        object : ViewModelStoreOwner {
+            override val viewModelStore: ViewModelStore = ViewModelStore()
+        }
+    }
+    DisposableEffect(sessionViewModelStoreOwner) {
+        onDispose { sessionViewModelStoreOwner.viewModelStore.clear() }
+    }
 
-    val homeVm: HomeViewModel = viewModel(
-        key = "home_$currentUserId",
+    CompositionLocalProvider(LocalViewModelStoreOwner provides sessionViewModelStoreOwner) {
+        val homeVm: HomeViewModel = viewModel(
+            key = "home_$currentUserId",
         factory = viewModelFactory {
             initializer {
                 HomeViewModel(
@@ -1008,6 +1021,7 @@ fun MainAppNavHost(
                 },
             )
         }
+    }
     }
 }
 

@@ -308,6 +308,18 @@ open class AuthRepository(
                     "lastSeen" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
+                if (existingPrivate.getString("uid") != uid) {
+                    updates["uid"] = uid
+                }
+                if (existingPrivate.getString("displayName").isNullOrBlank()) {
+                    updates["displayName"] = safeName
+                }
+                if (existingPrivate.get("about") !is String) {
+                    updates["about"] = "متاح على وصال"
+                }
+                if (existingPrivate.getTimestamp("createdAt") == null) {
+                    updates["createdAt"] = FieldValue.serverTimestamp()
+                }
                 if (obj?.email.isNullOrBlank() && safeEmail != null) {
                     updates["email"] = safeEmail
                 }
@@ -395,6 +407,15 @@ open class AuthRepository(
                     "lastSeenAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
+                if (existingDir.getString("uid") != uid) {
+                    dirUpdates["uid"] = uid
+                }
+                if (existingDir.get("about") !is String) {
+                    dirUpdates["about"] = resolvedAbout
+                }
+                if (existingDir.getLong("avatarColorIndex") == null) {
+                    dirUpdates["avatarColorIndex"] = colorIdx
+                }
                 if (existingDir.getString("displayName").isNullOrBlank()) {
                     dirUpdates["displayName"] = resolvedDirName
                     dirUpdates["searchName"] = resolvedDirName.lowercase().ifBlank { "user" }.take(60)

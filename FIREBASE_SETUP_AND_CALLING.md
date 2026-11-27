@@ -1,13 +1,14 @@
 # Wesal (وصال) — Firebase Architecture, Messaging & Deployment Guide
 
 ## 1. Provisioned Runtime Backend
-This project (`gen-lang-client-0220507137`) connects to Firebase Authentication (Google Sign-In via Jetpack Credential Manager), Cloud Firestore Enterprise using named database ID `ai-studio-android-cxcxe-87092b03-6151-4531-a974-b339277020a6` (configured in `app/src/main/res/values/firebase_applet_config.xml`), Firebase AI Logic + App Check, Firebase Cloud Messaging (`WesalMessagingService`), and Supabase Storage (`wesal-voice`, `wesal-chat-media`, `wesal-statuses`, `wesal-avatars`) gated by the `media-gate` Edge Function.
+This project (`gen-lang-client-0353427623`) connects to Firebase Authentication (Google Sign-In via Jetpack Credential Manager), Cloud Firestore Enterprise using named database ID `ai-studio-android-cxcxe-ca154abc-c439-4f41-87dc-427ca074b010` (configured in `app/src/main/res/values/firebase_applet_config.xml`), Firebase AI Logic + App Check, Firebase Cloud Messaging (`WesalMessagingService`), and Supabase Storage (`wesal-voice`, `wesal-chat-media`, `wesal-statuses`, `wesal-avatars`) gated by the `media-gate` Edge Function.
 
 > **Environment & Storage Notes:**
+> - Tracked client backend configuration lives in `app/google-services.json`, `app/src/main/res/values/firebase_applet_config.xml`, and `backend-config.properties` (with optional `.env` local overrides). Server-only secrets such as `SUPABASE_SERVICE_ROLE_KEY` must remain exclusively in Supabase Edge Function secrets.
 > - Voice messages up to 120 seconds record to `.m4a` and upload to Supabase Storage (`wesal-voice` at `voice_messages/{conversationId}/{messageId}.m4a` via `media-gate` signed URLs) through durable WorkManager retries (`MessageOutboxWorker`), storing metadata and `storagePath`/`mediaUrl` in Firestore.
 > - Text Status stories (`TEXT`) operate end-to-end via Firestore (`statuses/{statusId}`) with backend-enforced `audienceUids` privacy (`CONTACTS` default, `CUSTOM`, `EXCLUDE`, `EVERYONE`); photo/video story creation and voice/video calling UI workflows are temporarily disabled while keeping their architecture intact for a future phase.
 > - FCM push notifications suppress foreground banners when the user is already viewing the target conversation (`WesalNotificationHelper.activeChatId`).
-> - Production `/storage.rules`, `/functions/index.js`, `/firestore.indexes.json`, and `/supabase/functions/media-gate/index.ts` are included at the repository root for CLI deployment.
+> - Production `/storage.rules`, `/functions/index.js`, `/firestore.indexes.json`, `/supabase/migrations/20260101000000_storage_setup.sql`, and `/supabase/functions/media-gate/index.ts` are included at the repository root for CLI deployment.
 
 ## 2. Firestore Data Model
 - `/users/{userId}` (`PrivateUser`): Private account metadata, email, `photoBase64`, pinned/archived/muted chat lists, `blockedUserIds`, `customFolders`, privacy settings (`lastSeenPrivacy`, `profilePhotoPrivacy`, `storyPrivacyDefault`, `readReceiptsEnabled`), `fcmToken`, and `wallpaperPreset`.

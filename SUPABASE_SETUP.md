@@ -41,8 +41,8 @@ supabase link --project-ref <your-project-ref>
 
 # Optional overrides (already defaulted to this project):
 supabase secrets set \
-  FIREBASE_PROJECT_ID=gen-lang-client-0220507137 \
-  FIRESTORE_DATABASE_ID=ai-studio-android-cxcxe-87092b03-6151-4531-a974-b339277020a6
+  FIREBASE_PROJECT_ID=gen-lang-client-0353427623 \
+  FIRESTORE_DATABASE_ID=ai-studio-android-cxcxe-ca154abc-c439-4f41-87dc-427ca074b010
 
 supabase functions deploy media-gate --no-verify-jwt
 ```
@@ -54,9 +54,11 @@ supabase functions deploy media-gate --no-verify-jwt
 
 ---
 
-## 4. Configure Android Secrets in AI Studio
-In the **Secrets panel in AI Studio** (do **NOT** use `local.properties` or commit real keys to `.env.example`), set:
-- `SUPABASE_URL` = `https://<your-project-ref>.supabase.co`
-- `SUPABASE_ANON_KEY` = `<your-supabase-anon-key>`
+## 4. Configure Tracked Android Client Config & Optional Overrides
+Tracked non-secret client configuration is stored in `/backend-config.properties`:
+- `SUPABASE_URL` = `https://fdljfaohfwlqdcroxpen.supabase.co`
+- `SUPABASE_ANON_KEY` = `<your-supabase-publishable-or-anon-key>`
+
+For local/CI overrides without modifying tracked files, you can also set `SUPABASE_URL` / `SUPABASE_ANON_KEY` in the **Secrets panel in AI Studio** or a local untracked `.env` file (do **NOT** use `local.properties` and never store `SUPABASE_SERVICE_ROLE_KEY` on the client).
 
 Then rebuild the Android app.

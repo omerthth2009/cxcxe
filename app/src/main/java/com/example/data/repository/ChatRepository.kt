@@ -442,9 +442,20 @@ class ChatRepository(
         }
     }
 
-    fun observeMessages(chatId: String, uid: String, pageSize: Long = 50L): Flow<List<Message>> {
+    fun observeMessages(
+        chatId: String,
+        uid: String,
+        pageSize: Long = 50L,
+        filterByParticipant: Boolean = false,
+    ): Flow<List<Message>> {
         if (chatId.isBlank() || uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
-        return db.collection("chats").document(chatId).collection("messages")
+        val baseCollection = db.collection("chats").document(chatId).collection("messages")
+        val query = if (filterByParticipant) {
+            baseCollection.whereArrayContains("participantIds", uid)
+        } else {
+            baseCollection
+        }
+        return query
             .orderBy("createdAt", Query.Direction.ASCENDING)
             .limitToLast(pageSize)
             .snapshots(MetadataChanges.INCLUDE)
@@ -475,14 +486,21 @@ class ChatRepository(
         chatId: String,
         beforeTimestamp: Timestamp,
         pageSize: Int = 50,
+        filterByParticipant: Boolean = false,
     ): Result<MessagePage> {
         if (chatId.isBlank()) {
             return Result.success(MessagePage(emptyList(), null, false))
         }
         return try {
-            requireUserId()
+            val uid = requireUserId()
+            val baseCollection = db.collection("chats").document(chatId).collection("messages")
+            val query = if (filterByParticipant) {
+                baseCollection.whereArrayContains("participantIds", uid)
+            } else {
+                baseCollection
+            }
             val snap = FirestoreProvider.getQueryWithCacheFallback(
-                db.collection("chats").document(chatId).collection("messages")
+                query
                     .orderBy("createdAt", Query.Direction.DESCENDING)
                     .whereLessThan("createdAt", beforeTimestamp)
                     .limit((pageSize + 1).toLong()),
@@ -515,13 +533,22 @@ class ChatRepository(
     suspend fun searchGlobalMessages(chats: List<Chat>, query: String): List<Pair<Chat, Message>> {
         val clean = query.trim().lowercase()
         if (clean.isEmpty()) return emptyList()
-        auth.currentUser?.uid ?: return emptyList()
+        val uid = auth.currentUser?.uid ?: return emptyList()
         val nowMillis = System.currentTimeMillis()
         val results = mutableListOf<Pair<Chat, Message>>()
         for (chat in chats.take(25)) {
             runCatching {
+                val baseCollection = db.collection("chats").document(chat.id).collection("messages")
+                val targetQuery = if (
+                    (chat.resolvedType() == ChatType.DIRECT || chat.pendingSync) &&
+                    uid in chat.participantIds
+                ) {
+                    baseCollection.whereArrayContains("participantIds", uid)
+                } else {
+                    baseCollection
+                }
                 val snap = FirestoreProvider.getQueryWithCacheFallback(
-                    db.collection("chats").document(chat.id).collection("messages"),
+                    targetQuery,
                     timeoutMs = 1_500L,
                 )
                 val msgs = snap?.documents?.mapNotNull { doc ->
@@ -931,7 +958,7 @@ class ChatRepository(
             return Result.failure(IllegalArgumentException("تعذر تحديد إحداثيات الموقع"))
         }
         if (type == MessageType.AUDIO && !mediaBase64.isNullOrBlank()) {
-            return Result.failure(IllegalArgumentException("يُمنع حفظ البصمة الصوتية داخل Firestore؛ يجب رفعها إلى Firebase Storage"))
+            return Result.failure(IllegalArgumentException("يُمنع حفظ البصمة الصوتية داخل Firestore؛ يجب رفعها إلى التخزين السحابي"))
         }
         if (mediaBase64 != null && mediaBase64.length > 600_000) {
             return Result.failure(IllegalArgumentException("حجم المرفق يتجاوز الحد المسموح"))
@@ -1043,10 +1070,34 @@ class ChatRepository(
                 }
             }
 
+            if (isOnline && chat.resolvedType() == ChatType.DIRECT && chat.pendingSync) {
+                ensureDirectChatCommittedIfNeeded(chat)
+            }
             val batch = db.batch()
             batch.set(messageRef, messagePayload)
             batch.update(chatRef, chatUpdates)
-            awaitTaskOfflineAware(batch.commit(), isOnline = isOnline)
+            try {
+                awaitTaskOfflineAware(batch.commit(), isOnline = isOnline)
+            } catch (e: Exception) {
+                val fsCode = generateSequence<Throwable>(e) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                    ?.code
+                if (
+                    isOnline &&
+                    chat.resolvedType() == ChatType.DIRECT &&
+                    (fsCode == FirebaseFirestoreException.Code.NOT_FOUND ||
+                        fsCode == FirebaseFirestoreException.Code.PERMISSION_DENIED)
+                ) {
+                    ensureDirectChatCommittedIfNeeded(chat)
+                    val retryBatch = db.batch()
+                    retryBatch.set(messageRef, messagePayload)
+                    retryBatch.update(chatRef, chatUpdates)
+                    awaitTaskOfflineAware(retryBatch.commit(), isOnline = true)
+                } else {
+                    throw e
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1994,7 +2045,7 @@ class ChatRepository(
             return Result.failure(IllegalArgumentException("تعذر تحديد إحداثيات الموقع"))
         }
         if (type == MessageType.AUDIO && !mediaBase64.isNullOrBlank()) {
-            return Result.failure(IllegalArgumentException("يُمنع حفظ البصمة الصوتية داخل Firestore؛ يجب رفعها إلى Firebase Storage"))
+            return Result.failure(IllegalArgumentException("يُمنع حفظ البصمة الصوتية داخل Firestore؛ يجب رفعها إلى التخزين السحابي"))
         }
         if (type == MessageType.AUDIO && localFilePath.isNullOrBlank() && mediaUrl.isNullOrBlank()) {
             return Result.failure(IllegalArgumentException("ملف الرسالة الصوتية غير متاح؛ يرجى إعادة التسجيل"))

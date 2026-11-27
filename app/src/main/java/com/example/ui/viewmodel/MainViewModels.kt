@@ -823,45 +823,72 @@ class ChatRoomViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private val liveMessagesFlow = if (chatId.isBlank() || currentUserId.isBlank()) {
         flowOf(emptyList())
     } else {
-        chatRepository.observeMessages(chatId, currentUserId, PAGE_SIZE.toLong())
+        chatState
+            .map { state ->
+                val chat = (state as? UiState.Success)?.data
+                if (chat == null) null
+                else (chat.resolvedType() == ChatType.DIRECT || chat.pendingSync) &&
+                    (currentUserId in chat.participantIds)
+            }
+            .distinctUntilChanged()
+            .flatMapLatest { filterByParticipant ->
+                if (filterByParticipant == null) {
+                    flowOf(emptyList())
+                } else {
+                    chatRepository.observeMessages(
+                        chatId = chatId,
+                        uid = currentUserId,
+                        pageSize = PAGE_SIZE.toLong(),
+                        filterByParticipant = filterByParticipant,
+                    )
+                }
+            }
     }
     private val restoredMessagesFlow = authRepository.observeRestoredMessagesForChat(currentUserId, chatId)
         .catch { emit(emptyList()) }
 
     val messagesState: StateFlow<UiState<List<Message>>> = combine(
+        chatState,
         liveMessagesFlow,
         _olderMessages,
         restoredMessagesFlow,
-    ) { live, older, restored ->
-        if (!paginationExhausted && live.size >= PAGE_SIZE) {
-            _hasMoreHistory.value = true
-        }
-        val activeKeys = HashSet<String>()
-        older.forEach { msg ->
-            if (msg.id.isNotBlank()) activeKeys.add(msg.id)
-            msg.messageId?.takeIf { it.isNotBlank() }?.let { activeKeys.add(it) }
-        }
-        live.forEach { msg ->
-            if (msg.id.isNotBlank()) activeKeys.add(msg.id)
-            msg.messageId?.takeIf { it.isNotBlank() }?.let { activeKeys.add(it) }
-        }
-        val merged = LinkedHashMap<String, Message>()
-        restored.forEach { r ->
-            val key = r.effectiveMessageId()
-            if (key.isNotBlank() && !r.deleted && key !in activeKeys && r.id !in activeKeys) {
-                merged[key] = r
+    ) { chatUi, live, older, restored ->
+        when (chatUi) {
+            is UiState.Loading -> UiState.Loading
+            is UiState.Error -> UiState.Error(chatUi.message)
+            is UiState.Success -> {
+                if (!paginationExhausted && live.size >= PAGE_SIZE) {
+                    _hasMoreHistory.value = true
+                }
+                val activeKeys = HashSet<String>()
+                older.forEach { msg ->
+                    if (msg.id.isNotBlank()) activeKeys.add(msg.id)
+                    msg.messageId?.takeIf { it.isNotBlank() }?.let { activeKeys.add(it) }
+                }
+                live.forEach { msg ->
+                    if (msg.id.isNotBlank()) activeKeys.add(msg.id)
+                    msg.messageId?.takeIf { it.isNotBlank() }?.let { activeKeys.add(it) }
+                }
+                val merged = LinkedHashMap<String, Message>()
+                restored.forEach { r ->
+                    val key = r.effectiveMessageId()
+                    if (key.isNotBlank() && !r.deleted && key !in activeKeys && r.id !in activeKeys) {
+                        merged[key] = r
+                    }
+                }
+                older.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
+                live.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
+                val sorted = merged.values.sortedWith(
+                    compareBy<Message> { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                        .thenBy { it.id }
+                )
+                UiState.Success(sorted) as UiState<List<Message>>
             }
         }
-        older.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
-        live.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
-        val sorted = merged.values.sortedWith(
-            compareBy<Message> { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
-                .thenBy { it.id }
-        )
-        UiState.Success(sorted) as UiState<List<Message>>
     }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
@@ -876,11 +903,24 @@ class ChatRoomViewModel(
         private const val PAGE_SIZE = 50
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     val groupActivitiesState: StateFlow<UiState<List<GroupActivity>>> = if (chatId.isBlank() || currentUserId.isBlank()) {
         MutableStateFlow(UiState.Success(emptyList()))
     } else {
-        chatRepository.observeGroupActivities(chatId, currentUserId)
-            .map<List<GroupActivity>, UiState<List<GroupActivity>>> { UiState.Success(it) }
+        chatState
+            .map { state ->
+                val chat = (state as? UiState.Success)?.data
+                chat != null && chat.resolvedType() != ChatType.DIRECT && currentUserId in chat.participantIds
+            }
+            .distinctUntilChanged()
+            .flatMapLatest { shouldObserve ->
+                if (!shouldObserve) {
+                    flowOf<UiState<List<GroupActivity>>>(UiState.Success(emptyList()))
+                } else {
+                    chatRepository.observeGroupActivities(chatId, currentUserId)
+                        .map<List<GroupActivity>, UiState<List<GroupActivity>>> { UiState.Success(it) }
+                }
+            }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
@@ -1191,7 +1231,11 @@ class ChatRoomViewModel(
         val oldestCursor = current.firstNotNullOfOrNull { it.createdAt } ?: return
         viewModelScope.launch {
             _isLoadingOlder.value = true
-            chatRepository.fetchOlderMessages(chatId, oldestCursor, PAGE_SIZE)
+            val activeChat = (chatState.value as? UiState.Success)?.data
+            val filterByParticipant = activeChat != null &&
+                (activeChat.resolvedType() == ChatType.DIRECT || activeChat.pendingSync) &&
+                (currentUserId in activeChat.participantIds)
+            chatRepository.fetchOlderMessages(chatId, oldestCursor, PAGE_SIZE, filterByParticipant)
                 .onSuccess { page ->
                     if (page.messages.isNotEmpty()) {
                         _olderMessages.update { prev ->
@@ -3964,7 +4008,23 @@ class SettingsViewModel(
                     com.example.data.media.SupabaseStorageRepository.getInstance().clearSessionCaches()
                     themePreferencesRepository.setAutoSignInSuppressed(true)
                     themePreferencesRepository.clearUserSessionDataOnAccountSwitch()
-                    appContext?.let { com.example.data.firestore.FirestoreProvider.resetAndClearPersistence(it) }
+                    appContext?.let { ctx ->
+                        com.example.data.notifications.WesalNotificationHelper.cancelAllNotifications(ctx)
+                        listOf(
+                            "voice_cache",
+                            "voice_recordings",
+                            "staged_media",
+                            "media_cache",
+                            "video_cache",
+                            "avatar_uploads",
+                            "story_uploads",
+                            "shared_files",
+                        ).forEach { dirName ->
+                            runCatching { java.io.File(ctx.cacheDir, dirName).deleteRecursively() }
+                        }
+                        runCatching { java.io.File(ctx.cacheDir, "voice_preview_temp.m4a").delete() }
+                        com.example.data.firestore.FirestoreProvider.resetAndClearPersistence(ctx)
+                    }
                 }
                 .onFailure { err ->
                     _events.emit(err.localizedMessage ?: "يرجى إعادة تسجيل الدخول ثم المحاولة لحذف الحساب")

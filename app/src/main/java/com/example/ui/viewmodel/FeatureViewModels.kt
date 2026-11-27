@@ -610,7 +610,7 @@ class UserProfileViewModel(
                                         )
                                     )
                                 } else {
-                                    delay(350L)
+                                    delay(2_200L)
                                     emit(UiState.Success(null))
                                 }
                             }

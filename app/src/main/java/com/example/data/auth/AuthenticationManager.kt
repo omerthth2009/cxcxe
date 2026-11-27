@@ -295,6 +295,7 @@ class CredentialManagerGoogleSource(
 class AuthRepositoryProfileGateway(
     private val dbProvider: () -> FirebaseFirestore,
     private val firebaseAuth: FirebaseAuth = Firebase.auth,
+    private val readyDbProvider: suspend () -> FirebaseFirestore = { dbProvider() },
 ) : FirestoreProfileGateway {
     constructor(
         authRepository: AuthRepository,
@@ -304,40 +305,42 @@ class AuthRepositoryProfileGateway(
 
     private fun repo(): AuthRepository = AuthRepository(dbProvider(), firebaseAuth)
 
+    private suspend fun readyRepo(): AuthRepository = AuthRepository(readyDbProvider(), firebaseAuth)
+
     override fun observePrivateProfile(uid: String): Flow<PrivateUser?> =
         repo().observePrivateProfile(uid)
 
     override suspend fun linkGoogleAccountToProfile(account: AuthenticatedAccount): Result<Unit> {
         val currentFirebaseUser = firebaseAuth.currentUser
         return if (currentFirebaseUser != null && currentFirebaseUser.uid == account.uid) {
-            repo().ensureUserProfileSynced(currentFirebaseUser)
+            readyRepo().ensureUserProfileSynced(currentFirebaseUser)
         } else {
             Result.failure(IllegalStateException("تغيرت جلسة المصادقة أثناء ربط الملف الشخصي."))
         }
     }
 
     override suspend fun checkUsernameAvailability(rawUsername: String): UsernameAvailability =
-        repo().checkUsernameAvailability(rawUsername)
+        readyRepo().checkUsernameAvailability(rawUsername)
 
     override suspend fun reserveOrUpdateUsername(
         rawUsername: String,
         displayName: String?,
         about: String?,
-    ): Result<String> = repo().reserveOrUpdateUsername(
+    ): Result<String> = readyRepo().reserveOrUpdateUsername(
         rawUsername = rawUsername,
         displayName = displayName,
         about = about,
     )
 
     override suspend fun registerDeviceSession(sessionId: String): Result<Unit> =
-        repo().registerDeviceSession(sessionId)
+        readyRepo().registerDeviceSession(sessionId)
 
     override suspend fun syncFcmToken() {
-        repo().syncFcmToken()
+        readyRepo().syncFcmToken()
     }
 
     override suspend fun prepareForSignOut(uid: String) {
-        repo().prepareRemoteSignOut(uid)
+        readyRepo().prepareRemoteSignOut(uid)
     }
 }
 
@@ -812,12 +815,14 @@ class AuthenticationManager(
                 profileGateway = AuthRepositoryProfileGateway(
                     dbProvider = { FirestoreProvider.getInstance(appContext) },
                     firebaseAuth = firebaseAuth,
+                    readyDbProvider = { FirestoreProvider.getReadyInstance(appContext) },
                 ),
                 sessionStore = prefsRepo,
                 onClearLocalAccountState = {
                     com.example.data.work.CloudBackupScheduler.cancelAll(appContext)
                     com.example.data.work.MessageOutboxScheduler.cancelAll(appContext)
                     com.example.data.work.ScheduledMessageScheduler.cancelAll(appContext)
+                    com.example.data.notifications.WesalNotificationHelper.cancelAllNotifications(appContext)
                     com.example.data.media.SupabaseStorageRepository.getInstance().clearSessionCaches()
                     prefsRepo.clearUserSessionDataOnAccountSwitch()
                     listOf(

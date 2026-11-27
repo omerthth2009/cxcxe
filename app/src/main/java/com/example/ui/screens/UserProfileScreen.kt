@@ -590,7 +590,7 @@ fun UserProfileContent(
                                     }
                                 }
 
-                                // Live Firebase Storage Upload & Firestore Save Feedback
+                                // Live Cloud Storage Upload & Firestore Save Feedback
                                 AnimatedVisibility(visible = saveState !is UserProfileSaveState.Idle) {
                                     when (saveState) {
                                         is UserProfileSaveState.UploadingAvatar -> {
@@ -616,7 +616,7 @@ fun UserProfileContent(
                                                             tint = MaterialTheme.colorScheme.primary,
                                                         )
                                                         Text(
-                                                            text = "جارٍ رفع الصورة إلى Firebase Storage (${(saveState.progress * 100).roundToInt()}%)…",
+                                                            text = "جارٍ رفع الصورة إلى التخزين السحابي (${(saveState.progress * 100).roundToInt()}%)…",
                                                             style = MaterialTheme.typography.labelLarge,
                                                             fontWeight = FontWeight.Bold,
                                                         )

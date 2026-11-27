@@ -223,4 +223,11 @@ object WesalNotificationHelper {
             NotificationManagerCompat.from(context).cancel(VOICE_PLAYBACK_NOTIFICATION_ID)
         }
     }
+
+    fun cancelAllNotifications(context: Context) {
+        activeChatId = null
+        runCatching {
+            NotificationManagerCompat.from(context).cancelAll()
+        }
+    }
 }

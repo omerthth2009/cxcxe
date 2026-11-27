@@ -1065,7 +1065,7 @@ class WesalUiRobolectricTest {
     }
 
     @Test
-    fun `userProfileContent shows live Firebase Storage upload progress, success, and error states`() {
+    fun `userProfileContent shows live cloud storage upload progress, success, and error states`() {
         var saveState by mutableStateOf<UserProfileSaveState>(UserProfileSaveState.UploadingAvatar(0.6f))
         val sampleUser = PrivateUser(
             uid = "uid_profile_2",
@@ -1089,14 +1089,14 @@ class WesalUiRobolectricTest {
         }
 
         composeRule.onNodeWithTag("user_profile_upload_progress_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("جارٍ رفع الصورة إلى Firebase Storage (60%)…").assertIsDisplayed()
+        composeRule.onNodeWithText("جارٍ رفع الصورة إلى التخزين السحابي (60%)…").assertIsDisplayed()
         composeRule.onNodeWithTag("user_profile_save_button").performScrollTo().assertIsNotEnabled()
 
         saveState = UserProfileSaveState.Success("تم تحديث الملف الشخصي وحفظه بنجاح")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("user_profile_success_banner").performScrollTo().assertIsDisplayed()
 
-        saveState = UserProfileSaveState.Error("تعذر رفع الصورة إلى Firebase Storage")
+        saveState = UserProfileSaveState.Error("تعذر رفع الصورة إلى التخزين السحابي")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("user_profile_error_banner").performScrollTo().assertIsDisplayed()
     }
