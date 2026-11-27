@@ -69,21 +69,23 @@ class WesalDomainModelsTest {
         assertFalse(base.copy(active = false).isVisibleTo("viewer1", setOf("author1")))
         assertFalse(base.copy(archived = true).isVisibleTo("viewer1", setOf("author1")))
 
-        // EVERYONE
-        assertTrue(base.copy(privacyMode = StoryPrivacy.EVERYONE.name).isVisibleTo("stranger", emptySet()))
+        // EVERYONE (strictly scoped to author's contacts or explicit audienceUids)
+        assertFalse(base.copy(privacyMode = StoryPrivacy.EVERYONE.name).isVisibleTo("stranger", emptySet()))
+        assertTrue(base.copy(privacyMode = StoryPrivacy.EVERYONE.name).isVisibleTo("friend1", setOf("author1")))
 
         // CONTACTS
         val contactsOnly = base.copy(privacyMode = StoryPrivacy.CONTACTS.name)
         assertTrue(contactsOnly.isVisibleTo("friend1", setOf("author1")))
         assertFalse(contactsOnly.isVisibleTo("stranger", emptySet()))
 
-        // EXCLUDE
+        // EXCLUDE (requires contact relationship or explicit audienceUids and not excluded)
         val excluded = base.copy(
             privacyMode = StoryPrivacy.EXCLUDE.name,
             excludedViewerIds = listOf("blocked_viewer"),
         )
         assertFalse(excluded.isVisibleTo("blocked_viewer", setOf("author1")))
-        assertTrue(excluded.isVisibleTo("other_viewer", emptySet()))
+        assertFalse(excluded.isVisibleTo("stranger_viewer", emptySet()))
+        assertTrue(excluded.isVisibleTo("other_viewer", setOf("author1")))
 
         // CUSTOM
         val custom = base.copy(

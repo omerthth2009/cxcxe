@@ -146,14 +146,13 @@ fun ContactsScreen(
     val acceptedContacts by viewModel.acceptedContacts.collectAsStateWithLifecycle()
     val incomingRequests by viewModel.incomingContactRequests.collectAsStateWithLifecycle()
     val outgoingRequests by viewModel.outgoingContactRequests.collectAsStateWithLifecycle()
-    val recentDiscovered by viewModel.recentDiscoveredUsers.collectAsStateWithLifecycle()
     val usernameLookupState by viewModel.usernameLookupState.collectAsStateWithLifecycle()
 
-    var searchExpanded by rememberSaveable { mutableStateOf(false) }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    var exactUsernameQuery by rememberSaveable { mutableStateOf("") }
-    var showAddByUsernamePanel by rememberSaveable { mutableStateOf(false) }
-    var activeFilter by rememberSaveable { mutableStateOf(ContactsTabFilter.ALL) }
+    var searchExpanded by rememberSaveable(viewModel.currentUserId) { mutableStateOf(false) }
+    var searchQuery by rememberSaveable(viewModel.currentUserId) { mutableStateOf("") }
+    var exactUsernameQuery by rememberSaveable(viewModel.currentUserId) { mutableStateOf("") }
+    var showAddByUsernamePanel by rememberSaveable(viewModel.currentUserId) { mutableStateOf(false) }
+    var activeFilter by rememberSaveable(viewModel.currentUserId) { mutableStateOf(ContactsTabFilter.ALL) }
     var showBlockedSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -166,12 +165,12 @@ fun ContactsScreen(
         val trimmed = exactUsernameQuery.trim()
         val cleaned = UsernamePolicy.normalizeInput(trimmed)
         if (cleaned.isEmpty()) {
-            if (!searchExpanded || (!UsernamePolicy.looksLikeUsernameQuery(searchQuery) && !UsernamePolicy.looksLikePrefixSearchable(searchQuery))) {
+            if (!searchExpanded || !UsernamePolicy.looksLikeUsernameQuery(searchQuery)) {
                 viewModel.clearUsernameLookup()
             }
             return@LaunchedEffect
         }
-        if (UsernamePolicy.looksLikeUsernameQuery("@$cleaned") || UsernamePolicy.looksLikePrefixSearchable(cleaned)) {
+        if (UsernamePolicy.looksLikeUsernameQuery("@$cleaned")) {
             delay(320L)
             viewModel.lookupUserByUsername("@$cleaned")
         }
@@ -180,8 +179,7 @@ fun ContactsScreen(
     LaunchedEffect(searchExpanded, searchQuery) {
         if (exactUsernameQuery.isNotBlank()) return@LaunchedEffect
         val q = searchQuery.trim()
-        val shouldLookup = searchExpanded && q.isNotEmpty() &&
-            (UsernamePolicy.looksLikeUsernameQuery(q) || UsernamePolicy.looksLikePrefixSearchable(q))
+        val shouldLookup = searchExpanded && q.isNotEmpty() && UsernamePolicy.looksLikeUsernameQuery(q)
         if (!shouldLookup) {
             viewModel.clearUsernameLookup()
         } else {
@@ -402,11 +400,8 @@ fun ContactsScreen(
                         )
                 }
 
-                val discoverableUsers = ((directoryState as? UiState.Success)?.data ?: emptyList())
-                    .filter(filterUser)
                 val filteredSaved = savedContacts.filter(filterUser)
                 val filteredRecentChats = recentConversationPeers.filter(filterUser)
-                val filteredDiscovered = recentDiscovered.filter(filterUser)
 
                 LazyColumn(
                     modifier = Modifier
@@ -812,68 +807,23 @@ fun ContactsScreen(
                         }
                     }
 
-                    // 5. Recently Discovered via @username
-                    if (activeFilter == ContactsTabFilter.ALL && filteredDiscovered.isNotEmpty()) {
-                        item(key = "header_recent_discovered") {
-                            ContactsSectionHeader("المكتشفون مؤخراً (${filteredDiscovered.size})")
-                        }
-                        items(filteredDiscovered, key = { "discovered_${it.uid}" }) { peer ->
-                            ContactPersonRowCard(
-                                peer = peer,
-                                isSaved = peer.uid in savedIds,
-                                onStartChat = { viewModel.startDirectChat(peer, onOpenChat) },
-                                onOpenProfile = { onOpenContactInfo(peer.uid) },
-                                onToggleSave = { handleContactToggle(peer) },
+                    // 5. Empty State when no accepted contacts, recent chats, or requests exist yet
+                    if (
+                        activeFilter == ContactsTabFilter.ALL &&
+                        filteredSaved.isEmpty() &&
+                        filteredRecentChats.isEmpty() &&
+                        visibleIncoming.isEmpty() &&
+                        visibleOutgoing.isEmpty()
+                    ) {
+                        item(key = "contacts_private_empty") {
+                            EmptyStatePanel(
+                                icon = Icons.Rounded.PersonAddAlt1,
+                                title = if (q.isEmpty()) "جهات اتصالك الخاصة فارغة" else "لا توجد نتائج في جهات اتصالك",
+                                subtitle = "لحماية الخصوصية، لا تظهر الحسابات الأخرى تلقائياً. ابحث عن صديقك بإدخال @username الكامل أو امسح رمز QR لإرسال طلب تواصل.",
+                                actionLabel = "إضافة عبر @username",
+                                actionIcon = Icons.Rounded.PersonAddAlt1,
+                                onActionClick = { showAddByUsernamePanel = true },
                             )
-                        }
-                    }
-
-                    // 6. All Discoverable Users
-                    if (activeFilter == ContactsTabFilter.ALL) {
-                        item(key = "header_discoverable") {
-                            ContactsSectionHeader("أشخاص على وصال")
-                        }
-
-                        when (val state = directoryState) {
-                            is UiState.Loading -> {
-                                item(key = "directory_loading") {
-                                    GlassSkeletonList(count = 4)
-                                }
-                            }
-                            is UiState.Error -> {
-                                item(key = "directory_error") {
-                                    EmptyStatePanel(
-                                        icon = Icons.Rounded.Person,
-                                        title = "تعذر تحميل قائمة المستخدمين",
-                                        subtitle = state.message,
-                                        isError = true,
-                                    )
-                                }
-                            }
-                            is UiState.Success -> {
-                                if (discoverableUsers.isEmpty()) {
-                                    item(key = "directory_empty") {
-                                        EmptyStatePanel(
-                                            icon = Icons.Rounded.Person,
-                                            title = if (q.isEmpty()) "لا يوجد مستخدمون ظاهرون حالياً" else "لا توجد نتائج مطابقة",
-                                            subtitle = "استخدم زر الإضافة بالأعلى للبحث عبر @username.",
-                                            actionLabel = "إضافة عبر @username",
-                                            actionIcon = Icons.Rounded.PersonAddAlt1,
-                                            onActionClick = { showAddByUsernamePanel = true },
-                                        )
-                                    }
-                                } else {
-                                    items(discoverableUsers, key = { "dir_${it.uid}" }) { peer ->
-                                        ContactPersonRowCard(
-                                            peer = peer,
-                                            isSaved = peer.uid in savedIds,
-                                            onStartChat = { viewModel.startDirectChat(peer, onOpenChat) },
-                                            onOpenProfile = { onOpenContactInfo(peer.uid) },
-                                            onToggleSave = { handleContactToggle(peer) },
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
                 }

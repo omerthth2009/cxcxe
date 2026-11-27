@@ -161,6 +161,9 @@ fun ChatsTabScreen(
     val customFolders by viewModel.customFolders.collectAsStateWithLifecycle()
     val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
     val usernameLookupState by viewModel.usernameLookupState.collectAsStateWithLifecycle()
+    val acceptedContacts by viewModel.acceptedContacts.collectAsStateWithLifecycle()
+    val incomingRequests by viewModel.incomingContactRequests.collectAsStateWithLifecycle()
+    val outgoingRequests by viewModel.outgoingContactRequests.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val pendingSyncChatCount = remember(allChats) { allChats.count { it.pendingSync } }
     val glass = LocalWesalColors.current
@@ -168,7 +171,7 @@ fun ChatsTabScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
+    var isSearchExpanded by rememberSaveable(viewModel.currentUserId) { mutableStateOf(false) }
     var showNewChatSheet by remember { mutableStateOf(false) }
     var showChannelsExplorer by remember { mutableStateOf(false) }
     var showFoldersManager by remember { mutableStateOf(false) }
@@ -184,7 +187,7 @@ fun ChatsTabScreen(
 
     LaunchedEffect(isSearchExpanded, searchQuery) {
         val q = searchQuery.trim()
-        val searchable = UsernamePolicy.looksLikeUsernameQuery(q) || UsernamePolicy.looksLikePrefixSearchable(q)
+        val searchable = UsernamePolicy.looksLikeUsernameQuery(q)
         if (!isSearchExpanded || q.isEmpty() || !searchable) {
             viewModel.clearUsernameLookup()
         } else {
@@ -717,13 +720,29 @@ fun ChatsTabScreen(
                         if (showLookupCard) {
                             item(key = "chats_username_lookup_card") {
                                 Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                    val savedAndAcceptedIds = (acceptedContacts.map { it.uid } + (profile?.savedContactIds ?: emptyList())).toSet()
                                     UsernameLookupResultPanel(
                                         state = usernameLookupState,
                                         currentUserId = viewModel.currentUserId,
-                                        savedIds = profile?.savedContactIds?.toSet() ?: emptySet(),
+                                        savedIds = savedAndAcceptedIds,
                                         onOpenProfile = { peer -> onOpenContactInfo(peer.uid) },
                                         onStartChat = { peer -> viewModel.startDirectChat(peer, onOpenChat) },
-                                        onToggleSave = { peer -> viewModel.toggleSavedContact(peer.uid) },
+                                        onToggleSave = { peer ->
+                                            val incoming = incomingRequests.firstOrNull { it.fromUid == peer.uid }
+                                            val outgoing = outgoingRequests.firstOrNull { it.toUid == peer.uid }
+                                            when {
+                                                peer.uid in savedAndAcceptedIds -> {
+                                                    if (acceptedContacts.any { it.uid == peer.uid }) {
+                                                        viewModel.removeContact(peer.uid)
+                                                    } else {
+                                                        viewModel.toggleSavedContact(peer.uid)
+                                                    }
+                                                }
+                                                incoming != null -> viewModel.acceptContactRequest(incoming)
+                                                outgoing != null -> viewModel.cancelContactRequest(outgoing.id)
+                                                else -> viewModel.sendContactRequest(peer)
+                                            }
+                                        },
                                         onRetry = { viewModel.lookupUserByUsername(query, forceRetry = true) },
                                     )
                                 }
@@ -1453,7 +1472,7 @@ private fun NewChatOrGroupSheetContent(
                     EmptyStatePanel(
                         icon = Icons.Rounded.Person,
                         title = "لا توجد جهات اتصال مطابقة",
-                        subtitle = "سيظهر المستخدمون الآخرون هنا فور تسجيل دخولهم إلى وصال",
+                        subtitle = "أضف جهات اتصال عبر البحث عن @username أو قبول طلبات التواصل لبدء محادثة جديدة",
                     )
                 } else {
                     LazyColumn(

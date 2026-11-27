@@ -1497,29 +1497,6 @@ open class AuthRepository(
         return updateChatPreferenceList("savedContactIds", peerUid, currentList)
     }
 
-    suspend fun recordRecentlyDiscovered(
-        peerUid: String,
-        currentList: List<String>,
-    ): Result<Unit> {
-        val myUid = auth.currentUser?.uid ?: return Result.success(Unit)
-        if (peerUid.isBlank() || peerUid == myUid) return Result.success(Unit)
-        return try {
-            val nextList = (listOf(peerUid) + currentList.filterNot { it == peerUid }).distinct().take(25)
-            if (nextList == currentList) return Result.success(Unit)
-            db.collection("users").document(myUid).update(
-                mapOf(
-                    "recentDiscoveredIds" to nextList,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            Result.success(Unit)
-        }
-    }
-
     suspend fun setCloudWallpaperPreset(presetName: String): Result<Unit> {
         return try {
             val uid = requireUserId()

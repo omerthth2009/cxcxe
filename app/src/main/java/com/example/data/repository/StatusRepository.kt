@@ -55,9 +55,9 @@ class StatusRepository(
                 )
             }
 
-        val publicFlow = db.collection("statuses")
+        val ownActiveFlow = db.collection("statuses")
             .whereEqualTo("active", true)
-            .whereEqualTo("privacyMode", StoryPrivacy.EVERYONE.name)
+            .whereEqualTo("authorId", uid)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -66,10 +66,10 @@ class StatusRepository(
                 )
             }
 
-        return combine(audienceFlow, publicFlow) { audienceItems, publicItems ->
+        return combine(audienceFlow, ownActiveFlow) { audienceItems, ownItems ->
             val now = Timestamp.now()
             val merged = LinkedHashMap<String, StatusItem>()
-            (audienceItems + publicItems).forEach { item ->
+            (audienceItems + ownItems).forEach { item ->
                 if (item.id.isNotBlank()) {
                     merged[item.id] = item
                 }
@@ -78,7 +78,7 @@ class StatusRepository(
                 .filter { item ->
                     !item.archived &&
                         (item.expiresAt == null || item.expiresAt > now) &&
-                        (item.authorId == uid || uid !in item.excludedViewerIds)
+                        (item.authorId == uid || (uid in item.audienceUids && uid !in item.excludedViewerIds))
                 }
                 .sortedBy { it.createdAt ?: Timestamp(0, 0) }
         }.catch { error ->

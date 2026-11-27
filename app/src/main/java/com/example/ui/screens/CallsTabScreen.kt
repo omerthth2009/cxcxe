@@ -449,7 +449,7 @@ fun CallsTabScreen(
                     EmptyStatePanel(
                         icon = Icons.Rounded.Call,
                         title = "لا توجد جهات اتصال بعد",
-                        subtitle = "سيظهر المستخدمون المسجلون في وصال هنا لبدء مكالمات صوتية أو مرئية.",
+                        subtitle = "أضف جهات اتصال عبر @username لبدء مكالمات صوتية أو مرئية.",
                     )
                 } else {
                     OutlinedTextField(

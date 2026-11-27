@@ -54,19 +54,43 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
     private val lastBackupTypeKey = stringPreferencesKey("last_backup_type")
     private val lastBackupChatCountKey = longPreferencesKey("last_backup_chat_count")
     private val lastBackupMessageCountKey = longPreferencesKey("last_backup_message_count")
+    private val lastActiveFirestoreUidKey = stringPreferencesKey("last_active_firestore_uid")
+
+    private fun scopedName(uid: String?, baseName: String): String =
+        if (!uid.isNullOrBlank()) "${uid}__$baseName" else baseName
+
+    private suspend fun activeUidOrNull(): String? =
+        context.dataStore.data.first()[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+
+    override suspend fun getLastActiveFirestoreUid(): String? = activeUidOrNull()
+
+    override suspend fun setLastActiveFirestoreUid(uid: String?) {
+        context.dataStore.edit { prefs ->
+            val clean = uid?.takeIf { it.isNotBlank() }
+            if (clean == null) {
+                prefs.remove(lastActiveFirestoreUidKey)
+            } else {
+                prefs[lastActiveFirestoreUidKey] = clean
+            }
+        }
+    }
 
     val allDraftsFlow: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
+        val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+        val prefix = if (activeUid != null) "${activeUid}__draft_" else "draft_"
         buildMap {
             prefs.asMap().forEach { (key, value) ->
-                if (key.name.startsWith("draft_") && value is String && value.isNotBlank()) {
-                    put(key.name.removePrefix("draft_"), value)
+                if (key.name.startsWith(prefix) && value is String && value.isNotBlank()) {
+                    put(key.name.removePrefix(prefix), value)
                 }
             }
         }
     }
 
     val readNotificationIdsFlow: Flow<Set<String>> = context.dataStore.data.map { prefs ->
-        prefs[readNotificationIdsKey] ?: emptySet()
+        val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+        val key = stringSetPreferencesKey(scopedName(activeUid, "read_notification_ids"))
+        prefs[key] ?: emptySet()
     }
 
     val wallpaperPresetFlow: Flow<WallpaperPreset> = context.dataStore.data.map { prefs ->
@@ -102,7 +126,9 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
     }
 
     val lastBackupMillisFlow: Flow<Long> = context.dataStore.data.map { prefs ->
-        prefs[lastBackupMillisKey] ?: 0L
+        val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+        val key = longPreferencesKey(scopedName(activeUid, "last_backup_millis"))
+        prefs[key] ?: 0L
     }
 
     val aiFeaturesOptInFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -110,7 +136,9 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
     }
 
     val remindersFlow: Flow<List<MessageReminder>> = context.dataStore.data.map { prefs ->
-        decodeReminders(prefs[remindersJsonKey].orEmpty())
+        val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+        val key = stringPreferencesKey(scopedName(activeUid, "reminders_json"))
+        decodeReminders(prefs[key].orEmpty())
     }
 
     val callDefaultVideoFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -142,40 +170,54 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
     }
 
     val lastBackupMetaFlow: Flow<LastBackupMeta> = context.dataStore.data.map { prefs ->
+        val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
         LastBackupMeta(
-            lastBackupMillis = prefs[lastBackupMillisKey] ?: 0L,
-            backupType = prefs[lastBackupTypeKey] ?: "MANUAL",
-            chatCount = prefs[lastBackupChatCountKey] ?: 0L,
-            messageCount = prefs[lastBackupMessageCountKey] ?: 0L,
+            lastBackupMillis = prefs[longPreferencesKey(scopedName(activeUid, "last_backup_millis"))] ?: 0L,
+            backupType = prefs[stringPreferencesKey(scopedName(activeUid, "last_backup_type"))] ?: "MANUAL",
+            chatCount = prefs[longPreferencesKey(scopedName(activeUid, "last_backup_chat_count"))] ?: 0L,
+            messageCount = prefs[longPreferencesKey(scopedName(activeUid, "last_backup_message_count"))] ?: 0L,
         )
     }
 
     fun chatWallpaperFlow(chatId: String): Flow<WallpaperPreset?> =
         context.dataStore.data.map { prefs ->
-            prefs[stringPreferencesKey("chat_wallpaper_$chatId")]?.let { WallpaperPreset.fromRaw(it) }
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            prefs[stringPreferencesKey(scopedName(activeUid, "chat_wallpaper_$chatId"))]?.let {
+                WallpaperPreset.fromRaw(it)
+            }
         }
 
     fun chatAccentFlow(chatId: String): Flow<AppAccentPalette?> =
         context.dataStore.data.map { prefs ->
-            prefs[stringPreferencesKey("chat_accent_$chatId")]?.let { AppAccentPalette.fromRaw(it) }
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            prefs[stringPreferencesKey(scopedName(activeUid, "chat_accent_$chatId"))]?.let {
+                AppAccentPalette.fromRaw(it)
+            }
         }
 
     fun chatNotifModeFlow(chatId: String): Flow<ChatNotifMode> =
         context.dataStore.data.map { prefs ->
-            ChatNotifMode.fromRaw(prefs[stringPreferencesKey("chat_notif_$chatId")])
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            ChatNotifMode.fromRaw(prefs[stringPreferencesKey(scopedName(activeUid, "chat_notif_$chatId"))])
         }
 
     fun chatMuteUntilFlow(chatId: String): Flow<Long> =
         context.dataStore.data.map { prefs ->
-            prefs[longPreferencesKey("chat_mute_until_$chatId")] ?: 0L
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            prefs[longPreferencesKey(scopedName(activeUid, "chat_mute_until_$chatId"))] ?: 0L
         }
 
-    override suspend fun getOrCreateDeviceSessionId(): String {
-        val existing = context.dataStore.data.first()[deviceSessionIdKey]
+    override suspend fun getOrCreateDeviceSessionId(): String =
+        getOrCreateDeviceSessionId(activeUidOrNull().orEmpty())
+
+    override suspend fun getOrCreateDeviceSessionId(uid: String): String {
+        val cleanUid = uid.takeIf { it.isNotBlank() }
+        val key = stringPreferencesKey(scopedName(cleanUid, "device_session_id"))
+        val existing = context.dataStore.data.first()[key]
         if (!existing.isNullOrBlank()) return existing
         val generated = "sess_${UUID.randomUUID().toString().replace("-", "").take(18)}"
         context.dataStore.edit { prefs ->
-            prefs[deviceSessionIdKey] = generated
+            prefs[key] = generated
         }
         return generated
     }
@@ -206,25 +248,28 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
 
     suspend fun setChatWallpaper(chatId: String, preset: WallpaperPreset?) {
         if (chatId.isBlank()) return
-        val key = stringPreferencesKey("chat_wallpaper_$chatId")
         context.dataStore.edit { prefs ->
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            val key = stringPreferencesKey(scopedName(activeUid, "chat_wallpaper_$chatId"))
             if (preset == null) prefs.remove(key) else prefs[key] = preset.name
         }
     }
 
     suspend fun setChatAccent(chatId: String, palette: AppAccentPalette?) {
         if (chatId.isBlank()) return
-        val key = stringPreferencesKey("chat_accent_$chatId")
         context.dataStore.edit { prefs ->
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            val key = stringPreferencesKey(scopedName(activeUid, "chat_accent_$chatId"))
             if (palette == null) prefs.remove(key) else prefs[key] = palette.name
         }
     }
 
     suspend fun setChatNotifMode(chatId: String, mode: ChatNotifMode, muteUntilMillis: Long = 0L) {
         if (chatId.isBlank()) return
-        val modeKey = stringPreferencesKey("chat_notif_$chatId")
-        val muteKey = longPreferencesKey("chat_mute_until_$chatId")
         context.dataStore.edit { prefs ->
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            val modeKey = stringPreferencesKey(scopedName(activeUid, "chat_notif_$chatId"))
+            val muteKey = longPreferencesKey(scopedName(activeUid, "chat_mute_until_$chatId"))
             prefs[modeKey] = mode.name
             if (muteUntilMillis <= 0L) prefs.remove(muteKey) else prefs[muteKey] = muteUntilMillis
         }
@@ -280,7 +325,9 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
 
     suspend fun setLastBackupMillis(millis: Long) {
         context.dataStore.edit { prefs ->
-            prefs[lastBackupMillisKey] = millis
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            val key = longPreferencesKey(scopedName(activeUid, "last_backup_millis"))
+            prefs[key] = millis
         }
     }
 
@@ -291,10 +338,11 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
         messageCount: Long,
     ) {
         context.dataStore.edit { prefs ->
-            prefs[lastBackupMillisKey] = millis
-            prefs[lastBackupTypeKey] = backupType.ifBlank { "MANUAL" }
-            prefs[lastBackupChatCountKey] = chatCount.coerceAtLeast(0L)
-            prefs[lastBackupMessageCountKey] = messageCount.coerceAtLeast(0L)
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            prefs[longPreferencesKey(scopedName(activeUid, "last_backup_millis"))] = millis
+            prefs[stringPreferencesKey(scopedName(activeUid, "last_backup_type"))] = backupType.ifBlank { "MANUAL" }
+            prefs[longPreferencesKey(scopedName(activeUid, "last_backup_chat_count"))] = chatCount.coerceAtLeast(0L)
+            prefs[longPreferencesKey(scopedName(activeUid, "last_backup_message_count"))] = messageCount.coerceAtLeast(0L)
         }
     }
 
@@ -345,15 +393,24 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
      * signing out or switching accounts. Pure device preferences (theme palette, font scale,
      * wallpaper preset, notification tone) remain intact.
      */
-    suspend fun clearUserSessionDataOnAccountSwitch() {
+    suspend fun clearUserSessionDataOnAccountSwitch(previousUid: String? = null) {
         context.dataStore.edit { prefs ->
             val keysToRemove = prefs.asMap().keys.filter { key ->
                 val name = key.name
-                name.startsWith("draft_") ||
-                    name.startsWith("chat_wallpaper_") ||
-                    name.startsWith("chat_accent_") ||
-                    name.startsWith("chat_notif_") ||
-                    name.startsWith("chat_mute_until_")
+                val unprefixed = name.substringAfter("__", missingDelimiterValue = name)
+                (!previousUid.isNullOrBlank() && name.startsWith("${previousUid}__")) ||
+                    unprefixed.startsWith("draft_") ||
+                    unprefixed.startsWith("chat_wallpaper_") ||
+                    unprefixed.startsWith("chat_accent_") ||
+                    unprefixed.startsWith("chat_notif_") ||
+                    unprefixed.startsWith("chat_mute_until_") ||
+                    unprefixed == "read_notification_ids" ||
+                    unprefixed == "reminders_json" ||
+                    unprefixed == "last_backup_millis" ||
+                    unprefixed == "last_backup_type" ||
+                    unprefixed == "last_backup_chat_count" ||
+                    unprefixed == "last_backup_message_count" ||
+                    unprefixed == "device_session_id"
             }
             keysToRemove.forEach { prefs.remove(it) }
             prefs.remove(cachedSessionJsonKey)
@@ -365,6 +422,8 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
             prefs.remove(lastBackupTypeKey)
             prefs.remove(lastBackupChatCountKey)
             prefs.remove(lastBackupMessageCountKey)
+            prefs.remove(deviceSessionIdKey)
+            prefs.remove(lastActiveFirestoreUidKey)
         }
     }
 
@@ -425,8 +484,9 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
 
     suspend fun saveChatDraft(chatId: String, text: String) {
         if (chatId.isBlank()) return
-        val key = stringPreferencesKey("draft_$chatId")
         context.dataStore.edit { prefs ->
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            val key = stringPreferencesKey(scopedName(activeUid, "draft_$chatId"))
             val clean = text.trim()
             if (clean.isEmpty()) {
                 prefs.remove(key)
@@ -438,8 +498,9 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
 
     suspend fun clearChatDraft(chatId: String) {
         if (chatId.isBlank()) return
-        val key = stringPreferencesKey("draft_$chatId")
         context.dataStore.edit { prefs ->
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            val key = stringPreferencesKey(scopedName(activeUid, "draft_$chatId"))
             prefs.remove(key)
         }
     }
@@ -447,41 +508,51 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
     suspend fun markNotificationRead(notificationId: String) {
         if (notificationId.isBlank()) return
         context.dataStore.edit { prefs ->
-            val current = prefs[readNotificationIdsKey] ?: emptySet()
-            prefs[readNotificationIdsKey] = (current + notificationId).toList().takeLast(300).toSet()
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            val key = stringSetPreferencesKey(scopedName(activeUid, "read_notification_ids"))
+            val current = prefs[key] ?: emptySet()
+            prefs[key] = (current + notificationId).toList().takeLast(300).toSet()
         }
     }
 
     suspend fun markAllNotificationsRead(notificationIds: Collection<String>) {
         if (notificationIds.isEmpty()) return
         context.dataStore.edit { prefs ->
-            val current = prefs[readNotificationIdsKey] ?: emptySet()
-            prefs[readNotificationIdsKey] = (current + notificationIds).toList().takeLast(300).toSet()
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            val key = stringSetPreferencesKey(scopedName(activeUid, "read_notification_ids"))
+            val current = prefs[key] ?: emptySet()
+            prefs[key] = (current + notificationIds).toList().takeLast(300).toSet()
         }
     }
 
     suspend fun addReminder(reminder: MessageReminder) {
         context.dataStore.edit { prefs ->
-            val current = decodeReminders(prefs[remindersJsonKey].orEmpty())
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            val key = stringPreferencesKey(scopedName(activeUid, "reminders_json"))
+            val current = decodeReminders(prefs[key].orEmpty())
                 .filterNot { it.messageId == reminder.messageId && it.chatId == reminder.chatId }
             val updated = (current + reminder).sortedBy { it.remindAtMillis }.take(80)
-            prefs[remindersJsonKey] = encodeReminders(updated)
+            prefs[key] = encodeReminders(updated)
         }
     }
 
     suspend fun removeReminder(reminderId: String) {
         context.dataStore.edit { prefs ->
-            val updated = decodeReminders(prefs[remindersJsonKey].orEmpty())
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            val key = stringPreferencesKey(scopedName(activeUid, "reminders_json"))
+            val updated = decodeReminders(prefs[key].orEmpty())
                 .filterNot { it.id == reminderId }
-            prefs[remindersJsonKey] = encodeReminders(updated)
+            prefs[key] = encodeReminders(updated)
         }
     }
 
     suspend fun pruneExpiredReminders(olderThanMillis: Long = System.currentTimeMillis() - 7 * 86_400_000L) {
         context.dataStore.edit { prefs ->
-            val updated = decodeReminders(prefs[remindersJsonKey].orEmpty())
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            val key = stringPreferencesKey(scopedName(activeUid, "reminders_json"))
+            val updated = decodeReminders(prefs[key].orEmpty())
                 .filter { it.remindAtMillis >= olderThanMillis }
-            prefs[remindersJsonKey] = encodeReminders(updated)
+            prefs[key] = encodeReminders(updated)
         }
     }
 

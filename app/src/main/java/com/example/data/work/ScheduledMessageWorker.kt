@@ -12,6 +12,7 @@ import androidx.work.workDataOf
 import com.example.R
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.model.ScheduledMessage
+import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.ChatRepository
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -26,7 +27,12 @@ class ScheduledMessageWorker(
     override suspend fun doWork(): Result {
         val uid = Firebase.auth.currentUser?.uid ?: return Result.success()
         val expectedUid = inputData.getString(KEY_EXPECTED_UID)?.takeIf { it.isNotBlank() }
-        if (expectedUid != null && expectedUid != uid) return Result.success()
+            ?: return Result.success()
+        if (expectedUid != uid) return Result.success()
+        val storedUid = runCatching {
+            ThemePreferencesRepository(applicationContext).getLastActiveFirestoreUid()
+        }.getOrNull()
+        if (storedUid != null && storedUid != uid) return Result.success()
         val db = FirestoreProvider.getReadyInstance(applicationContext)
         val chatRepository = ChatRepository(db, Firebase.auth)
 
@@ -59,6 +65,7 @@ object ScheduledMessageScheduler {
         context: Context,
         scheduledId: String,
         triggerAtMillis: Long,
+        expectedUid: String? = runCatching { Firebase.auth.currentUser?.uid }.getOrNull(),
     ) {
         if (scheduledId.isBlank()) return
         val delayMs = (triggerAtMillis - System.currentTimeMillis()).coerceAtLeast(0L)
@@ -66,9 +73,9 @@ object ScheduledMessageScheduler {
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
 
-        val expectedUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-        val input = if (!expectedUid.isNullOrBlank()) {
-            workDataOf(ScheduledMessageWorker.KEY_EXPECTED_UID to expectedUid)
+        val cleanUid = expectedUid?.takeIf { it.isNotBlank() }
+        val input = if (cleanUid != null) {
+            workDataOf(ScheduledMessageWorker.KEY_EXPECTED_UID to cleanUid)
         } else {
             workDataOf()
         }

@@ -481,7 +481,7 @@ fun CommunitiesTabScreen(
                     EmptyStatePanel(
                         icon = Icons.Rounded.Group,
                         title = "لا توجد جهات اتصال بعد",
-                        subtitle = "سيظهر أعضاء وصال هنا لإضافتهم إلى مجموعتك.",
+                        subtitle = "أضف جهات اتصال عبر @username أولاً لتتمكن من إضافتهم إلى مجموعتك.",
                     )
                 } else {
                     LazyColumn(modifier = Modifier.height(260.dp)) {

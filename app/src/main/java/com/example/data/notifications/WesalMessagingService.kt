@@ -42,7 +42,11 @@ class WesalMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
+        val activeUid = Firebase.auth.currentUser?.uid
+        if (activeUid.isNullOrBlank()) return
         val data = message.data
+        val targetUid = data["recipientUid"]?.takeIf { it.isNotBlank() }
+        if (targetUid != null && targetUid != activeUid) return
         val type = data["type"].orEmpty()
         val chatId = data["chatId"].orEmpty()
         val callId = data["callId"].orEmpty()

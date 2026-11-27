@@ -285,6 +285,11 @@ private fun AppAuthGate(
         }
 
         is AuthSessionState.SignedOut -> {
+            LaunchedEffect(authManager) {
+                withContext(Dispatchers.IO) {
+                    authManager.ensurePersistenceIsolatedForUid(null)
+                }
+            }
             if (state.isGuestMode) {
                 GuestAppShell(
                     themePreferencesRepository = themePreferencesRepository,
@@ -322,6 +327,7 @@ private fun AppAuthGate(
                     databaseId,
                 ) {
                     value = withContext(Dispatchers.IO) {
+                        authManager.ensurePersistenceIsolatedForUid(uid)
                         val fs = FirestoreProvider.getReadyInstance(databaseId)
                         fs to AuthRepository(fs, Firebase.auth)
                     }

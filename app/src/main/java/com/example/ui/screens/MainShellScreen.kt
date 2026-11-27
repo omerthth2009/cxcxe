@@ -318,7 +318,7 @@ fun MainAppNavHost(
     val incomingCall by homeVm.incomingRingingCall.collectAsStateWithLifecycle()
     val currentUserProfile by homeVm.currentUserProfile.collectAsStateWithLifecycle()
 
-    var requestedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+    var requestedNotificationPermission by rememberSaveable(currentUserId) { mutableStateOf(false) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) {}
@@ -351,7 +351,7 @@ fun MainAppNavHost(
 
     val autoBackupEnabled by themePreferencesRepository.autoBackupEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
     LaunchedEffect(app, currentUserId, autoBackupEnabled) {
-        CloudBackupScheduler.syncAutoBackupSchedule(app, autoBackupEnabled)
+        CloudBackupScheduler.syncAutoBackupSchedule(app, autoBackupEnabled, currentUserId)
         if (autoBackupEnabled) {
             withContext(Dispatchers.IO) {
                 CloudBackupScheduler.triggerAutoBackupIfDue(app, themePreferencesRepository)
@@ -548,7 +548,7 @@ fun MainAppNavHost(
         }
     }
 
-    var requestedHomeTab by rememberSaveable { mutableIntStateOf(0) }
+    var requestedHomeTab by rememberSaveable(currentUserId) { mutableIntStateOf(0) }
     var homeCreateGroupTrigger by remember { mutableIntStateOf(0) }
     var homeOpenChannelsTrigger by remember { mutableIntStateOf(0) }
 
@@ -878,14 +878,24 @@ fun MainAppNavHost(
                 key = "search_$currentUserId",
                 factory = viewModelFactory {
                     initializer {
-                        GlobalSearchViewModel(chatRepository, currentUserId)
+                        GlobalSearchViewModel(
+                            chatRepository = chatRepository,
+                            currentUserId = currentUserId,
+                            authRepository = authRepository,
+                        )
                     }
                 },
             )
+            val acceptedContacts by homeVm.acceptedContacts.collectAsStateWithLifecycle()
+            val incomingRequests by homeVm.incomingContactRequests.collectAsStateWithLifecycle()
+            val outgoingRequests by homeVm.outgoingContactRequests.collectAsStateWithLifecycle()
+            val combinedSavedIds = remember(acceptedContacts, currentUserProfile?.savedContactIds) {
+                (acceptedContacts.map { it.uid } + (currentUserProfile?.savedContactIds ?: emptyList())).toSet()
+            }
             GlobalSearchScreen(
                 viewModel = searchVm,
                 directoryMap = directoryMap,
-                savedContactIds = currentUserProfile?.savedContactIds?.toSet() ?: emptySet(),
+                savedContactIds = combinedSavedIds,
                 onBack = { navController.popBackStack() },
                 onOpenChat = { chatId, focusMsgId ->
                     if (chatId.isNotBlank()) navController.navigate(Routes.chatRoute(chatId, focusMsgId))
@@ -898,7 +908,22 @@ fun MainAppNavHost(
                         if (chatId.isNotBlank()) navController.navigate(Routes.chatRoute(chatId))
                     }
                 },
-                onToggleSaveContact = { peer -> homeVm.toggleSavedContact(peer.uid) },
+                onToggleSaveContact = { peer ->
+                    val incoming = incomingRequests.firstOrNull { it.fromUid == peer.uid }
+                    val outgoing = outgoingRequests.firstOrNull { it.toUid == peer.uid }
+                    when {
+                        peer.uid in combinedSavedIds -> {
+                            if (acceptedContacts.any { it.uid == peer.uid }) {
+                                homeVm.removeContact(peer.uid)
+                            } else {
+                                homeVm.toggleSavedContact(peer.uid)
+                            }
+                        }
+                        incoming != null -> homeVm.acceptContactRequest(incoming)
+                        outgoing != null -> homeVm.cancelContactRequest(outgoing.id)
+                        else -> homeVm.sendContactRequest(peer)
+                    }
+                },
                 onSubscribeChannel = { channel ->
                     homeVm.subscribeToChannel(channel) { chatId ->
                         if (chatId.isNotBlank()) navController.navigate(Routes.chatRoute(chatId))
@@ -1065,7 +1090,7 @@ private fun HomeTabsShell(
             BottomTab(R.string.tab_settings, Icons.Rounded.Settings, Icons.Outlined.Settings, "tab_settings"),
         )
     }
-    var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+    var selectedTabIndex by rememberSaveable(homeViewModel.currentUserId) { mutableIntStateOf(0) }
     var newChatTrigger by remember { mutableIntStateOf(0) }
     var openFoldersTrigger by remember { mutableIntStateOf(0) }
     var openChannelsTrigger by remember { mutableIntStateOf(0) }

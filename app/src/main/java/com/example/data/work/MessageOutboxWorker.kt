@@ -19,6 +19,7 @@ import com.example.data.media.SupabaseNetworkException
 import com.example.data.media.SupabaseStorageException
 import com.example.data.model.OutboxMessage
 import com.example.data.model.OutboxStatus
+import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.ChatRepository
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -132,7 +133,12 @@ class MessageOutboxWorker(
     override suspend fun doWork(): Result {
         val uid = Firebase.auth.currentUser?.uid ?: return Result.success()
         val expectedUid = inputData.getString(KEY_EXPECTED_UID)?.takeIf { it.isNotBlank() }
-        if (expectedUid != null && expectedUid != uid) return Result.success()
+            ?: return Result.success()
+        if (expectedUid != uid) return Result.success()
+        val storedUid = runCatching {
+            ThemePreferencesRepository(applicationContext).getLastActiveFirestoreUid()
+        }.getOrNull()
+        if (storedUid != null && storedUid != uid) return Result.success()
         val db = FirestoreProvider.getReadyInstance(applicationContext)
         val chatRepository = ChatRepository(db, Firebase.auth)
 
@@ -193,15 +199,16 @@ object MessageOutboxScheduler {
     fun enqueueFlush(
         context: Context,
         outboxId: String? = null,
+        expectedUid: String? = runCatching { Firebase.auth.currentUser?.uid }.getOrNull(),
     ) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
 
-        val expectedUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+        val cleanUid = expectedUid?.takeIf { it.isNotBlank() }
         val pairs = buildList {
             if (!outboxId.isNullOrBlank()) add(MessageOutboxWorker.KEY_OUTBOX_ID to outboxId)
-            if (!expectedUid.isNullOrBlank()) add(MessageOutboxWorker.KEY_EXPECTED_UID to expectedUid)
+            if (cleanUid != null) add(MessageOutboxWorker.KEY_EXPECTED_UID to cleanUid)
         }.toTypedArray()
         val input = workDataOf(*pairs)
 
@@ -224,14 +231,15 @@ object MessageOutboxScheduler {
     fun scheduleDelayedFlush(
         context: Context,
         delayMillis: Long,
+        expectedUid: String? = runCatching { Firebase.auth.currentUser?.uid }.getOrNull(),
     ) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
 
-        val expectedUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-        val input = if (!expectedUid.isNullOrBlank()) {
-            workDataOf(MessageOutboxWorker.KEY_EXPECTED_UID to expectedUid)
+        val cleanUid = expectedUid?.takeIf { it.isNotBlank() }
+        val input = if (cleanUid != null) {
+            workDataOf(MessageOutboxWorker.KEY_EXPECTED_UID to cleanUid)
         } else {
             workDataOf()
         }

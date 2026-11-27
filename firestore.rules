@@ -428,9 +428,7 @@ service cloud.firestore {
         data.get('archived', false) == false &&
         !(request.auth.uid in data.get('excludedViewerIds', [])) &&
         (
-          data.get('privacyMode', 'CONTACTS') == 'EVERYONE' ||
           ('audienceUids' in data && request.auth.uid in data.audienceUids) ||
-          (!('audienceUids' in data) && data.get('privacyMode', 'CONTACTS') == 'EXCLUDE') ||
           (data.get('privacyMode', 'CONTACTS') == 'CUSTOM' && request.auth.uid in data.get('allowedViewerIds', []))
         )
       );
@@ -739,7 +737,9 @@ service cloud.firestore {
     // --- Collection 2: /directory/{userId} (Public Non-PII Contact Directory) ---
     match /directory/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
-      allow list: if isSignedIn() && resource.data.discoverable == true;
+      // Strict privacy: never allow listing/enumerating /directory or scanning prefixes.
+      // Discovery works exclusively via exact get /usernames/{normalizedUsername} -> exact get /directory/{uid}.
+      allow list: if false;
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
@@ -1077,10 +1077,7 @@ service cloud.firestore {
         resource.data.authorId == request.auth.uid ||
         (
           resource.data.active == true &&
-          (
-            resource.data.privacyMode == 'EVERYONE' ||
-            ('audienceUids' in resource.data && request.auth.uid in resource.data.audienceUids)
-          )
+          ('audienceUids' in resource.data && request.auth.uid in resource.data.audienceUids)
         )
       );
 

@@ -39,6 +39,7 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
@@ -46,8 +47,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
@@ -119,27 +124,46 @@ class ChatRepository(
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
 
-    fun observeDirectoryUsers(): Flow<List<DirectoryUser>> = flow {
-        val uid = requireUserId()
-        val path = "directory"
-        emitAll(
-            db.collection(path)
-                .whereEqualTo("discoverable", true)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        DirectoryUser::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedBy { it.displayName }
-                }
-                .catch { error ->
-                    if (auth.currentUser?.uid == uid) {
-                        handleFirestoreError(error, OperationType.LIST, path)
+    /**
+     * Observes directory profiles strictly for explicitly known peer UIDs (accepted contacts,
+     * chat/call participants, contact request peers, or blocked UIDs). Uses individual document
+     * listeners (`allow get`), never bulk collection queries (`allow list`).
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeDirectoryUsersByIds(
+        uidsFlow: Flow<Set<String>>,
+        currentUid: String,
+    ): Flow<Map<String, DirectoryUser>> {
+        if (currentUid.isBlank()) return flowOf(emptyMap())
+        return uidsFlow
+            .map { ids -> ids.filter { it.isNotBlank() && it != currentUid }.distinct().take(60) }
+            .distinctUntilChanged()
+            .flatMapLatest { cleanIds ->
+                if (cleanIds.isEmpty()) {
+                    flowOf(emptyMap())
+                } else {
+                    val perUserFlows = cleanIds.map { peerUid ->
+                        observeDirectoryUser(peerUid)
+                            .map { user -> peerUid to user }
+                            .catch { emit(peerUid to null) }
                     }
-                    throw error
+                    combine(perUserFlows) { pairs ->
+                        buildMap {
+                            pairs.forEach { (uid, user) ->
+                                if (user != null) put(uid, user)
+                            }
+                        }
+                    }
                 }
-        )
+            }
+            .catch { emit(emptyMap()) }
     }
+
+    fun observeDirectoryUsersByIdsList(
+        uidsFlow: Flow<Set<String>>,
+        currentUid: String,
+    ): Flow<List<DirectoryUser>> = observeDirectoryUsersByIds(uidsFlow, currentUid)
+        .map { map -> map.values.sortedBy { it.displayName } }
 
     fun observeDirectoryUser(targetUid: String): Flow<DirectoryUser?> = flow {
         val uid = requireUserId()
@@ -222,139 +246,24 @@ class ChatRepository(
         }
     }
 
+    /**
+     * Strict search privacy: never scans or enumerates `/directory` by prefix.
+     * Resolves a user ONLY on an exact, valid `@username` match via `/usernames/{key}`.
+     */
     suspend fun searchDirectoryUsersByPrefix(rawQuery: String, limit: Long = 15L): List<DirectoryUser> {
-        val clean = rawQuery.trim().removePrefix("@").trim().lowercase()
-        if (clean.isEmpty()) return emptyList()
-        auth.currentUser?.uid ?: return emptyList()
-
-        val merged = LinkedHashMap<String, DirectoryUser>()
-        val isAsciiUsernamePrefix = clean.matches(Regex("^[a-z0-9_]+$"))
-        if (isAsciiUsernamePrefix) {
-            runCatching {
-                val snap = db.collection("directory")
-                    .whereEqualTo("discoverable", true)
-                    .orderBy("searchUsername")
-                    .startAt(clean)
-                    .endAt(clean + "\uf8ff")
-                    .limit(limit)
-                    .get()
-                    .await()
-                snap.toObjects(DirectoryUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .forEach { user -> if (user.uid.isNotBlank()) merged[user.uid] = user }
-            }
-        }
-        if (merged.size < limit) {
-            runCatching {
-                val snap = db.collection("directory")
-                    .whereEqualTo("discoverable", true)
-                    .orderBy("searchName")
-                    .startAt(clean)
-                    .endAt(clean + "\uf8ff")
-                    .limit(limit)
-                    .get()
-                    .await()
-                snap.toObjects(DirectoryUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .forEach { user -> if (user.uid.isNotBlank()) merged.putIfAbsent(user.uid, user) }
-            }
-        }
-        return merged.values.toList()
+        val result = findUserByUsername(rawQuery)
+        return listOfNotNull((result as? UsernameLookupState.Found)?.user)
     }
 
+    /**
+     * Strict search privacy: resolves ONLY exact valid usernames through `/usernames/{cleanKey}`
+     * followed by exact `directory/{targetUid}` document get. Never performs prefix queries or
+     * returns suggested/unrelated stranger profiles.
+     */
     suspend fun searchUsersByUsernameQuery(rawQuery: String): UsernameLookupState {
-        val cleanKey = UsernamePolicy.normalizeKey(rawQuery)
-        if (cleanKey.isEmpty()) return UsernameLookupState.Idle
-        if (cleanKey.any { it.isWhitespace() }) {
-            return UsernameLookupState.InvalidFormat("اسم المستخدم لا يمكن أن يحتوي على مسافات")
-        }
-        if (cleanKey.length > UsernamePolicy.MAX_LENGTH) {
-            return UsernameLookupState.InvalidFormat("يجب أن لا يتجاوز اسم المستخدم 30 حرفاً")
-        }
-        if (!cleanKey.matches(Regex("^[a-z0-9_]+$"))) {
-            return UsernameLookupState.InvalidFormat("يُسمح فقط بالأحرف الإنجليزية والأرقام والشرطة السفلية (_)")
-        }
-
-        return try {
-            requireUserId()
-
-            var exactUser: DirectoryUser? = null
-            var lookupError: Exception? = null
-            if (UsernamePolicy.validate(rawQuery) is UsernameValidationResult.Valid) {
-                try {
-                    val mappingSnap = db.collection("usernames").document(cleanKey).get(Source.SERVER).await()
-                    if (mappingSnap.exists()) {
-                        val targetUid = mappingSnap.getString("uid")?.takeIf { it.isNotBlank() }
-                        if (targetUid != null) {
-                            val dirSnap = db.collection("directory").document(targetUid).get().await()
-                            exactUser = dirSnap.toObject(
-                                DirectoryUser::class.java,
-                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                            ) ?: DirectoryUser(
-                                uid = targetUid,
-                                displayName = "@${mappingSnap.getString("username") ?: rawQuery.trim().removePrefix("@")}",
-                                username = mappingSnap.getString("username") ?: rawQuery.trim().removePrefix("@"),
-                                normalizedUsername = cleanKey,
-                                discoverable = false,
-                            )
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    lookupError = e
-                }
-            }
-
-            val prefixUsers = try {
-                db.collection("directory")
-                    .whereEqualTo("discoverable", true)
-                    .orderBy("searchUsername")
-                    .startAt(cleanKey)
-                    .endAt(cleanKey + "\uf8ff")
-                    .limit(12)
-                    .get()
-                    .await()
-                    .toObjects(DirectoryUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptyList()
-            }
-
-            val resolvedExact = exactUser ?: prefixUsers.firstOrNull {
-                it.normalizedUsername?.equals(cleanKey, ignoreCase = true) == true ||
-                    it.username?.equals(cleanKey, ignoreCase = true) == true
-            }
-
-            if (resolvedExact != null) {
-                val otherSuggestions = prefixUsers.filter { it.uid != resolvedExact.uid }
-                return UsernameLookupState.Found(
-                    user = resolvedExact,
-                    normalizedQuery = cleanKey,
-                    suggestions = otherSuggestions,
-                )
-            }
-
-            if (prefixUsers.isNotEmpty()) {
-                return UsernameLookupState.Suggestions(
-                    users = prefixUsers,
-                    normalizedQuery = cleanKey,
-                )
-            }
-
-            if (lookupError != null) {
-                throw lookupError
-            }
-
-            UsernameLookupState.NotFound(cleanKey)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.GET, "usernames/$cleanKey")
-            UsernameLookupState.Error(
-                message = "تعذر البحث عن المستخدم. تحقق من اتصالك بالإنترنت ثم حاول مجدداً.",
-                lastQuery = cleanKey,
-            )
-        }
+        val trimmed = rawQuery.trim()
+        if (trimmed.isEmpty()) return UsernameLookupState.Idle
+        return findUserByUsername(trimmed)
     }
 
     fun observeUserChats(uid: String): Flow<List<Chat>> {

@@ -558,6 +558,7 @@ test("Stories: TEXT with caption/backgroundPreset & photo/video validation, priv
       caption: "رحلة جميلة",
       mediaBase64: "/9j/4AAQSkZJRg==",
       privacyMode: "EXCLUDE",
+      audienceUids: [ALICE_UID, BOB_UID],
       excludedViewerIds: [CHARLIE_UID],
       reactions: {},
       viewerIds: [],
@@ -830,9 +831,8 @@ test("First-login profile sync without username, subsequent claim, case-only upd
     })
   );
 
-  // 4. Non-discoverable user (discoverable: false) is omitted from directory list, but exact lookup via usernames/{key} + get /directory/{uid} works
-  const listSnap = await assertSucceeds(bobDb.collection("directory").where("discoverable", "==", true).get());
-  assert.equal(listSnap.size, 0);
+  // 4. Bulk directory listing is denied even for discoverable entries; exact lookup via usernames/{key} + get /directory/{uid} works
+  await assertFails(bobDb.collection("directory").where("discoverable", "==", true).get());
   const idxSnap = await assertSucceeds(bobDb.collection("usernames").doc("ahmed_iraq").get());
   assert.equal(idxSnap.data().uid, ALICE_UID);
   const exactDirSnap = await assertSucceeds(bobDb.collection("directory").doc(idxSnap.data().uid).get());
@@ -1635,15 +1635,24 @@ test("Storage-backed Status stories enforce audienceUids and EVERYONE privacy", 
     })
   );
 
-  // Charlie can get and query EVERYONE stories
-  await assertSucceeds(charlieDb.collection("statuses").doc("story_public_vid").get());
-  const publicList = await assertSucceeds(
+  // Stranger Charlie (not in audienceUids) CANNOT get or query Alice's story even when privacyMode is EVERYONE
+  await assertFails(charlieDb.collection("statuses").doc("story_public_vid").get());
+  await assertFails(
     charlieDb.collection("statuses")
       .where("active", "==", true)
       .where("privacyMode", "==", "EVERYONE")
       .get()
   );
-  assert.equal(publicList.size, 1);
+
+  // Authorized contact Bob (in audienceUids) CAN read and query audienceUids
+  await assertSucceeds(bobDb.collection("statuses").doc("story_public_vid").get());
+  const bobPublicList = await assertSucceeds(
+    bobDb.collection("statuses")
+      .where("active", "==", true)
+      .where("audienceUids", "array-contains", BOB_UID)
+      .get()
+  );
+  assert.equal(bobPublicList.size, 2);
 });
 
 test("Contact requests and mutual /users/{uid}/contacts subcollection lifecycle", async () => {
@@ -2055,6 +2064,12 @@ test("Voice note durationMs <= 120000, Storage FILE uploads/forwards, outbox fil
       lastSeenAt: past,
       updatedAt: past,
     });
+    await adminDb.collection("usernames").doc("sara_2026").set({
+      uid: BOB_UID,
+      username: "Sara_2026",
+      normalizedUsername: "sara_2026",
+      createdAt: past,
+    });
   });
 
   // Owner updates saved email cleanly; >254 char email fails; Bob cannot update Alice's email
@@ -2077,8 +2092,8 @@ test("Voice note durationMs <= 120000, Storage FILE uploads/forwards, outbox fil
     })
   );
 
-  // Real Firestore prefix search on discoverable directory handles
-  const prefixSnap = await assertSucceeds(
+  // Prefix scanning on /directory is strictly denied to prevent user enumeration
+  await assertFails(
     aliceDb
       .collection("directory")
       .where("discoverable", "==", true)
@@ -2088,8 +2103,15 @@ test("Voice note durationMs <= 120000, Storage FILE uploads/forwards, outbox fil
       .limit(10)
       .get()
   );
-  assert.equal(prefixSnap.docs.length, 1);
-  assert.equal(prefixSnap.docs[0].id, BOB_UID);
+  await assertFails(aliceDb.collection("directory").get());
+  await assertFails(aliceDb.collection("usernames").get());
+
+  // Exact @username lookup via /usernames/{normalizedUsername} -> /directory/{uid} succeeds cleanly
+  const exactSaraKey = await assertSucceeds(aliceDb.collection("usernames").doc("sara_2026").get());
+  assert.equal(exactSaraKey.data().uid, BOB_UID);
+  const exactSaraDir = await assertSucceeds(aliceDb.collection("directory").doc(BOB_UID).get());
+  assert.equal(exactSaraDir.data().normalizedUsername, "sara_2026");
+  assert.equal(exactSaraDir.data().username, "Sara_2026");
 
   // Create chat
   await assertSucceeds(
@@ -2700,6 +2722,177 @@ test("Regression: themePreset enforces 40-char limit and directory/users allow P
     })
   );
 });
+
+test("Test E: Strict account isolation, cross-UID private data denial, and directory enumeration block", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("usernames").doc("alice_priv").set({
+      uid: ALICE_UID,
+      username: "alice_priv",
+      normalizedUsername: "alice_priv",
+      createdAt: past,
+    });
+    await db.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "أحمد السري",
+      email: "alice.secret@example.com",
+      username: "alice_priv",
+      normalizedUsername: "alice_priv",
+      about: "خاص",
+      recentDiscoveredIds: [CHARLIE_UID],
+      savedContactIds: [CHARLIE_UID],
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("directory").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "أحمد السري",
+      searchName: "أحمد السري",
+      username: "alice_priv",
+      normalizedUsername: "alice_priv",
+      searchUsername: "alice_priv",
+      about: "خاص",
+      avatarColorIndex: 1,
+      online: true,
+      discoverable: true,
+      lastSeenAt: past,
+      updatedAt: past,
+    });
+    await db.collection("users").doc(ALICE_UID).collection("contacts").doc(CHARLIE_UID).set({
+      uid: CHARLIE_UID,
+      displayName: "تشارلي",
+      addedAt: past,
+    });
+    await db.collection("users").doc(ALICE_UID).collection("backups").doc("bk_1").set({
+      backupType: "MANUAL",
+      payloadJson: "{\"secret\":true}",
+      createdAt: past,
+    });
+    await db.collection("users").doc(ALICE_UID).collection("sessions").doc("sess_1").set({
+      sessionId: "sess_1",
+      deviceName: "Pixel 9",
+      active: true,
+      lastActiveAt: past,
+    });
+    await db.collection("users").doc(ALICE_UID).collection("bookmarks").doc("bm_1").set({
+      chatId: "c_ac",
+      messageId: "m1",
+      text: "رسالة سرية",
+      createdAt: past,
+    });
+    await db.collection("users").doc(ALICE_UID).collection("notifications").doc("notif_1").set({
+      type: "SYSTEM",
+      title: "إشعار خاص",
+      body: "محتوى خاص",
+      read: false,
+      createdAt: past,
+    });
+    await db.collection("users").doc(ALICE_UID).collection("scheduledMessages").doc("sched_1").set({
+      chatId: "c_ac",
+      text: "مجدولة",
+      status: "PENDING",
+      scheduledForMillis: Date.now() + 60_000,
+      createdAt: past,
+    });
+    await db.collection("users").doc(ALICE_UID).collection("outboxMessages").doc("out_1").set({
+      chatId: "c_ac",
+      text: "صادر معلق",
+      status: "QUEUED",
+      createdAtMillis: Date.now(),
+    });
+    await db.collection("chats").doc("chat_alice_charlie").set({
+      type: "DIRECT",
+      title: "",
+      participantIds: [ALICE_UID, CHARLIE_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [CHARLIE_UID]: "تشارلي" },
+      adminIds: [ALICE_UID, CHARLIE_UID],
+      lastMessageText: "محادثة سرية",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [CHARLIE_UID]: 1 },
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("chats").doc("chat_alice_charlie").collection("messages").doc("msg_1").set({
+      messageId: "msg_1",
+      chatId: "chat_alice_charlie",
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, CHARLIE_UID],
+      type: "TEXT",
+      text: "بيانات خاصة",
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    });
+    await db.collection("calls").doc("call_alice_charlie").set({
+      callerId: ALICE_UID,
+      callerName: "أحمد",
+      calleeId: CHARLIE_UID,
+      calleeName: "تشارلي",
+      participantIds: [ALICE_UID, CHARLIE_UID],
+      callType: "AUDIO",
+      status: "RINGING",
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("contact_requests").doc(`${ALICE_UID}_${CHARLIE_UID}`).set({
+      fromUid: ALICE_UID,
+      fromName: "أحمد",
+      toUid: CHARLIE_UID,
+      toName: "تشارلي",
+      participantIds: [ALICE_UID, CHARLIE_UID],
+      status: "PENDING",
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+
+  // 1. Bob cannot bulk-list /directory or /usernames or prefix-query /directory
+  await assertFails(bobDb.collection("directory").get());
+  await assertFails(bobDb.collection("directory").where("discoverable", "==", true).get());
+  await assertFails(
+    bobDb.collection("directory").orderBy("searchUsername").startAt("al").endAt("al\uf8ff").get()
+  );
+  await assertFails(bobDb.collection("usernames").get());
+
+  // 2. Bob CAN perform exact lookup on /usernames/alice_priv -> /directory/ALICE_UID (public non-PII only)
+  const unameSnap = await assertSucceeds(bobDb.collection("usernames").doc("alice_priv").get());
+  assert.equal(unameSnap.data().uid, ALICE_UID);
+  const publicDirSnap = await assertSucceeds(bobDb.collection("directory").doc(ALICE_UID).get());
+  assert.equal(publicDirSnap.data().email, undefined);
+  assert.equal(publicDirSnap.data().username, "alice_priv");
+
+  // 3. Bob cannot read or list any of Alice's private user docs or subcollections
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("contacts").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("backups").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("sessions").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("bookmarks").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("notifications").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("scheduledMessages").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("outboxMessages").get());
+
+  // 4. Bob cannot read Alice<->Charlie chats, messages, calls, or contact_requests
+  await assertFails(bobDb.collection("chats").doc("chat_alice_charlie").get());
+  await assertFails(bobDb.collection("chats").doc("chat_alice_charlie").collection("messages").get());
+  await assertFails(bobDb.collection("calls").doc("call_alice_charlie").get());
+  await assertFails(bobDb.collection("contact_requests").doc(`${ALICE_UID}_${CHARLIE_UID}`).get());
+  await assertFails(bobDb.collection("contact_requests").get());
+
+  // 5. Alice & Charlie retain isolated access to their own private docs and shared chat/request
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).get());
+  await assertSucceeds(charlieDb.collection("chats").doc("chat_alice_charlie").get());
+  await assertSucceeds(charlieDb.collection("contact_requests").doc(`${ALICE_UID}_${CHARLIE_UID}`).get());
+});
+
 
 
 

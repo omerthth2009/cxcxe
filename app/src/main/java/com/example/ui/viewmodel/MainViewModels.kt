@@ -199,34 +199,6 @@ class HomeViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    private val _extraDirectoryCache = MutableStateFlow<Map<String, DirectoryUser>>(emptyMap())
-
-    private val _usernameLookupState = MutableStateFlow<UsernameLookupState>(UsernameLookupState.Idle)
-    val usernameLookupState: StateFlow<UsernameLookupState> = _usernameLookupState.asStateFlow()
-    private var usernameLookupJob: Job? = null
-    private var lastLookupNormalized: String? = null
-
-    val directoryUsers: StateFlow<UiState<List<DirectoryUser>>> = chatRepository.observeDirectoryUsers()
-        .map<List<DirectoryUser>, UiState<List<DirectoryUser>>> { list ->
-            UiState.Success(list.filter { it.uid != currentUserId })
-        }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل جهات الاتصال")))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val directoryMap: StateFlow<Map<String, DirectoryUser>> = combine(
-        directoryUsers,
-        _extraDirectoryCache,
-    ) { state, extra ->
-        val publicMap = ((state as? UiState.Success)?.data ?: emptyList()).associateBy { it.uid }
-        extra + publicMap
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
-
     val acceptedContacts: StateFlow<List<ContactRecord>> = authRepository.observeContacts(currentUserId)
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -238,6 +210,46 @@ class HomeViewModel(
     val outgoingContactRequests: StateFlow<List<ContactRequest>> = authRepository.observeOutgoingContactRequests(currentUserId)
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _extraDirectoryCache = MutableStateFlow<Map<String, DirectoryUser>>(emptyMap())
+
+    private val _usernameLookupState = MutableStateFlow<UsernameLookupState>(UsernameLookupState.Idle)
+    val usernameLookupState: StateFlow<UsernameLookupState> = _usernameLookupState.asStateFlow()
+    private var usernameLookupJob: Job? = null
+    private var lastLookupNormalized: String? = null
+
+    private val knownPeerUidsFlow = combine(
+        currentUserProfile,
+        allChats,
+        acceptedContacts,
+        incomingContactRequests,
+        outgoingContactRequests,
+    ) { profile, chats, accepted, incoming, outgoing ->
+        buildSet {
+            accepted.forEach { if (it.uid.isNotBlank() && it.uid != currentUserId) add(it.uid) }
+            (profile?.savedContactIds ?: emptyList()).forEach { if (it.isNotBlank() && it != currentUserId) add(it) }
+            (profile?.blockedUserIds ?: emptyList()).forEach { if (it.isNotBlank() && it != currentUserId) add(it) }
+            incoming.forEach { if (it.fromUid.isNotBlank() && it.fromUid != currentUserId) add(it.fromUid) }
+            outgoing.forEach { if (it.toUid.isNotBlank() && it.toUid != currentUserId) add(it.toUid) }
+            chats.forEach { chat ->
+                chat.participantIds.forEach { pid ->
+                    if (pid.isNotBlank() && pid != currentUserId) add(pid)
+                }
+            }
+        }
+    }.distinctUntilChanged()
+
+    private val scopedDirectoryMap: StateFlow<Map<String, DirectoryUser>> =
+        chatRepository.observeDirectoryUsersByIds(knownPeerUidsFlow, currentUserId)
+            .catch { emit(emptyMap()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
+
+    val directoryMap: StateFlow<Map<String, DirectoryUser>> = combine(
+        scopedDirectoryMap,
+        _extraDirectoryCache,
+    ) { scoped, extra ->
+        extra + scoped
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
 
     val savedContacts: StateFlow<List<DirectoryUser>> = combine(
         currentUserProfile,
@@ -261,14 +273,11 @@ class HomeViewModel(
             }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val recentDiscoveredUsers: StateFlow<List<DirectoryUser>> = combine(
-        currentUserProfile,
-        directoryMap,
-    ) { profile, dirMap ->
-        (profile?.recentDiscoveredIds ?: emptyList())
-            .filter { it != currentUserId && it !in (profile?.blockedUserIds ?: emptyList()) }
-            .mapNotNull { dirMap[it] }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    val directoryUsers: StateFlow<UiState<List<DirectoryUser>>> = savedContacts
+        .map<List<DirectoryUser>, UiState<List<DirectoryUser>>> { UiState.Success(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val recentDiscoveredUsers: StateFlow<List<DirectoryUser>> = MutableStateFlow(emptyList())
 
     val draftsMap: StateFlow<Map<String, String>> = (themePreferencesRepository?.allDraftsFlow
         ?: MutableStateFlow(emptyMap()))
@@ -401,35 +410,6 @@ class HomeViewModel(
                 }
             }
         }
-
-        viewModelScope.launch {
-            combine(
-                currentUserProfile,
-                allChats,
-                acceptedContacts,
-                incomingContactRequests,
-                outgoingContactRequests,
-            ) { profile, chats, accepted, incoming, outgoing ->
-                val saved = profile?.savedContactIds ?: emptyList()
-                val recent = profile?.recentDiscoveredIds ?: emptyList()
-                val dmPeers = chats.mapNotNull { it.peerId(currentUserId) }
-                val contactUids = accepted.map { it.uid }
-                val requestUids = incoming.map { it.fromUid } + outgoing.map { it.toUid }
-                (saved + recent + dmPeers + contactUids + requestUids)
-                    .filter { it.isNotBlank() && it != currentUserId }
-                    .distinct()
-            }
-                .distinctUntilChanged()
-                .collect { neededUids ->
-                    val missing = neededUids.filterNot { it in directoryMap.value }
-                    if (missing.isNotEmpty()) {
-                        val fetched = chatRepository.getDirectoryUsersByIds(missing)
-                        if (fetched.isNotEmpty()) {
-                            _extraDirectoryCache.update { it + fetched }
-                        }
-                    }
-                }
-        }
     }
 
     fun lookupUserByUsername(rawQuery: String, forceRetry: Boolean = false) {
@@ -438,8 +418,7 @@ class HomeViewModel(
             clearUsernameLookup()
             return
         }
-        val canPrefixLookup = UsernamePolicy.looksLikePrefixSearchable(rawQuery) || rawQuery.trim().startsWith("@")
-        if (!canPrefixLookup) {
+        if (!UsernamePolicy.looksLikeUsernameQuery(rawQuery)) {
             clearUsernameLookup()
             return
         }
@@ -447,7 +426,6 @@ class HomeViewModel(
         if (!forceRetry) {
             if (usernameLookupJob?.isActive == true && lastLookupNormalized == cleanKey) return
             if (currentState is UsernameLookupState.Found && currentState.normalizedQuery == cleanKey) return
-            if (currentState is UsernameLookupState.Suggestions && currentState.normalizedQuery == cleanKey) return
             if (currentState is UsernameLookupState.NotFound && currentState.normalizedQuery == cleanKey) return
         }
 
@@ -456,22 +434,8 @@ class HomeViewModel(
         usernameLookupJob = viewModelScope.launch {
             _usernameLookupState.value = UsernameLookupState.Searching(cleanKey)
             val result = chatRepository.searchUsersByUsernameQuery(rawQuery)
-            when (result) {
-                is UsernameLookupState.Found -> {
-                    val toCache = (listOf(result.user) + result.suggestions).associateBy { it.uid }
-                    _extraDirectoryCache.update { it + toCache }
-                    if (result.user.uid != currentUserId &&
-                        result.user.normalizedUsername?.equals(cleanKey, ignoreCase = true) == true
-                    ) {
-                        val currentRecent = currentUserProfile.value?.recentDiscoveredIds ?: emptyList()
-                        authRepository.recordRecentlyDiscovered(result.user.uid, currentRecent)
-                    }
-                }
-                is UsernameLookupState.Suggestions -> {
-                    val toCache = result.users.associateBy { it.uid }
-                    _extraDirectoryCache.update { it + toCache }
-                }
-                else -> Unit
+            if (result is UsernameLookupState.Found) {
+                _extraDirectoryCache.value = mapOf(result.user.uid to result.user)
             }
             _usernameLookupState.value = result
         }
@@ -480,6 +444,7 @@ class HomeViewModel(
     fun clearUsernameLookup() {
         usernameLookupJob?.cancel()
         lastLookupNormalized = null
+        _extraDirectoryCache.value = emptyMap()
         _usernameLookupState.value = UsernameLookupState.Idle
     }
 
@@ -935,10 +900,41 @@ class ChatRoomViewModel(
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    private val roomAcceptedContactsFlow = authRepository.observeContacts(currentUserId)
+        .catch { emit(emptyList()) }
+
+    private val roomMemberAndContactUidsFlow = combine(
+        chatState,
+        roomAcceptedContactsFlow,
+        currentUserProfile,
+    ) { chatUi, accepted, profile ->
+        buildSet {
+            (chatUi as? UiState.Success)?.data?.participantIds?.forEach {
+                if (it.isNotBlank() && it != currentUserId) add(it)
+            }
+            accepted.forEach { if (it.uid.isNotBlank() && it.uid != currentUserId) add(it.uid) }
+            (profile?.savedContactIds ?: emptyList()).forEach { if (it.isNotBlank() && it != currentUserId) add(it) }
+        }
+    }.distinctUntilChanged()
+
+    private val roomAllKnownUidsFlow = combine(
+        roomMemberAndContactUidsFlow,
+        allUserChats,
+    ) { baseIds, chats ->
+        buildSet {
+            addAll(baseIds)
+            chats.forEach { chat ->
+                chat.participantIds.forEach { pid ->
+                    if (pid.isNotBlank() && pid != currentUserId) add(pid)
+                }
+            }
+        }
+    }.distinctUntilChanged()
+
     val directoryUsers: StateFlow<List<DirectoryUser>> = if (currentUserId.isBlank()) {
         MutableStateFlow(emptyList())
     } else {
-        chatRepository.observeDirectoryUsers()
+        chatRepository.observeDirectoryUsersByIdsList(roomMemberAndContactUidsFlow, currentUserId)
             .catch { emit(emptyList()) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
     }
@@ -954,10 +950,10 @@ class ChatRoomViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     val directoryMap: StateFlow<Map<String, DirectoryUser>> = combine(
-        directoryUsers,
+        if (currentUserId.isBlank()) flowOf(emptyMap())
+        else chatRepository.observeDirectoryUsersByIds(roomAllKnownUidsFlow, currentUserId).catch { emit(emptyMap()) },
         directPeerUser,
-    ) { list, peer ->
-        val base = list.associateBy { it.uid }
+    ) { base, peer ->
         if (peer != null && peer.uid.isNotBlank()) base + (peer.uid to peer) else base
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
 
@@ -2559,13 +2555,39 @@ class StatusViewModel(
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val directoryUsers: StateFlow<List<DirectoryUser>> = chatRepository.observeDirectoryUsers()
-        .map { list -> list.filter { it.uid != currentUserId } }
+    private val activeStatusesFlow = statusRepository.observeActiveStatuses(currentUserId)
+        .catch { emit(emptyList()) }
+
+    private val statusContactUidsFlow = combine(
+        acceptedContacts,
+        currentUserProfile,
+    ) { accepted, profile ->
+        buildSet {
+            accepted.forEach { if (it.uid.isNotBlank() && it.uid != currentUserId) add(it.uid) }
+            (profile?.savedContactIds ?: emptyList()).forEach { if (it.isNotBlank() && it != currentUserId) add(it) }
+        }
+    }.distinctUntilChanged()
+
+    private val statusDirectoryUidsFlow = combine(
+        statusContactUidsFlow,
+        activeStatusesFlow,
+    ) { contactIds, items ->
+        buildSet {
+            addAll(contactIds)
+            items.forEach { item ->
+                if (item.authorId.isNotBlank() && item.authorId != currentUserId) add(item.authorId)
+            }
+        }
+    }.distinctUntilChanged()
+
+    val directoryUsers: StateFlow<List<DirectoryUser>> = chatRepository
+        .observeDirectoryUsersByIdsList(statusContactUidsFlow, currentUserId)
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val directoryMap: StateFlow<Map<String, DirectoryUser>> = directoryUsers
-        .map { list -> list.associateBy { it.uid } }
+    val directoryMap: StateFlow<Map<String, DirectoryUser>> = chatRepository
+        .observeDirectoryUsersByIds(statusDirectoryUidsFlow, currentUserId)
+        .catch { emit(emptyMap()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
 
     init {
@@ -3033,19 +3055,42 @@ class CallsViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    val contacts: StateFlow<List<DirectoryUser>> = chatRepository.observeDirectoryUsers()
-        .map { list -> list.filter { it.uid != currentUserId } }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(emptyList())
+    private val callAcceptedContactsFlow = authRepository.observeContacts(currentUserId)
+        .catch { emit(emptyList()) }
+
+    private val callContactUidsFlow = combine(
+        callAcceptedContactsFlow,
+        currentUserProfile,
+    ) { accepted, profile ->
+        val blocked = profile?.blockedUserIds?.toSet() ?: emptySet()
+        buildSet {
+            accepted.forEach { if (it.uid.isNotBlank() && it.uid != currentUserId && it.uid !in blocked) add(it.uid) }
+            (profile?.savedContactIds ?: emptyList()).forEach { if (it.isNotBlank() && it != currentUserId && it !in blocked) add(it) }
         }
+    }.distinctUntilChanged()
+
+    private val callHistoryPeerUidsFlow = combine(
+        callContactUidsFlow,
+        callsState,
+    ) { contactUids, state ->
+        buildSet {
+            addAll(contactUids)
+            (state as? UiState.Success)?.data?.forEach { call ->
+                call.participantIds.forEach { pid ->
+                    if (pid.isNotBlank() && pid != currentUserId) add(pid)
+                }
+            }
+        }
+    }.distinctUntilChanged()
+
+    val contacts: StateFlow<List<DirectoryUser>> = chatRepository
+        .observeDirectoryUsersByIdsList(callContactUidsFlow, currentUserId)
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val directoryMap: StateFlow<Map<String, DirectoryUser>> = contacts
-        .map { list -> list.associateBy { it.uid } }
+    val directoryMap: StateFlow<Map<String, DirectoryUser>> = chatRepository
+        .observeDirectoryUsersByIds(callHistoryPeerUidsFlow, currentUserId)
+        .catch { emit(emptyMap()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
 
     val blockedUserIds: StateFlow<Set<String>> = currentUserProfile
@@ -3113,9 +3158,19 @@ class ActiveCallViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
     }
 
-    val directoryMap: StateFlow<Map<String, DirectoryUser>> = (chatRepository?.observeDirectoryUsers()
-        ?: flowOf(emptyList()))
-        .map { list -> list.associateBy { it.uid } }
+    private val activeCallParticipantUidsFlow = callState
+        .map { state ->
+            (state as? UiState.Success)?.data?.participantIds
+                ?.filter { it.isNotBlank() && it != currentUserId }
+                ?.toSet()
+                ?: emptySet()
+        }
+        .distinctUntilChanged()
+
+    val directoryMap: StateFlow<Map<String, DirectoryUser>> = (chatRepository?.observeDirectoryUsersByIds(
+        activeCallParticipantUidsFlow,
+        currentUserId,
+    ) ?: flowOf(emptyMap()))
         .catch { emit(emptyMap()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
 
@@ -3574,7 +3629,17 @@ class SettingsViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    val directoryUsers: StateFlow<List<DirectoryUser>> = chatRepository.observeDirectoryUsers()
+    private val blockedPeerUidsFlow = profileState
+        .map { state ->
+            (state as? UiState.Success)?.data?.blockedUserIds
+                ?.filter { it.isNotBlank() && it != currentUserId }
+                ?.toSet()
+                ?: emptySet()
+        }
+        .distinctUntilChanged()
+
+    val directoryUsers: StateFlow<List<DirectoryUser>> = chatRepository
+        .observeDirectoryUsersByIdsList(blockedPeerUidsFlow, currentUserId)
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 

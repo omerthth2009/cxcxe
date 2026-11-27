@@ -6,10 +6,9 @@ import com.example.data.model.Chat
 import com.example.data.model.DirectoryUser
 import com.example.data.model.Message
 import com.example.data.model.MessageType
-import com.example.data.model.UiState
 import com.example.data.model.UsernameLookupState
 import com.example.data.model.UsernamePolicy
-import com.example.data.model.UsernameValidationResult
+import com.example.data.repository.AuthRepository
 import com.example.data.repository.ChatRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -19,6 +18,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -55,6 +56,7 @@ data class GlobalSearchResults(
 class GlobalSearchViewModel(
     private val chatRepository: ChatRepository,
     val currentUserId: String,
+    authRepository: AuthRepository? = null,
 ) : ViewModel() {
 
     private val _query = MutableStateFlow("")
@@ -68,11 +70,9 @@ class GlobalSearchViewModel(
 
     private val _messageMatches = MutableStateFlow<List<Pair<Chat, Message>>>(emptyList())
     private val _isSearchingMessages = MutableStateFlow(false)
-    private val _prefixDirectoryMatches = MutableStateFlow<List<DirectoryUser>>(emptyList())
     private val _usernameLookupState = MutableStateFlow<UsernameLookupState>(UsernameLookupState.Idle)
     val usernameLookupState: StateFlow<UsernameLookupState> = _usernameLookupState.asStateFlow()
     private var searchJob: Job? = null
-    private var prefixSearchJob: Job? = null
     private var usernameLookupJob: Job? = null
     private var lastUsernameQuery: String? = null
 
@@ -84,8 +84,25 @@ class GlobalSearchViewModel(
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val contacts: StateFlow<List<DirectoryUser>> = chatRepository.observeDirectoryUsers()
-        .map { list -> list.filter { it.uid != currentUserId } }
+    private val acceptedContactsFlow = (authRepository?.observeContacts(currentUserId) ?: flowOf(emptyList()))
+        .catch { emit(emptyList()) }
+
+    private val userProfileFlow = (authRepository?.observePrivateProfile(currentUserId) ?: flowOf(null))
+        .catch { emit(null) }
+
+    private val acceptedContactUidsFlow = combine(
+        acceptedContactsFlow,
+        userProfileFlow,
+    ) { accepted, profile ->
+        val blocked = profile?.blockedUserIds?.toSet() ?: emptySet()
+        buildSet {
+            accepted.forEach { if (it.uid.isNotBlank() && it.uid != currentUserId && it.uid !in blocked) add(it.uid) }
+            (profile?.savedContactIds ?: emptyList()).forEach { if (it.isNotBlank() && it != currentUserId && it !in blocked) add(it) }
+        }
+    }.distinctUntilChanged()
+
+    val contacts: StateFlow<List<DirectoryUser>> = chatRepository
+        .observeDirectoryUsersByIdsList(acceptedContactUidsFlow, currentUserId)
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -98,21 +115,17 @@ class GlobalSearchViewModel(
     ) { q, cat, time, chats, channels ->
         Triple(q.trim().lowercase(), cat, time) to (chats to channels)
     }.combine(
-        combine(contacts, _prefixDirectoryMatches, _messageMatches, _isSearchingMessages) { c, p, m, loading ->
-            listOf(c, p, m, loading)
+        combine(contacts, _messageMatches, _isSearchingMessages) { c, m, loading ->
+            Triple(c, m, loading)
         }
-    ) { (filterTuple, chatPair), auxList ->
+    ) { (filterTuple, chatPair), aux ->
         val (cleanQ, category, timeFilter) = filterTuple
         val (chats, channels) = chatPair
-        @Suppress("UNCHECKED_CAST")
-        val allContacts = auxList[0] as List<DirectoryUser>
-        @Suppress("UNCHECKED_CAST")
-        val prefixContacts = auxList[1] as List<DirectoryUser>
-        @Suppress("UNCHECKED_CAST")
-        val rawMsgMatches = auxList[2] as List<Pair<Chat, Message>>
-        val loadingMsgs = auxList[3] as Boolean
+        val allContacts = aux.first
+        val rawMsgMatches = aux.second
+        val loadingMsgs = aux.third
 
-        val contactsById = (allContacts + prefixContacts).associateBy { it.uid }
+        val contactsById = allContacts.associateBy { it.uid }
         val nowMillis = System.currentTimeMillis()
         val cutoffMillis = timeFilter.cutoffDays?.let { nowMillis - it * 86_400_000L }
 
@@ -142,20 +155,19 @@ class GlobalSearchViewModel(
         }
 
         val cleanContactQ = cleanQ.removePrefix("@")
-        val mergedContacts = (prefixContacts + allContacts)
-            .filter { it.uid != currentUserId }
-            .distinctBy { it.uid }
         val contactMatches = if (cleanContactQ.isEmpty()) {
-            mergedContacts.take(8)
+            emptyList()
         } else {
-            mergedContacts.filter {
-                it.displayName.lowercase().contains(cleanContactQ) ||
-                    it.searchName.lowercase().contains(cleanContactQ) ||
-                    it.username?.lowercase()?.contains(cleanContactQ) == true ||
-                    it.normalizedUsername?.contains(cleanContactQ) == true ||
-                    it.searchUsername?.contains(cleanContactQ) == true ||
-                    it.about.lowercase().contains(cleanContactQ)
-            }
+            allContacts
+                .filter { it.uid != currentUserId }
+                .filter {
+                    it.displayName.lowercase().contains(cleanContactQ) ||
+                        it.searchName.lowercase().contains(cleanContactQ) ||
+                        it.username?.lowercase()?.contains(cleanContactQ) == true ||
+                        it.normalizedUsername?.contains(cleanContactQ) == true ||
+                        it.searchUsername?.contains(cleanContactQ) == true ||
+                        it.about.lowercase().contains(cleanContactQ)
+                }
         }
 
         val urlRegex = Regex("https?://\\S+")
@@ -186,12 +198,10 @@ class GlobalSearchViewModel(
     fun updateQuery(newQuery: String) {
         _query.value = newQuery
         searchJob?.cancel()
-        prefixSearchJob?.cancel()
         val trimmed = newQuery.trim()
         if (trimmed.length < 2) {
             _messageMatches.value = emptyList()
             _isSearchingMessages.value = false
-            _prefixDirectoryMatches.value = emptyList()
         } else {
             searchJob = viewModelScope.launch {
                 _isSearchingMessages.value = true
@@ -199,11 +209,6 @@ class GlobalSearchViewModel(
                 val hits = chatRepository.searchGlobalMessages(userChats.value, trimmed)
                 _messageMatches.value = hits
                 _isSearchingMessages.value = false
-            }
-            prefixSearchJob = viewModelScope.launch {
-                delay(240L)
-                _prefixDirectoryMatches.value = chatRepository.searchDirectoryUsersByPrefix(trimmed, limit = 15L)
-                    .filter { it.uid != currentUserId }
             }
         }
 
@@ -225,14 +230,7 @@ class GlobalSearchViewModel(
 
     private fun triggerUsernameLookup(raw: String, forceRetry: Boolean) {
         val cleanKey = UsernamePolicy.normalizeKey(raw)
-        if (cleanKey.isEmpty()) {
-            usernameLookupJob?.cancel()
-            lastUsernameQuery = null
-            _usernameLookupState.value = UsernameLookupState.Idle
-            return
-        }
-        val canPrefixLookup = UsernamePolicy.looksLikePrefixSearchable(raw) || raw.trim().startsWith("@")
-        if (!canPrefixLookup) {
+        if (cleanKey.isEmpty() || !UsernamePolicy.looksLikeUsernameQuery(raw)) {
             usernameLookupJob?.cancel()
             lastUsernameQuery = null
             _usernameLookupState.value = UsernameLookupState.Idle
@@ -242,7 +240,6 @@ class GlobalSearchViewModel(
         if (!forceRetry) {
             if (usernameLookupJob?.isActive == true && lastUsernameQuery == cleanKey) return
             if (currentState is UsernameLookupState.Found && currentState.normalizedQuery == cleanKey) return
-            if (currentState is UsernameLookupState.Suggestions && currentState.normalizedQuery == cleanKey) return
             if (currentState is UsernameLookupState.NotFound && currentState.normalizedQuery == cleanKey) return
         }
         usernameLookupJob?.cancel()

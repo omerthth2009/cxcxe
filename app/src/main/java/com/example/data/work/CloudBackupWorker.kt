@@ -30,8 +30,11 @@ class CloudBackupWorker(
     override suspend fun doWork(): Result {
         val currentUser = Firebase.auth.currentUser ?: return Result.success()
         val expectedUid = inputData.getString(KEY_EXPECTED_UID)?.takeIf { it.isNotBlank() }
-        if (expectedUid != null && expectedUid != currentUser.uid) return Result.success()
+            ?: return Result.success()
+        if (expectedUid != currentUser.uid) return Result.success()
         val themePrefs = ThemePreferencesRepository(applicationContext)
+        val storedUid = runCatching { themePrefs.getLastActiveFirestoreUid() }.getOrNull()
+        if (storedUid != null && storedUid != currentUser.uid) return Result.success()
         val autoEnabled = runCatching { themePrefs.autoBackupEnabledFlow.first() }.getOrDefault(true)
         if (!autoEnabled) return Result.success()
 
@@ -90,9 +93,14 @@ object CloudBackupScheduler {
     const val TAG_CLOUD_BACKUP = "wesal_cloud_backup"
     private const val AUTO_BACKUP_INTERVAL_HOURS = 12L
 
-    fun syncAutoBackupSchedule(context: Context, enabled: Boolean) {
+    fun syncAutoBackupSchedule(
+        context: Context,
+        enabled: Boolean,
+        expectedUid: String? = runCatching { Firebase.auth.currentUser?.uid }.getOrNull(),
+    ) {
         val wm = runCatching { WorkManager.getInstance(context.applicationContext) }.getOrNull() ?: return
-        if (!enabled) {
+        val cleanUid = expectedUid?.takeIf { it.isNotBlank() }
+        if (!enabled || cleanUid == null) {
             runCatching { wm.cancelUniqueWork(UNIQUE_PERIODIC_BACKUP_WORK) }
             return
         }
@@ -105,13 +113,14 @@ object CloudBackupScheduler {
         )
             .setConstraints(constraints)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5L, TimeUnit.MINUTES)
+            .setInputData(workDataOf(CloudBackupWorker.KEY_EXPECTED_UID to cleanUid))
             .addTag(TAG_CLOUD_BACKUP)
             .build()
 
         runCatching {
             wm.enqueueUniquePeriodicWork(
                 UNIQUE_PERIODIC_BACKUP_WORK,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 request,
             )
         }

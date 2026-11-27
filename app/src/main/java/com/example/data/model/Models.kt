@@ -1119,13 +1119,14 @@ data class StatusItem(
     fun isVisibleTo(viewerUid: String, contactIds: Set<String>): Boolean {
         if (authorId == viewerUid) return true
         if (!active || archived) return false
+        if (viewerUid in excludedViewerIds) return false
         return when (resolvedPrivacy()) {
-            StoryPrivacy.EVERYONE -> viewerUid !in excludedViewerIds
-            StoryPrivacy.CONTACTS -> (authorId in contactIds || viewerUid in audienceUids) && viewerUid !in excludedViewerIds
+            StoryPrivacy.EVERYONE -> authorId in contactIds || viewerUid in audienceUids
+            StoryPrivacy.CONTACTS -> authorId in contactIds || viewerUid in audienceUids
             StoryPrivacy.EXCLUDE -> if (audienceUids.isNotEmpty()) {
-                viewerUid in audienceUids && viewerUid !in excludedViewerIds
+                viewerUid in audienceUids
             } else {
-                viewerUid !in excludedViewerIds
+                authorId in contactIds
             }
             StoryPrivacy.CUSTOM -> viewerUid in allowedViewerIds || viewerUid in audienceUids
         }

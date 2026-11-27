@@ -156,6 +156,9 @@ interface SessionPreferencesStore {
     suspend fun setGuestModeActive(active: Boolean)
     suspend fun setAutoSignInSuppressed(suppressed: Boolean)
     suspend fun getOrCreateDeviceSessionId(): String
+    suspend fun getOrCreateDeviceSessionId(uid: String): String = getOrCreateDeviceSessionId()
+    suspend fun getLastActiveFirestoreUid(): String? = null
+    suspend fun setLastActiveFirestoreUid(uid: String?) {}
 }
 
 private data class ProfileLinkStatus(
@@ -473,6 +476,7 @@ class AuthenticationManager(
                 if (account == null) {
                     profileLinkStatus.value = ProfileLinkStatus()
                     profileListenerError.value = null
+                    ensurePersistenceIsolatedForUid(null)
                     if (prevUid != null) {
                         sessionStore.setAutoSignInSuppressed(true)
                         sessionStore.clearCachedAuthSession()
@@ -480,8 +484,11 @@ class AuthenticationManager(
                     }
                 } else {
                     if (prevUid != null && prevUid != newUid) {
+                        sessionStore.clearCachedAuthSession()
+                        profileLinkStatus.value = ProfileLinkStatus(uid = newUid, isSyncing = true)
                         ensureLocalStateClearedForTransition(prevUid, newUid)
                     }
+                    ensurePersistenceIsolatedForUid(newUid)
                     operationFlags.value = UiOperationFlags()
                     sessionStore.setGuestModeActive(false)
                     sessionStore.setAutoSignInSuppressed(false)
@@ -610,8 +617,11 @@ class AuthenticationManager(
         return exchangeResult.fold(
             onSuccess = { account ->
                 if (previousUid != null && previousUid != account.uid) {
+                    sessionStore.clearCachedAuthSession()
+                    profileLinkStatus.value = ProfileLinkStatus(uid = account.uid, isSyncing = true)
                     ensureLocalStateClearedForTransition(previousUid, account.uid)
                 }
+                ensurePersistenceIsolatedForUid(account.uid)
                 _currentAccount.value = account
                 sessionStore.setAutoSignInSuppressed(false)
                 sessionStore.setGuestModeActive(false)
@@ -627,6 +637,39 @@ class AuthenticationManager(
         )
     }
 
+    /**
+     * Checks whether the device previously persisted Firestore cache / local preferences for a
+     * different Firebase UID (e.g., across process death or direct account swap). If a mismatch
+     * exists, clears all local account state and Firestore persistence BEFORE opening Firestore.
+     */
+    suspend fun ensurePersistenceIsolatedForUid(targetUid: String?): Boolean = transitionMutex.withLock {
+        val cleanTarget = targetUid?.takeIf { it.isNotBlank() }
+        val storedUid = runCatching {
+            sessionStore.getLastActiveFirestoreUid()?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+        val cachedUid = runCatching {
+            sessionStore.cachedSessionFlow.first()?.uid?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+        val priorUid = storedUid ?: cachedUid
+
+        val cleared = if (priorUid != null && priorUid != cleanTarget) {
+            withContext(NonCancellable) {
+                runCatching { sessionStore.clearCachedAuthSession() }
+                runCatching { onClearLocalAccountState() }
+            }
+            profileObserveNonce.value += 1
+            true
+        } else {
+            false
+        }
+        if (storedUid != cleanTarget) {
+            withContext(NonCancellable) {
+                runCatching { sessionStore.setLastActiveFirestoreUid(cleanTarget) }
+            }
+        }
+        cleared
+    }
+
     private suspend fun ensureLocalStateClearedForTransition(
         fromUid: String,
         toUid: String?,
@@ -636,6 +679,7 @@ class AuthenticationManager(
         lastClearedTransitionKey = key
         withContext(NonCancellable) {
             runCatching { onClearLocalAccountState() }
+            runCatching { sessionStore.setLastActiveFirestoreUid(toUid) }
         }
         profileObserveNonce.value += 1
     }
@@ -674,7 +718,9 @@ class AuthenticationManager(
         return@withLock linkResult.fold(
             onSuccess = {
                 withContext(ioDispatcher) {
-                    val sessionId = runCatching { sessionStore.getOrCreateDeviceSessionId() }.getOrDefault("")
+                    val sessionId = runCatching {
+                        sessionStore.getOrCreateDeviceSessionId(account.uid)
+                    }.getOrDefault("")
                     if (sessionId.isNotBlank()) {
                         runCatching { profileGateway.registerDeviceSession(sessionId) }
                     }
@@ -788,6 +834,7 @@ class AuthenticationManager(
                 runCatching { sessionStore.setAutoSignInSuppressed(true) }
                 runCatching { sessionStore.setGuestModeActive(false) }
                 runCatching { sessionStore.clearCachedAuthSession() }
+                runCatching { sessionStore.setLastActiveFirestoreUid(null) }
                 runCatching { credentialSource.clearCredentialState(context) }
                 runCatching { authGateway.signOutFirebase() }
                 runCatching { onClearLocalAccountState() }

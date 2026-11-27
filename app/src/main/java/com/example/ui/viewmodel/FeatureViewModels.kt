@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -67,13 +68,7 @@ class ContactProfileViewModel(
         .catch { emit(null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
-    private val allDirectory: StateFlow<List<DirectoryUser>> = if (currentUserId.isBlank() || peerId.isBlank()) {
-        MutableStateFlow(emptyList())
-    } else {
-        chatRepository.observeDirectoryUsers()
-            .catch { emit(emptyList()) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-    }
+    // Peer directory profile is observed exclusively by exact peerId via peerUser below.
 
     val peerUser: StateFlow<DirectoryUser?> = if (peerId.isBlank() || currentUserId.isBlank()) {
         MutableStateFlow(null)
@@ -165,13 +160,12 @@ class ContactProfileViewModel(
         statusRepository.observeActiveStatuses(currentUserId).catch { emit(emptyList()) },
         currentUserProfile,
         acceptedContacts,
-        allDirectory,
         peerUser,
-    ) { items, profile, accepted, contacts, directPeer ->
+    ) { items, profile, accepted, directPeer ->
         val blockedIds = profile?.blockedUserIds?.toSet() ?: emptySet()
         if (peerId in blockedIds) return@combine null
         val contactIds = accepted.map { it.uid }.toSet() + (profile?.savedContactIds ?: emptyList())
-        val peerDir = directPeer ?: contacts.firstOrNull { it.uid == peerId }
+        val peerDir = directPeer
         val peerItems = items.filter {
             it.authorId == peerId && it.isVisibleTo(currentUserId, contactIds)
         }
@@ -364,10 +358,6 @@ class BookmarksAndNotificationsViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    private val directoryMap = chatRepository.observeDirectoryUsers()
-        .map { list -> list.associateBy { it.uid } }
-        .catch { emit(emptyMap()) }
-
     private val acceptedContactsFlow = authRepository.observeContacts(currentUserId).catch { emit(emptyList()) }
     private val incomingRequestsFlow = authRepository.observeIncomingContactRequests(currentUserId).catch { emit(emptyList()) }
 
@@ -380,6 +370,29 @@ class BookmarksAndNotificationsViewModel(
     ) { chats, calls, statuses, stored, profile ->
         NotificationInputs(chats, calls, statuses, stored, profile)
     }
+
+    private val knownNotificationPeerUidsFlow = combine(
+        baseNotificationsFlow,
+        acceptedContactsFlow,
+        incomingRequestsFlow,
+    ) { inputs, accepted, incoming ->
+        buildSet {
+            accepted.forEach { if (it.uid.isNotBlank() && it.uid != currentUserId) add(it.uid) }
+            incoming.forEach { if (it.fromUid.isNotBlank() && it.fromUid != currentUserId) add(it.fromUid) }
+            inputs.chats.forEach { chat ->
+                chat.peerId(currentUserId)?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }
+            inputs.calls.forEach { call ->
+                call.participantIds.forEach { if (it.isNotBlank() && it != currentUserId) add(it) }
+            }
+            inputs.statuses.forEach { if (it.authorId.isNotBlank() && it.authorId != currentUserId) add(it.authorId) }
+            inputs.stored.forEach { if (it.peerId.isNotBlank() && it.peerId != currentUserId) add(it.peerId) }
+        }
+    }.distinctUntilChanged()
+
+    private val directoryMap = chatRepository
+        .observeDirectoryUsersByIds(knownNotificationPeerUidsFlow, currentUserId)
+        .catch { emit(emptyMap()) }
 
     val notificationsState: StateFlow<UiState<List<AppNotification>>> = combine(
         baseNotificationsFlow,
