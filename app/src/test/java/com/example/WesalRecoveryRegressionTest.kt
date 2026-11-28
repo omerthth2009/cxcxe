@@ -3,10 +3,11 @@ package com.example
 import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
@@ -47,7 +48,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -56,9 +56,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class WesalRecoveryRegressionTest {
-
-    @get:Rule
-    val composeRule = createComposeRule()
 
     private lateinit var appContext: Context
 
@@ -166,11 +163,12 @@ class WesalRecoveryRegressionTest {
         collectJob.cancel()
     }
 
+    @OptIn(ExperimentalTestApi::class)
     @Test
-    fun `userProfileContent renders retry button on Error and Success null states`() {
+    fun `userProfileContent renders retry button on Error and Success null states`() = runComposeUiTest {
         var retryClicks = 0
 
-        composeRule.setContent {
+        setContent {
             WesalTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     UserProfileContent(
@@ -184,16 +182,17 @@ class WesalRecoveryRegressionTest {
             }
         }
 
-        composeRule.onNodeWithTag("user_profile_retry_button").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
+        onNodeWithTag("user_profile_retry_button").assertIsDisplayed().performClick()
+        waitForIdle()
         assertEquals(1, retryClicks)
     }
 
+    @OptIn(ExperimentalTestApi::class)
     @Test
-    fun `userProfileContent renders retry button when profile is null`() {
+    fun `userProfileContent renders retry button when profile is null`() = runComposeUiTest {
         var retryClicks = 0
 
-        composeRule.setContent {
+        setContent {
             WesalTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     UserProfileContent(
@@ -207,8 +206,8 @@ class WesalRecoveryRegressionTest {
             }
         }
 
-        composeRule.onNodeWithTag("user_profile_retry_button").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
+        onNodeWithTag("user_profile_retry_button").assertIsDisplayed().performClick()
+        waitForIdle()
         assertEquals(1, retryClicks)
     }
 

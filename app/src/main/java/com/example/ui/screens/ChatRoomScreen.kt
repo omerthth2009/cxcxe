@@ -176,10 +176,15 @@ import com.example.ui.components.PinnedMessageGlassBar
 import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.UnreadMessagesDivider
 import com.example.ui.components.WesalConversationHeader
+import com.example.ui.components.WesalLottieLoadingIndicator
+import com.example.ui.components.WesalLottieStatusPill
 import com.example.ui.components.WesalOverflowMenuButton
+import com.example.ui.components.WesalRiveConnectivityIndicator
+import com.example.ui.components.WesalSkyProvider
 import com.example.ui.components.ZoomableFullscreenImageDialog
 import com.example.ui.components.formatDateSeparator
 import com.example.ui.components.formatLastSeen
+import com.example.ui.components.wesalSkySource
 import com.example.ui.theme.AppAccentPalette
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WallpaperPreset
@@ -328,6 +333,25 @@ fun ChatRoomScreen(
     var ephemeralNextMedia by remember { mutableStateOf(false) }
     var reminderTargetMessage by remember { mutableStateOf<Message?>(null) }
     var showSmartToolsSheet by remember { mutableStateOf(false) }
+    var lottieSuccessMessage by remember { mutableStateOf<String?>(null) }
+    var wasSendingMedia by remember { mutableStateOf(false) }
+    var sentFeedbackNonce by remember { mutableStateOf(0) }
+
+    LaunchedEffect(isSendingMedia) {
+        if (isSendingMedia) {
+            wasSendingMedia = true
+        } else if (wasSendingMedia) {
+            wasSendingMedia = false
+            lottieSuccessMessage = "تم إرسال الوسائط بنجاح"
+        }
+    }
+
+    LaunchedEffect(lottieSuccessMessage) {
+        if (lottieSuccessMessage != null) {
+            delay(1700L)
+            lottieSuccessMessage = null
+        }
+    }
 
     val listState = rememberLazyListState()
     val selectionMode = selectedMessageIds.isNotEmpty()
@@ -671,7 +695,8 @@ fun ChatRoomScreen(
         fontScale = fontScale,
     ) {
         val themedGlass = LocalWesalColors.current
-        Scaffold(
+        WesalSkyProvider(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = Color.Transparent,
@@ -1098,7 +1123,10 @@ fun ChatRoomScreen(
                 .navigationBarsPadding(),
             contentAlignment = Alignment.TopCenter,
         ) {
-            ChatAuroraWallpaper(preset = effectiveWallpaper)
+            ChatAuroraWallpaper(
+                preset = effectiveWallpaper,
+                modifier = Modifier.wesalSkySource(),
+            )
 
             Column(
                 modifier = Modifier
@@ -1106,14 +1134,37 @@ fun ChatRoomScreen(
                     .fillMaxSize()
                     .padding(top = innerPadding.calculateTopPadding()),
             ) {
-                if (isSendingMedia) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                AnimatedVisibility(visible = isPreparingMedia || isSendingMedia) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        WesalLottieStatusPill(
+                            label = if (isPreparingMedia) "جارٍ تجهيز الوسائط…" else "جارٍ إرسال الوسائط…",
+                            isSuccess = false,
+                            modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+                        )
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
                 }
 
                 Box(modifier = Modifier.weight(1f)) {
                     when (val state = messagesState) {
                         is UiState.Loading -> {
-                            GlassSkeletonList(count = 6, modifier = Modifier.align(Alignment.TopCenter))
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                WesalLottieStatusPill(
+                                    label = "جارٍ تحميل الرسائل…",
+                                    isSuccess = false,
+                                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                                )
+                                GlassSkeletonList(
+                                    count = 6,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                         is UiState.Error -> {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1137,9 +1188,11 @@ fun ChatRoomScreen(
                             } else {
                                 LazyColumn(
                                     state = listState,
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .wesalSkySource(),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     if (hasOlderMessages && !showInChatSearch) {
                                         item(key = "load_older_messages") {
@@ -1161,7 +1214,7 @@ fun ChatRoomScreen(
                                                             verticalAlignment = Alignment.CenterVertically,
                                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                         ) {
-                                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                                            WesalLottieLoadingIndicator(size = 20.dp)
                                                             Text(
                                                                 text = "جارٍ تحميل رسائل أقدم…",
                                                                 style = MaterialTheme.typography.labelLarge,
@@ -1184,6 +1237,17 @@ fun ChatRoomScreen(
                                     }
                                     itemsIndexed(displayedMessages, key = { _, msg -> msg.id }) { index, message ->
                                         val prev = displayedMessages.getOrNull(index - 1)
+                                        val next = displayedMessages.getOrNull(index + 1)
+                                        val showDateHeader = prev == null || !isSameDay(prev, message)
+                                        val hasUnreadDivider = firstUnreadId == message.id && !showInChatSearch && displayedMessages.drop(index).any {
+                                            it.senderId != viewModel.currentUserId && viewModel.currentUserId !in it.readBy
+                                        }
+                                        val nextStartsNewDay = next == null || !isSameDay(message, next)
+                                        val nextHasUnreadDivider = next != null && firstUnreadId == next.id && !showInChatSearch
+                                        val isFirstInCluster = prev == null || showDateHeader || hasUnreadDivider ||
+                                            prev.senderId != message.senderId || prev.resolvedType() == MessageType.SYSTEM
+                                        val isLastInCluster = next == null || nextStartsNewDay || nextHasUnreadDivider ||
+                                            next.senderId != message.senderId || next.resolvedType() == MessageType.SYSTEM
                                         Column(
                                             modifier = Modifier.animateItem(
                                                 fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
@@ -1194,7 +1258,6 @@ fun ChatRoomScreen(
                                                 fadeOutSpec = tween(140),
                                             ),
                                         ) {
-                                            val showDateHeader = prev == null || !isSameDay(prev, message)
                                             if (showDateHeader) {
                                                 GlassDateSeparator(label = formatDateSeparator(message.createdAt))
                                             }
@@ -1217,6 +1280,8 @@ fun ChatRoomScreen(
                                             playbackState = playbackState,
                                             isChannelChat = isChannel,
                                             isAdminUser = isAdminUser,
+                                            isFirstInCluster = isFirstInCluster,
+                                            isLastInCluster = isLastInCluster,
                                             onToggleAudio = {
                                                 val b64 = message.mediaBase64.orEmpty()
                                                 if (!message.mediaUrl.isNullOrBlank() || !message.storagePath.isNullOrBlank() || b64.isNotBlank()) {
@@ -1346,8 +1411,11 @@ fun ChatRoomScreen(
 
                     androidx.compose.animation.AnimatedVisibility(
                         visible = listState.isScrollInProgress && floatingDateLabel.isNotBlank(),
-                        enter = fadeIn(),
-                        exit = fadeOut(),
+                        enter = androidx.compose.animation.slideInVertically(
+                            animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+                            initialOffsetY = { -it / 2 },
+                        ) + fadeIn(tween(150)),
+                        exit = fadeOut(tween(140)),
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = 10.dp),
@@ -1357,8 +1425,11 @@ fun ChatRoomScreen(
 
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showScrollToBottom,
-                        enter = scaleIn() + fadeIn(),
-                        exit = scaleOut() + fadeOut(),
+                        enter = scaleIn(
+                            initialScale = 0.78f,
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+                        ) + fadeIn(tween(150)),
+                        exit = scaleOut(targetScale = 0.8f, animationSpec = tween(120)) + fadeOut(tween(120)),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(14.dp),
@@ -1366,7 +1437,7 @@ fun ChatRoomScreen(
                         FrostedGlassSurface(
                             shape = CircleShape,
                             containerColor = glass.glassHigh,
-                            elevation = 0.dp,
+                            elevation = 6.dp,
                             onClick = {
                                 scope.launch {
                                     if (displayedMessages.isNotEmpty()) {
@@ -1385,6 +1456,23 @@ fun ChatRoomScreen(
                                 )
                             }
                         }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = lottieSuccessMessage != null,
+                        enter = scaleIn(
+                            initialScale = 0.85f,
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+                        ) + fadeIn(tween(150)),
+                        exit = scaleOut(targetScale = 0.85f, animationSpec = tween(140)) + fadeOut(tween(140)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 14.dp),
+                    ) {
+                        WesalLottieStatusPill(
+                            label = lottieSuccessMessage.orEmpty(),
+                            isSuccess = true,
+                        )
                     }
                 }
 
@@ -1675,7 +1763,9 @@ fun ChatRoomScreen(
                                         if (toSend.isNotBlank()) {
                                             inputText = ""
                                             viewModel.sendText(toSend) { success ->
-                                                if (!success && inputText.isEmpty()) {
+                                                if (success) {
+                                                    sentFeedbackNonce++
+                                                } else if (inputText.isEmpty()) {
                                                     inputText = toSend
                                                 }
                                             }
@@ -1702,6 +1792,8 @@ fun ChatRoomScreen(
                             isSpeechSupported = isSpeechSupported,
                             isDictating = isDictating,
                             hasAttachments = stagedAttachments.isNotEmpty(),
+                            isSending = isSendingMedia,
+                            sentSuccessNonce = sentFeedbackNonce,
                             onToggleDictation = {
                                 val granted = ContextCompat.checkSelfPermission(
                                     context,
@@ -2558,6 +2650,7 @@ fun ChatRoomScreen(
         }
     }
     }
+    }
 }
 
 @Composable
@@ -2653,11 +2746,10 @@ private fun ChatConnectivityStatusBanner(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(
-                imageVector = if (!isOnline) Icons.Rounded.CloudOff else Icons.Rounded.Sync,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(17.dp),
+            WesalRiveConnectivityIndicator(
+                isOnline = isOnline,
+                isSyncing = pendingCount > 0,
+                size = 24.dp,
             )
             Text(
                 text = label,

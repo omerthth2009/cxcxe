@@ -37,6 +37,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.airbnb.lottie.LottieCompositionFactory
 import com.example.data.backup.BackupPayloadCodec
 import com.example.data.media.PlaybackState
 import com.example.data.model.AppNotification
@@ -76,6 +77,10 @@ import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.WesalActionIconButton
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalConversationHeader
+import com.example.ui.components.WesalLottieChatLoadingBadge
+import com.example.ui.components.WesalLottieLoadingIndicator
+import com.example.ui.components.WesalLottieStatusPill
+import com.example.ui.components.WesalLottieSuccessBadge
 import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.WesalSubScreenTopBar
@@ -1244,6 +1249,38 @@ class WesalUiRobolectricTest {
         messagesState = UiState.Error("فشل الاتصال بـ Firestore")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_screen_error").assertIsDisplayed()
+    }
+
+    @Test
+    fun `lottie raw compositions parse cleanly and status pills render without errors`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        listOf(
+            R.raw.lottie_wesal_loading,
+            R.raw.lottie_wesal_success,
+            R.raw.lottie_wesal_chat_loading,
+        ).forEach { resId ->
+            val result = LottieCompositionFactory.fromRawResSync(context, resId)
+            assertNull("Unexpected Lottie parse error for $resId", result.exception)
+            assertTrue("Lottie composition should parse for $resId", result.value != null)
+        }
+
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    androidx.compose.foundation.layout.Column {
+                        WesalLottieLoadingIndicator()
+                        WesalLottieSuccessBadge()
+                        WesalLottieChatLoadingBadge()
+                        WesalLottieStatusPill(label = "جارٍ تحميل المحادثة…", isSuccess = false)
+                        WesalLottieStatusPill(label = "تم إرسال الرسالة", isSuccess = true)
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("جارٍ تحميل المحادثة…").assertIsDisplayed()
+        composeRule.onNodeWithText("تم إرسال الرسالة").assertIsDisplayed()
     }
 }
 

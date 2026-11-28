@@ -65,6 +65,7 @@ import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.UsernameSetupScreen
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.WesalLottieLoadingIndicator
 import com.example.ui.screens.GuestAppShell
 import com.example.ui.screens.MainAppNavHost
 import com.example.ui.theme.AppAccentPalette
@@ -279,7 +280,7 @@ private fun AppAuthGate(
         AuthSessionState.Initializing -> {
             AuroraGlassBackground {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(modifier = Modifier.size(36.dp))
+                    WesalLottieLoadingIndicator(size = 84.dp)
                 }
             }
         }
@@ -344,7 +345,7 @@ private fun AppAuthGate(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(38.dp))
+                                    WesalLottieLoadingIndicator(size = 80.dp)
                                     Text(
                                         text = "جارٍ تجهيز حسابك على وصال…",
                                         style = MaterialTheme.typography.titleMedium,
@@ -362,7 +363,7 @@ private fun AppAuthGate(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(38.dp))
+                                    WesalLottieLoadingIndicator(size = 80.dp)
                                     Text(
                                         text = "جارٍ تجهيز حسابك على وصال…",
                                         style = MaterialTheme.typography.titleMedium,
@@ -415,7 +416,7 @@ private fun AppAuthGate(
                     effectiveProfile == null -> {
                         AuroraGlassBackground {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(modifier = Modifier.size(36.dp))
+                                WesalLottieLoadingIndicator(size = 80.dp)
                             }
                         }
                     }

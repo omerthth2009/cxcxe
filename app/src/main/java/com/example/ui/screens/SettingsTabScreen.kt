@@ -128,6 +128,8 @@ import com.example.ui.components.FullscreenAvatarViewerDialog
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSectionTopBar
+import com.example.ui.components.wesalInteractiveTilt
+import com.example.ui.components.wesalSkySource
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.SemanticWarning
 import com.example.ui.theme.WesalDimens
@@ -204,6 +206,7 @@ fun SettingsTabScreen(
             modifier = Modifier
                 .widthIn(max = WesalDimens.MaxContentWidth)
                 .fillMaxSize()
+                .wesalSkySource()
                 .verticalScroll(rememberScrollState())
                 .padding(
                     start = 16.dp,
@@ -217,7 +220,10 @@ fun SettingsTabScreen(
         FrostedGlassSurface(
             shape = RoundedCornerShape(WesalDimens.RadiusLg),
             containerColor = glass.glassHigh,
-            modifier = Modifier.fillMaxWidth(),
+            elevation = 5.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .wesalInteractiveTilt(maxTiltDegrees = 3.5f, pressScale = 0.992f),
         ) {
             val heroBadge = remember(user?.profileBadge) { ProfileBadgePreset.fromRaw(user?.profileBadge) }
             val heroFrame = remember(user?.avatarFrame) { AvatarFramePreset.fromRaw(user?.avatarFrame) }

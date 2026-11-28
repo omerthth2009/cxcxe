@@ -7,9 +7,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -140,9 +143,11 @@ fun PollMessageContent(
                 label = "pollPct$idx",
             )
             val isSelected = idx in myChoices
+            val optionInteraction = remember(idx) { MutableInteractionSource() }
 
             Surface(
                 shape = RoundedCornerShape(14.dp),
+                shadowElevation = if (isSelected) 2.dp else 0.dp,
                 color = if (isMine) Color.White.copy(alpha = if (isSelected) 0.24f else 0.12f)
                 else glass.glassHigh.copy(alpha = if (isSelected) 0.96f else 0.72f),
                 border = BorderStroke(
@@ -156,8 +161,13 @@ fun PollMessageContent(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .wesalPressScale(optionInteraction, pressedScale = 0.978f)
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable(enabled = !message.pollClosed) { onVote(idx) },
+                    .clickable(
+                        enabled = !message.pollClosed,
+                        interactionSource = optionInteraction,
+                        indication = LocalIndication.current,
+                    ) { onVote(idx) },
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     if (hasVoted && animatedPct > 0f) {
@@ -250,14 +260,20 @@ fun VideoMessageContent(
     val textColor = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface
     val ratio = message.resolvedAspectRatio(defaultRatio = 16f / 10f)
 
+    val thumbInteraction = remember(message.id) { MutableInteractionSource() }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .wesalPressScale(thumbInteraction, pressedScale = 0.978f)
                 .aspectRatio(ratio)
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color(0xFF131720))
-                .clickable(onClick = onPlayClick),
+                .clickable(
+                    interactionSource = thumbInteraction,
+                    indication = LocalIndication.current,
+                    onClick = onPlayClick,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             when {
@@ -317,16 +333,21 @@ fun VideoMessageContent(
             Box(
                 modifier = Modifier
                     .size(58.dp)
+                    .shadow(6.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.45f))
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.36f))
-                    .border(1.2.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                    .background(Color.Black.copy(alpha = 0.38f))
+                    .border(1.2.dp, Color.White.copy(alpha = 0.52f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.94f)),
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(Color.White, Color.White.copy(alpha = 0.88f))
+                            )
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(

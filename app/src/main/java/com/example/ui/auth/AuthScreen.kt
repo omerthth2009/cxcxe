@@ -54,6 +54,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -73,6 +75,11 @@ import com.example.data.auth.GoogleSignInOutcome
 import com.example.data.model.CachedAuthSession
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.FrostedGlassSurface
+import com.example.ui.components.WesalCrystalScene3D
+import com.example.ui.components.WesalLottieLoadingIndicator
+import com.example.ui.components.WesalLottieSuccessBadge
+import com.example.ui.components.wesalInteractiveTilt
+import com.example.ui.components.wesalMirageLiquidMetal
 import com.example.ui.theme.LocalWesalColors
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -82,6 +89,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -188,6 +196,7 @@ fun AuthScreen(
     val credentialManagerLazy = remember(context) { lazy { CredentialManager.create(context) } }
     var isLoading by remember { mutableStateOf(false) }
     var isAutoChecking by remember { mutableStateOf(allowAutoSignIn) }
+    var showSignInSuccess by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(allowAutoSignIn, cachedSessionHint?.uid, authManager) {
@@ -249,23 +258,30 @@ fun AuthScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(84.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(glass.glassHigh)
+                            .size(104.dp)
+                            .wesalInteractiveTilt(maxTiltDegrees = 6f, pressScale = 0.96f)
+                            .shadow(
+                                elevation = 12.dp,
+                                shape = CircleShape,
+                                clip = false,
+                                ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                            )
+                            .clip(CircleShape)
+                            .wesalMirageLiquidMetal()
+                            .background(glass.glassHigh.copy(alpha = 0.78f))
                             .border(
-                                0.8.dp,
-                                glass.glassBorderSubtle,
-                                RoundedCornerShape(20.dp),
+                                1.2.dp,
+                                Brush.verticalGradient(
+                                    listOf(glass.glassBorderHighlight, glass.glassBorderBottom)
+                                ),
+                                CircleShape,
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_wesal_brand),
-                            contentDescription = stringResource(id = R.string.app_name),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(68.dp)
-                                .clip(RoundedCornerShape(16.dp)),
+                        WesalCrystalScene3D(
+                            interactiveOrbit = true,
+                            modifier = Modifier.size(96.dp),
                         )
                     }
 
@@ -321,9 +337,9 @@ fun AuthScreen(
 
                 // Elevated Sign-In Surface
                 FrostedGlassSurface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     containerColor = glass.glassHigh,
-                    elevation = 0.dp,
+                    elevation = 8.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -390,7 +406,7 @@ fun AuthScreen(
                             }
                         }
 
-                        AnimatedVisibility(visible = isAutoChecking && !isLoading) {
+                        AnimatedVisibility(visible = isAutoChecking && !isLoading && !showSignInSuccess) {
                             Surface(
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
                                 shape = RoundedCornerShape(14.dp),
@@ -403,15 +419,40 @@ fun AuthScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                    )
+                                    WesalLottieLoadingIndicator(size = 24.dp)
                                     Text(
                                         text = "جارٍ التحقق من جلسة Google المحفوظة…",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(visible = showSignInSuccess) {
+                            Surface(
+                                color = glass.onlinePulse.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(0.8.dp, glass.onlinePulse.copy(alpha = 0.36f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("auth_success_banner"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    WesalLottieSuccessBadge(
+                                        size = 34.dp,
+                                        accentColor = glass.onlinePulse,
+                                    )
+                                    Text(
+                                        text = "تم تسجيل الدخول بنجاح • مرحباً بك في وصال",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = glass.onlinePulse,
+                                        fontWeight = FontWeight.Bold,
                                     )
                                 }
                             }
@@ -441,6 +482,8 @@ fun AuthScreen(
                                         when (val outcome = authManager.signInWithGoogle(context)) {
                                             is GoogleSignInOutcome.Success -> {
                                                 isLoading = false
+                                                showSignInSuccess = true
+                                                delay(680L)
                                                 onAuthSuccess()
                                             }
                                             GoogleSignInOutcome.Cancelled -> {
@@ -462,7 +505,11 @@ fun AuthScreen(
                                         credentialManager = credentialManagerLazy.value,
                                         onAuthSuccess = {
                                             isLoading = false
-                                            onAuthSuccess()
+                                            showSignInSuccess = true
+                                            scope.launch {
+                                                delay(680L)
+                                                onAuthSuccess()
+                                            }
                                         },
                                         onAuthError = { msg ->
                                             isLoading = false
@@ -475,7 +522,7 @@ fun AuthScreen(
                                     )
                                 }
                             },
-                            enabled = !isLoading,
+                            enabled = !isLoading && !showSignInSuccess,
                             shape = RoundedCornerShape(16.dp),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -488,15 +535,26 @@ fun AuthScreen(
                                 .testTag("google_sign_in_button"),
                         ) {
                             if (isLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 2.4.dp,
+                                WesalLottieLoadingIndicator(
+                                    size = 26.dp,
+                                    primaryColor = MaterialTheme.colorScheme.onPrimary,
+                                    secondaryColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f),
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
                                     text = stringResource(id = R.string.signing_in),
                                     style = MaterialTheme.typography.labelLarge,
+                                )
+                            } else if (showSignInSuccess) {
+                                WesalLottieSuccessBadge(
+                                    size = 26.dp,
+                                    accentColor = glass.onlinePulse,
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "تم التحقق",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
                                 )
                             } else {
                                 Surface(

@@ -11,6 +11,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -20,6 +21,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +57,7 @@ import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -84,6 +87,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -131,6 +135,9 @@ import com.example.ui.components.DockTabItem
 import com.example.ui.components.FloatingGlassBottomDock
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.MiniVoicePlayerBanner
+import com.example.ui.components.WesalSkyProvider
+import com.example.ui.components.wesalPressScale
+import com.example.ui.components.wesalSkySource
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.viewmodel.ActiveCallViewModel
 import com.example.ui.viewmodel.BookmarksAndNotificationsViewModel
@@ -1142,9 +1149,10 @@ private fun HomeTabsShell(
         }
     }
 
-    AuroraGlassBackground {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useRail = maxWidth >= 600.dp
+    WesalSkyProvider(modifier = Modifier.fillMaxSize()) {
+        AuroraGlassBackground(modifier = Modifier.wesalSkySource()) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useRail = maxWidth >= 600.dp
 
             Row(modifier = Modifier.fillMaxSize()) {
                 if (useRail) {
@@ -1156,6 +1164,11 @@ private fun HomeTabsShell(
                             Spacer(modifier = Modifier.weight(0.1f))
                             tabs.forEachIndexed { index, tab ->
                                 val selected = selectedTabIndex == index
+                                val railIconScale by animateFloatAsState(
+                                    targetValue = if (selected) 1.12f else 1f,
+                                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
+                                    label = "railIconScale",
+                                )
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = {
@@ -1166,7 +1179,12 @@ private fun HomeTabsShell(
                                         Icon(
                                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                             contentDescription = stringResource(id = tab.titleRes),
-                                            modifier = Modifier.size(24.dp),
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .graphicsLayer {
+                                                    scaleX = railIconScale
+                                                    scaleY = railIconScale
+                                                },
                                         )
                                     },
                                     label = { Text(stringResource(id = tab.titleRes)) },
@@ -1236,13 +1254,22 @@ private fun HomeTabsShell(
                             label = "shellFab",
                         ) { tab ->
                             val fabShape = RoundedCornerShape(16.dp)
+                            val fabInteraction = remember(tab) { MutableInteractionSource() }
+                            val fabElevation = FloatingActionButtonDefaults.elevation(
+                                defaultElevation = 6.dp,
+                                pressedElevation = 2.dp,
+                            )
                             when (tab) {
                                 0 -> FloatingActionButton(
                                     onClick = onOpenContacts,
+                                    interactionSource = fabInteraction,
+                                    elevation = fabElevation,
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
                                     shape = fabShape,
-                                    modifier = Modifier.testTag("new_chat_fab"),
+                                    modifier = Modifier
+                                        .wesalPressScale(fabInteraction, pressedScale = 0.92f)
+                                        .testTag("new_chat_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AddComment,
@@ -1253,10 +1280,14 @@ private fun HomeTabsShell(
 
                                 1 -> FloatingActionButton(
                                     onClick = { photoStatusTrigger++ },
+                                    interactionSource = fabInteraction,
+                                    elevation = fabElevation,
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
                                     shape = fabShape,
-                                    modifier = Modifier.testTag("add_photo_status_fab"),
+                                    modifier = Modifier
+                                        .wesalPressScale(fabInteraction, pressedScale = 0.92f)
+                                        .testTag("add_photo_status_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Edit,
@@ -1267,10 +1298,14 @@ private fun HomeTabsShell(
 
                                 2 -> FloatingActionButton(
                                     onClick = { createCommunityTrigger++ },
+                                    interactionSource = fabInteraction,
+                                    elevation = fabElevation,
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
                                     shape = fabShape,
-                                    modifier = Modifier.testTag("new_community_fab"),
+                                    modifier = Modifier
+                                        .wesalPressScale(fabInteraction, pressedScale = 0.92f)
+                                        .testTag("new_community_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.GroupAdd,
@@ -1286,7 +1321,11 @@ private fun HomeTabsShell(
                 ) { innerPadding ->
                     val bottomPad = innerPadding.calculateBottomPadding()
 
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .wesalSkySource(),
+                    ) {
                         AnimatedContent(
                             targetState = selectedTabIndex,
                             transitionSpec = {
@@ -1421,6 +1460,7 @@ private fun HomeTabsShell(
                     }
                 }
             }
+        }
         }
     }
 }

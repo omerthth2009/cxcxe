@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,11 +31,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,6 +68,7 @@ fun AppearanceSettingsCard(
     FrostedGlassSurface(
         shape = RoundedCornerShape(WesalDimens.RadiusLg),
         containerColor = glass.glassHigh,
+        elevation = 4.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
@@ -72,11 +79,9 @@ fun AppearanceSettingsCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Palette,
-                    contentDescription = null,
+                GlassIconContainer(
+                    icon = Icons.Rounded.Palette,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(WesalDimens.IconLg),
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -90,17 +95,24 @@ fun AppearanceSettingsCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                WesalCrystalScene3D(
+                    interactiveOrbit = true,
+                    modifier = Modifier.size(44.dp),
+                )
             }
 
-            // Live Chat Preview
+            // Live Chat Preview with interactive depth & Mirage metallic rim sheen
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .wesalInteractiveTilt(maxTiltDegrees = 3.5f, pressScale = 0.992f)
                     .heightIn(min = 110.dp)
+                    .shadow(4.dp, RoundedCornerShape(WesalDimens.RadiusMd), clip = false, ambientColor = glass.glassShadow, spotColor = glass.glassShadow)
                     .clip(RoundedCornerShape(WesalDimens.RadiusMd))
+                    .wesalMirageLiquidMetal()
                     .border(
                         width = WesalDimens.HairlineWidth,
-                        color = MaterialTheme.colorScheme.outlineVariant,
+                        color = glass.glassBorderHighlight,
                         shape = RoundedCornerShape(WesalDimens.RadiusMd),
                     ),
             ) {
@@ -129,6 +141,7 @@ fun AppearanceSettingsCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.Start)
+                            .shadow(2.dp, receivedShape, clip = false, ambientColor = glass.glassShadow, spotColor = glass.glassShadow)
                             .clip(receivedShape)
                             .background(glass.receivedBubble)
                             .border(WesalDimens.HairlineWidth, glass.receivedBubbleBorder, receivedShape)
@@ -143,8 +156,14 @@ fun AppearanceSettingsCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.End)
+                            .shadow(3.dp, sentShape, clip = false, ambientColor = accentPalette.primary.copy(alpha = 0.35f), spotColor = accentPalette.primary.copy(alpha = 0.35f))
                             .clip(sentShape)
-                            .background(accentPalette.sentBubbleStart)
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(accentPalette.sentBubbleStart, accentPalette.sentBubbleEnd)
+                                )
+                            )
+                            .border(0.6.dp, Color.White.copy(alpha = 0.16f), sentShape)
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Text(
@@ -167,6 +186,11 @@ fun AppearanceSettingsCard(
             ) {
                 items(AppAccentPalette.entries) { palette ->
                     val selected = accentPalette == palette
+                    val swatchScale by animateFloatAsState(
+                        targetValue = if (selected) 1.07f else 1f,
+                        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+                        label = "accentSwatchScale",
+                    )
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -179,8 +203,18 @@ fun AppearanceSettingsCard(
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
+                                .graphicsLayer {
+                                    scaleX = swatchScale
+                                    scaleY = swatchScale
+                                }
+                                .shadow(if (selected) 4.dp else 1.dp, CircleShape, clip = false, ambientColor = palette.primary.copy(alpha = 0.35f), spotColor = palette.primary.copy(alpha = 0.35f))
                                 .clip(CircleShape)
-                                .background(palette.primary)
+                                .wesalMirageLiquidMetal(enabled = selected)
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(palette.primary, palette.tertiary)
+                                    )
+                                )
                                 .border(
                                     width = if (selected) 2.5.dp else WesalDimens.HairlineWidth,
                                     color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
@@ -291,6 +325,11 @@ fun AppearanceSettingsCard(
             ) {
                 items(WallpaperPreset.entries) { preset ->
                     val selected = wallpaperPreset == preset
+                    val swatchScale by animateFloatAsState(
+                        targetValue = if (selected) 1.06f else 1f,
+                        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+                        label = "wallpaperSwatchScale",
+                    )
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -302,8 +341,17 @@ fun AppearanceSettingsCard(
                         Box(
                             modifier = Modifier
                                 .size(52.dp)
+                                .graphicsLayer {
+                                    scaleX = swatchScale
+                                    scaleY = swatchScale
+                                }
+                                .shadow(if (selected) 3.dp else 1.dp, RoundedCornerShape(WesalDimens.RadiusMd), clip = false, ambientColor = glass.glassShadow, spotColor = glass.glassShadow)
                                 .clip(RoundedCornerShape(WesalDimens.RadiusMd))
-                                .background(preset.primaryTint)
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(preset.primaryTint, preset.secondaryTint)
+                                    )
+                                )
                                 .border(
                                     width = if (selected) 2.dp else WesalDimens.HairlineWidth,
                                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,

@@ -5,6 +5,9 @@ import android.widget.VideoView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,7 +17,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -138,6 +143,8 @@ import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatTimeShort
+import com.example.ui.components.wesalPressScale
+import com.example.ui.components.wesalSkySource
 import com.example.ui.theme.CharcoalCanvasBase
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WesalDimens
@@ -318,7 +325,8 @@ fun StatusTabScreen(
                     modifier = Modifier
                         .fillMaxHeight()
                         .widthIn(max = 720.dp)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .wesalSkySource(),
                     contentPadding = PaddingValues(
                         start = 0.dp,
                         end = 0.dp,
@@ -657,10 +665,16 @@ fun StatusTabScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontWeight = FontWeight.Bold,
                                     )
+                                    val mutedArrowRotation by animateFloatAsState(
+                                        targetValue = if (showMutedSection) 180f else 0f,
+                                        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                                        label = "mutedArrowRot",
+                                    )
                                     Icon(
-                                        imageVector = if (showMutedSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        imageVector = Icons.Rounded.ExpandMore,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.graphicsLayer { rotationZ = mutedArrowRotation },
                                     )
                                 }
                             }
@@ -1358,18 +1372,29 @@ private fun VisualStoryPreviewCard(
         } else null
     }
 
+    val cardInteraction = remember(group.authorId) { MutableInteractionSource() }
+    val borderBrush = if (group.hasUnseen) {
+        Brush.linearGradient(
+            colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+        )
+    } else {
+        Brush.linearGradient(colors = listOf(glass.glassBorderSubtle, glass.glassBorderSubtle))
+    }
+
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = glass.glassHigh,
         tonalElevation = 2.dp,
-        shadowElevation = 2.dp,
+        shadowElevation = if (group.hasUnseen) 5.dp else 2.5.dp,
+        interactionSource = cardInteraction,
         onClick = onClick,
         modifier = Modifier
             .width(136.dp)
             .height(192.dp)
+            .wesalPressScale(cardInteraction, pressedScale = 0.962f)
             .border(
-                width = if (group.hasUnseen) 1.5.dp else 0.8.dp,
-                color = if (group.hasUnseen) MaterialTheme.colorScheme.primary.copy(alpha = 0.72f) else glass.glassBorderSubtle,
+                width = if (group.hasUnseen) 1.75.dp else 0.8.dp,
+                brush = borderBrush,
                 shape = RoundedCornerShape(22.dp),
             ),
     ) {

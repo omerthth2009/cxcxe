@@ -105,6 +105,7 @@ import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.WesalActionIconButton
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalLottieLoadingIndicator
 import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.theme.LocalWesalColors
@@ -958,7 +959,7 @@ fun UsernameLookupResultPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.2.dp)
+                WesalLottieLoadingIndicator(size = 24.dp)
                 Text(
                     text = "جارٍ البحث عن @${state.normalizedQuery}…",
                     style = MaterialTheme.typography.bodySmall,

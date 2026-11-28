@@ -3,9 +3,11 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -91,6 +93,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -119,8 +122,13 @@ import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.TopBarOverflowAction
 import com.example.data.model.AvatarFramePreset
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalLottieLoadingIndicator
+import com.example.ui.components.WesalLottieStatusPill
 import com.example.ui.components.WesalProfileBadgeIcon
+import com.example.ui.components.WesalRiveConnectivityIndicator
 import com.example.ui.components.WesalSectionTopBar
+import com.example.ui.components.wesalPressScale
+import com.example.ui.components.wesalSkySource
 import com.example.ui.components.formatChatListTime
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WesalDimens
@@ -483,11 +491,10 @@ fun ChatsTabScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = if (!isOnline) Icons.Rounded.CloudOff else Icons.Rounded.Sync,
-                        contentDescription = null,
-                        tint = contentColor,
-                        modifier = Modifier.size(18.dp),
+                    WesalRiveConnectivityIndicator(
+                        isOnline = isOnline,
+                        isSyncing = pendingSyncChatCount > 0,
+                        size = 24.dp,
                     )
                     Text(
                         text = bannerText,
@@ -503,10 +510,20 @@ fun ChatsTabScreen(
 
         when (val state = chatsState) {
             is UiState.Loading -> {
-                GlassSkeletonList(
-                    count = 5,
+                Column(
                     modifier = Modifier.weight(1f),
-                )
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    WesalLottieStatusPill(
+                        label = "جارٍ مزامنة المحادثات…",
+                        isSuccess = false,
+                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
+                    )
+                    GlassSkeletonList(
+                        count = 5,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
             is UiState.Error -> {
                 Box(
@@ -606,7 +623,9 @@ fun ChatsTabScreen(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     ) {
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .wesalSkySource(),
                             contentPadding = PaddingValues(
                                 start = 0.dp,
                                 end = 0.dp,
@@ -1055,17 +1074,26 @@ private fun GlassChatRowCard(
     } else null
     val peerPresence = peerDir?.visiblePresenceStatus()
 
+    val rowInteraction = androidx.compose.runtime.remember(chat.id) { MutableInteractionSource() }
+    val primary = MaterialTheme.colorScheme.primary
     val rowBackground = when {
-        isPinned -> MaterialTheme.colorScheme.primary.copy(alpha = 0.055f)
-        unread > 0 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.03f)
-        else -> Color.Transparent
+        isPinned -> Brush.horizontalGradient(
+            colors = listOf(primary.copy(alpha = 0.08f), primary.copy(alpha = 0.02f))
+        )
+        unread > 0 -> Brush.horizontalGradient(
+            colors = listOf(primary.copy(alpha = 0.045f), Color.Transparent)
+        )
+        else -> Brush.horizontalGradient(colors = listOf(Color.Transparent, Color.Transparent))
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .wesalPressScale(rowInteraction, pressedScale = 0.986f)
             .background(rowBackground)
             .combinedClickable(
+                interactionSource = rowInteraction,
+                indication = LocalIndication.current,
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
@@ -1265,15 +1293,28 @@ private fun GlassChatRowCard(
 
                     if (unread > 0) {
                         Spacer(modifier = Modifier.width(8.dp))
+                        val badgeBrush = if (isMuted) {
+                            Brush.linearGradient(
+                                colors = listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.surfaceVariant)
+                            )
+                        } else {
+                            Brush.linearGradient(
+                                colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+                            )
+                        }
                         Box(
                             modifier = Modifier
                                 .widthIn(min = 23.dp)
                                 .height(23.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isMuted) MaterialTheme.colorScheme.surfaceVariant
-                                    else MaterialTheme.colorScheme.primary
+                                .shadow(
+                                    elevation = if (isMuted) 0.dp else 3.dp,
+                                    shape = CircleShape,
+                                    clip = false,
+                                    ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                    spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                                 )
+                                .clip(CircleShape)
+                                .background(badgeBrush)
                                 .padding(horizontal = 7.dp),
                             contentAlignment = Alignment.Center,
                         ) {

@@ -18,6 +18,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -102,6 +103,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -315,6 +317,8 @@ fun GlassMessageBubble(
     voiceTranscriptState: VoiceTranscriptUiState? = null,
     aiOptInEnabled: Boolean = false,
     onTranscribeAudio: (() -> Unit)? = null,
+    isFirstInCluster: Boolean = true,
+    isLastInCluster: Boolean = true,
 ) {
     if (message.resolvedType() == MessageType.SYSTEM) {
         GlassDateSeparator(label = message.text, modifier = modifier)
@@ -337,31 +341,80 @@ fun GlassMessageBubble(
 
     val primaryCorner = glass.bubbleStyle.primaryCornerDp.dp
     val tailCorner = glass.bubbleStyle.tailCornerDp.dp
+    val clusterPinchCorner = (glass.bubbleStyle.tailCornerDp + 2f).coerceAtMost(glass.bubbleStyle.primaryCornerDp).dp
     val shape = RoundedCornerShape(
-        topStart = if (isMine) primaryCorner else tailCorner,
-        topEnd = if (isMine) tailCorner else primaryCorner,
-        bottomStart = primaryCorner,
-        bottomEnd = primaryCorner,
+        topStart = when {
+            isMine -> primaryCorner
+            isFirstInCluster -> tailCorner
+            else -> clusterPinchCorner
+        },
+        topEnd = when {
+            !isMine -> primaryCorner
+            isFirstInCluster -> tailCorner
+            else -> clusterPinchCorner
+        },
+        bottomStart = if (!isMine && !isLastInCluster) clusterPinchCorner else primaryCorner,
+        bottomEnd = if (isMine && !isLastInCluster) clusterPinchCorner else primaryCorner,
     )
     val alignment = if (isMine) Alignment.CenterEnd else Alignment.CenterStart
     val isImportant = message.important && !message.deleted
     val goldAccent = SemanticWarning
 
+    val bubbleInteraction = remember(message.id) { MutableInteractionSource() }
+    val sentTopSheen = Color.White.copy(alpha = if (glass.isDark) 0.08f else 0.14f)
+    val recvTopSheen = Color.White.copy(alpha = if (glass.isDark) 0.045f else 0.42f)
+
     val bubbleModifier = if (isMine) {
         Modifier
+            .wesalPressScale(interactionSource = bubbleInteraction, pressedScale = 0.984f)
+            .shadow(
+                elevation = if (isImportant || isHighlighted) 5.dp else 2.5.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = glass.glassShadow,
+                spotColor = glass.glassShadow,
+            )
             .clip(shape)
-            .background(glass.sentBubbleStart)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(glass.sentBubbleStart, glass.sentBubbleEnd)
+                )
+            )
+            .drawBehind {
+                drawRect(
+                    Brush.verticalGradient(
+                        colors = listOf(sentTopSheen, Color.Transparent),
+                        endY = (size.height * 0.40f).coerceAtLeast(1f),
+                    )
+                )
+            }
             .then(
                 when {
                     isImportant -> Modifier.border(1.4.dp, goldAccent, shape)
                     isHighlighted -> Modifier.border(1.4.dp, Color.White.copy(alpha = 0.7f), shape)
-                    else -> Modifier
+                    else -> Modifier.border(0.6.dp, Color.White.copy(alpha = 0.15f), shape)
                 }
             )
     } else {
         Modifier
+            .wesalPressScale(interactionSource = bubbleInteraction, pressedScale = 0.984f)
+            .shadow(
+                elevation = if (isImportant || isHighlighted) 4.dp else 1.8.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = glass.glassShadow,
+                spotColor = glass.glassShadow,
+            )
             .clip(shape)
             .background(glass.receivedBubble)
+            .drawBehind {
+                drawRect(
+                    Brush.verticalGradient(
+                        colors = listOf(recvTopSheen, Color.Transparent),
+                        endY = (size.height * 0.36f).coerceAtLeast(1f),
+                    )
+                )
+            }
             .border(
                 width = if (isImportant || isHighlighted) 1.4.dp else 0.7.dp,
                 color = when {
@@ -385,7 +438,12 @@ fun GlassMessageBubble(
                     RoundedCornerShape(12.dp),
                 ) else Modifier
             )
-            .padding(horizontal = 4.dp, vertical = 2.dp),
+            .padding(
+                start = 4.dp,
+                end = 4.dp,
+                top = if (isFirstInCluster) 3.dp else 1.dp,
+                bottom = if (isLastInCluster) 3.dp else 1.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selectionMode) {
@@ -470,6 +528,8 @@ fun GlassMessageBubble(
                     modifier = bubbleModifier
                         .widthIn(min = if (isAudioFrame) 232.dp else 104.dp, max = 308.dp)
                         .combinedClickable(
+                            interactionSource = bubbleInteraction,
+                            indication = LocalIndication.current,
                             onClick = {
                                 if (selectionMode) {
                                     onSelectToggle()
@@ -537,7 +597,7 @@ fun GlassMessageBubble(
                             }
                         }
 
-                        if (!isMine && isGroupChat) {
+                        if (!isMine && isGroupChat && isFirstInCluster) {
                             Text(
                                 text = message.senderName,
                                 style = MaterialTheme.typography.labelMedium,
@@ -809,6 +869,11 @@ fun GlassMessageBubble(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
+                                            val playBtnScale by animateFloatAsState(
+                                                targetValue = if (isPlayingThis) 1.07f else 1f,
+                                                animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+                                                label = "audioPlayCircleScale",
+                                            )
                                             Box(
                                                 modifier = Modifier
                                                     .size(48.dp)
@@ -820,8 +885,34 @@ fun GlassMessageBubble(
                                                 Box(
                                                     modifier = Modifier
                                                         .size(36.dp)
+                                                        .graphicsLayer {
+                                                            scaleX = playBtnScale
+                                                            scaleY = playBtnScale
+                                                        }
+                                                        .shadow(
+                                                            elevation = if (isPlayingThis) 4.dp else 1.5.dp,
+                                                            shape = CircleShape,
+                                                            clip = false,
+                                                            ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                                            spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                                        )
                                                         .clip(CircleShape)
-                                                        .background(if (isMine) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primary),
+                                                        .background(
+                                                            if (isMine) {
+                                                                Brush.linearGradient(
+                                                                    colors = listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.16f))
+                                                                )
+                                                            } else {
+                                                                Brush.linearGradient(
+                                                                    colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+                                                                )
+                                                            }
+                                                        )
+                                                        .border(
+                                                            width = if (isPlayingThis) 1.dp else 0.6.dp,
+                                                            color = Color.White.copy(alpha = if (isPlayingThis) 0.45f else 0.22f),
+                                                            shape = CircleShape,
+                                                        ),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     if (isLoadingThis) {
@@ -1609,6 +1700,9 @@ fun MessageContextOverlay(
                         shape = RoundedCornerShape(30.dp),
                         containerColor = glass.glassHigh,
                         elevation = 14.dp,
+                        enableBackdropBlur = true,
+                        blurRadius = 22,
+                        modifier = Modifier.wesalLiquidGlassLens(blurRadius = 22),
                     ) {
                         Column(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -1624,8 +1718,9 @@ fun MessageContextOverlay(
                                         modifier = Modifier
                                             .size(40.dp)
                                             .clip(CircleShape)
+                                            .wesalMirageLiquidMetal(enabled = selected)
                                             .background(
-                                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
                                                 else Color.Transparent
                                             )
                                             .clickable { onReact(emoji) },
@@ -1681,6 +1776,8 @@ fun MessageContextOverlay(
                     shape = RoundedCornerShape(22.dp),
                     containerColor = glass.glassHigh,
                     elevation = 8.dp,
+                    enableBackdropBlur = true,
+                    blurRadius = 18,
                 ) {
                     Column(
                         modifier = Modifier
@@ -1719,6 +1816,8 @@ fun MessageContextOverlay(
                     shape = RoundedCornerShape(26.dp),
                     containerColor = glass.glassHigh,
                     elevation = 16.dp,
+                    enableBackdropBlur = true,
+                    blurRadius = 20,
                 ) {
                     Column(
                         modifier = Modifier
@@ -1845,8 +1944,12 @@ fun FloatingGlassComposer(
     onToggleDictation: (() -> Unit)? = null,
     hasAttachments: Boolean = false,
     showAttachButton: Boolean = true,
+    isSending: Boolean = false,
+    sentSuccessNonce: Int = 0,
 ) {
     val glass = LocalWesalColors.current
+    val nativeSafe = isWesalNativeGpuSafe()
+    val hasSky = LocalWesalSky.current != null
     val haptics = LocalHapticFeedback.current
     val hasText = text.isNotBlank()
     val canSend = hasText || hasAttachments
@@ -1871,7 +1974,11 @@ fun FloatingGlassComposer(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(glass.canvasSecondary),
+            .wesalBackdropBlur(radius = 18, enabled = nativeSafe && hasSky)
+            .background(
+                if (nativeSafe && hasSky) glass.canvasSecondary.copy(alpha = if (glass.isDark) 0.74f else 0.78f)
+                else glass.canvasSecondary
+            ),
     ) {
         HorizontalDivider(
             thickness = WesalDimens.DividerThickness,
@@ -2040,8 +2147,14 @@ fun FloatingGlassComposer(
                         scaleX = actionScale
                         scaleY = actionScale
                     }
+                    .shadow(4.dp, CircleShape, clip = false, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f), spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f))
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+                        )
+                    )
+                    .border(0.7.dp, Color.White.copy(alpha = 0.22f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 IconButton(
@@ -2054,33 +2167,41 @@ fun FloatingGlassComposer(
                         .fillMaxSize()
                         .testTag(if (canSend || isEditing) "send_message_button" else "record_voice_button"),
                 ) {
-                    AnimatedContent(
-                        targetState = canSend || isEditing,
-                        label = "MicOrSend",
-                        transitionSpec = {
-                            (scaleIn(
-                                initialScale = 0.78f,
-                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
-                            ) + fadeIn(tween(140))) togetherWith (scaleOut(
-                                targetScale = 0.8f,
-                                animationSpec = tween(110),
-                            ) + fadeOut(tween(110)))
-                        },
-                    ) { sendMode ->
-                        Icon(
-                            imageVector = when {
-                                isEditing -> Icons.Rounded.Done
-                                sendMode -> Icons.AutoMirrored.Rounded.Send
-                                else -> Icons.Rounded.Mic
-                            },
-                            contentDescription = when {
-                                isEditing -> "حفظ التعديل"
-                                sendMode -> "إرسال"
-                                else -> "تسجيل صوتي"
-                            },
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp),
+                    if (isSending) {
+                        WesalRiveSendStateIndicator(
+                            isSending = true,
+                            sentNonce = sentSuccessNonce,
+                            size = 26.dp,
                         )
+                    } else {
+                        AnimatedContent(
+                            targetState = canSend || isEditing,
+                            label = "MicOrSend",
+                            transitionSpec = {
+                                (scaleIn(
+                                    initialScale = 0.78f,
+                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+                                ) + fadeIn(tween(140))) togetherWith (scaleOut(
+                                    targetScale = 0.8f,
+                                    animationSpec = tween(110),
+                                ) + fadeOut(tween(110)))
+                            },
+                        ) { sendMode ->
+                            Icon(
+                                imageVector = when {
+                                    isEditing -> Icons.Rounded.Done
+                                    sendMode -> Icons.AutoMirrored.Rounded.Send
+                                    else -> Icons.Rounded.Mic
+                                },
+                                contentDescription = when {
+                                    isEditing -> "حفظ التعديل"
+                                    sendMode -> "إرسال"
+                                    else -> "تسجيل صوتي"
+                                },
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
             }

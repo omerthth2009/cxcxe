@@ -108,6 +108,7 @@ import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalSubScreenTopBar
+import com.example.ui.components.wesalInteractiveTilt
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WesalDimens
 import com.google.zxing.BarcodeFormat
@@ -366,8 +367,10 @@ fun QrIdentityScreen(
                     FrostedGlassSurface(
                         shape = RoundedCornerShape(WesalDimens.RadiusLg),
                         containerColor = glass.glassHigh,
-                        elevation = 0.dp,
-                        modifier = Modifier.fillMaxWidth(),
+                        elevation = 8.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .wesalInteractiveTilt(maxTiltDegrees = 5f, pressScale = 0.99f),
                     ) {
                         Column(
                             modifier = Modifier
@@ -400,7 +403,7 @@ fun QrIdentityScreen(
                                     shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                     color = Color.White,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    shadowElevation = 0.dp,
+                                    shadowElevation = 6.dp,
                                     modifier = Modifier.padding(vertical = 4.dp),
                                 ) {
                                     Image(

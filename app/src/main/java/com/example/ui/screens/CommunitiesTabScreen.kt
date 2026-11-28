@@ -74,6 +74,7 @@ import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalSectionTopBar
 import com.example.ui.components.formatChatListTime
+import com.example.ui.components.wesalSkySource
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.HomeViewModel
@@ -170,7 +171,8 @@ fun CommunitiesTabScreen(
                 modifier = Modifier
                     .fillMaxHeight()
                     .widthIn(max = 720.dp)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .wesalSkySource(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
@@ -243,7 +245,7 @@ fun CommunitiesTabScreen(
                         FrostedGlassSurface(
                             shape = RoundedCornerShape(WesalDimens.RadiusLg),
                             containerColor = glass.glassMedium,
-                            elevation = 0.dp,
+                            elevation = 2.dp,
                             onClick = { showCreateGroupSheet = true },
                         ) {
                             Row(
@@ -280,7 +282,7 @@ fun CommunitiesTabScreen(
                         FrostedGlassSurface(
                             shape = RoundedCornerShape(WesalDimens.RadiusLg),
                             containerColor = glass.glassHigh,
-                            elevation = 0.dp,
+                            elevation = 3.dp,
                         ) {
                             Column {
                                 myGroups.forEachIndexed { idx, group ->
@@ -318,7 +320,7 @@ fun CommunitiesTabScreen(
                         FrostedGlassSurface(
                             shape = RoundedCornerShape(WesalDimens.RadiusLg),
                             containerColor = glass.glassMedium,
-                            elevation = 0.dp,
+                            elevation = 2.dp,
                             onClick = { showChannelsExplorer = true },
                         ) {
                             Row(
@@ -355,7 +357,7 @@ fun CommunitiesTabScreen(
                         FrostedGlassSurface(
                             shape = RoundedCornerShape(WesalDimens.RadiusLg),
                             containerColor = glass.glassHigh,
-                            elevation = 0.dp,
+                            elevation = 3.dp,
                         ) {
                             Column {
                                 myChannels.forEachIndexed { idx, ch ->
@@ -393,7 +395,7 @@ fun CommunitiesTabScreen(
                         FrostedGlassSurface(
                             shape = RoundedCornerShape(WesalDimens.RadiusLg),
                             containerColor = glass.glassHigh,
-                            elevation = 0.dp,
+                            elevation = 3.dp,
                         ) {
                             Column {
                                 discoverChannels.forEachIndexed { idx, channel ->

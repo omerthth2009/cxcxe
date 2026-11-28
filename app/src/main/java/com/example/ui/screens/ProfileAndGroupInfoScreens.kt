@@ -152,6 +152,7 @@ import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.components.ZoomableFullscreenImageDialog
+import com.example.ui.components.wesalInteractiveTilt
 import com.example.ui.components.formatDurationMillis
 import com.example.ui.components.formatFileSize
 import com.example.ui.components.formatLastSeen
@@ -257,7 +258,10 @@ fun ContactProfileScreen(
                     FrostedGlassSurface(
                         shape = RoundedCornerShape(WesalDimens.RadiusLg),
                         containerColor = glass.glassHigh,
-                        modifier = Modifier.fillMaxWidth(),
+                        elevation = 6.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .wesalInteractiveTilt(maxTiltDegrees = 4f, pressScale = 0.992f),
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),

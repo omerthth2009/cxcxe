@@ -99,8 +99,14 @@ import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.FullscreenAvatarViewerDialog
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalCrystalScene3D
 import com.example.ui.components.WesalProfileBadgeIcon
+import com.example.ui.components.WesalRiveConnectivityIndicator
+import com.example.ui.components.WesalSkyProvider
 import com.example.ui.components.WesalSubScreenTopBar
+import com.example.ui.components.wesalInteractiveTilt
+import com.example.ui.components.wesalMirageLiquidMetal
+import com.example.ui.components.wesalSkySource
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.UserProfileSaveState
@@ -177,26 +183,28 @@ fun UserProfileContent(
     val context = LocalContext.current
 
     AuroraGlassBackground {
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            containerColor = Color.Transparent,
-            contentColor = MaterialTheme.colorScheme.onBackground,
-            topBar = {
-                WesalSubScreenTopBar(
-                    title = "الملف الشخصي",
-                    onBack = onBack,
-                )
-            },
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = innerPadding.calculateTopPadding())
-                    .navigationBarsPadding()
-                    .imePadding(),
-                contentAlignment = Alignment.TopCenter,
-            ) {
+        WesalSkyProvider(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onBackground,
+                topBar = {
+                    WesalSubScreenTopBar(
+                        title = "الملف الشخصي",
+                        onBack = onBack,
+                    )
+                },
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .wesalSkySource()
+                        .padding(top = innerPadding.calculateTopPadding())
+                        .navigationBarsPadding()
+                        .imePadding(),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
                 when (profileState) {
                     is UiState.Loading -> {
                         Box(
@@ -348,12 +356,17 @@ fun UserProfileContent(
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                // Compact Editorial Profile Identity Card (no heavy gradient banner)
+                                // Compact Editorial Profile Identity Card with SceneView 3D crest & Mirage specular edge
                                 FrostedGlassSurface(
                                     shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                     containerColor = glass.glassHigh,
+                                    elevation = 6.dp,
+                                    enableBackdropBlur = true,
+                                    blurRadius = 16,
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .wesalInteractiveTilt(maxTiltDegrees = 4f, pressScale = 0.992f)
+                                        .wesalMirageLiquidMetal()
                                         .testTag("user_profile_hero_card"),
                                 ) {
                                     val avatarSize = WesalDimens.AvatarProfile
@@ -361,27 +374,27 @@ fun UserProfileContent(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
-                                        if (heroCoverBmp != null) {
-                                            Image(
-                                                bitmap = heroCoverBmp.asImageBitmap(),
-                                                contentDescription = "غلاف الملف الشخصي",
-                                                contentScale = ContentScale.Crop,
+                                            if (heroCoverBmp != null) {
+                                                Image(
+                                                    bitmap = heroCoverBmp.asImageBitmap(),
+                                                    contentDescription = "غلاف الملف الشخصي",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(84.dp),
+                                                )
+                                            }
+
+                                            Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .height(84.dp),
-                                            )
-                                        }
-
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 16.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                        ) {
-                                            Box(
-                                                modifier = Modifier.size(avatarSize + 10.dp),
-                                                contentAlignment = Alignment.Center,
+                                                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
                                             ) {
+                                                Box(
+                                                    modifier = Modifier.size(avatarSize + 10.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
                                                 Box(
                                                     modifier = Modifier
                                                         .size(avatarSize)
@@ -457,6 +470,11 @@ fun UserProfileContent(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
+                                                WesalRiveConnectivityIndicator(
+                                                    isOnline = presenceStatusInput.showsOnlineDot,
+                                                    isSyncing = isBusy,
+                                                    size = 20.dp,
+                                                )
                                                 Text(
                                                     text = displayNameInput.ifBlank { "مستخدم وصال" },
                                                     style = MaterialTheme.typography.titleLarge,
@@ -588,6 +606,13 @@ fun UserProfileContent(
                                             }
                                         }
                                     }
+                                    WesalCrystalScene3D(
+                                        interactiveOrbit = true,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(12.dp)
+                                            .size(44.dp),
+                                    )
                                 }
 
                                 // Live Cloud Storage Upload & Firestore Save Feedback
@@ -1016,6 +1041,7 @@ fun UserProfileContent(
                     }
                 }
             }
+        }
         }
     }
 }

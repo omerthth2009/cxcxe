@@ -107,13 +107,22 @@ import com.example.ui.components.GlassDateSeparator
 import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.WesalConversationHeader
+import com.example.ui.components.WesalLottieLoadingIndicator
+import com.example.ui.components.WesalLottieStatusPill
 import com.example.ui.components.WesalProfileBadgeIcon
+import com.example.ui.components.WesalRiveConnectivityIndicator
+import com.example.ui.components.WesalRiveSendStateIndicator
+import com.example.ui.components.WesalSkyProvider
 import com.example.ui.components.formatDateSeparator
 import com.example.ui.components.formatLastSeen
 import com.example.ui.components.formatTimeShort
+import com.example.ui.components.isWesalNativeGpuSafe
+import com.example.ui.components.wesalBackdropBlur
+import com.example.ui.components.wesalSkySource
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.viewmodel.ChatSendState
 import com.example.ui.viewmodel.ChatViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -217,6 +226,23 @@ fun ChatScreenContent(
     var draftText by remember { mutableStateOf("") }
     var isSearchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var wasSending by remember { mutableStateOf(false) }
+    var showSentSuccessPill by remember { mutableStateOf(false) }
+
+    LaunchedEffect(sendState) {
+        if (sendState is ChatSendState.Sending) {
+            wasSending = true
+            showSentSuccessPill = false
+        } else if (wasSending && sendState is ChatSendState.Idle) {
+            wasSending = false
+            showSentSuccessPill = true
+            delay(1300L)
+            showSentSuccessPill = false
+        } else if (sendState is ChatSendState.Error) {
+            wasSending = false
+            showSentSuccessPill = false
+        }
+    }
 
     val chat = (chatState as? UiState.Success)?.data
     val chatType = chat?.resolvedType() ?: ChatType.DIRECT
@@ -260,12 +286,13 @@ fun ChatScreenContent(
         }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onBackground,
-        topBar = {
+    WesalSkyProvider(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            topBar = {
             WesalConversationHeader(
                 isSelectionMode = false,
                 isSearchExpanded = isSearchExpanded,
@@ -468,11 +495,10 @@ fun ChatScreenContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CloudOff,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(16.dp),
+                                WesalRiveConnectivityIndicator(
+                                    isOnline = false,
+                                    isSyncing = false,
+                                    size = 20.dp,
                                 )
                                 Text(
                                     text = "أنت غير متصل حالياً • ستُزامن الرسائل فور عودة الشبكة",
@@ -493,7 +519,7 @@ fun ChatScreenContent(
                 .navigationBarsPadding(),
             contentAlignment = Alignment.TopCenter,
         ) {
-            ChatAuroraWallpaper()
+            ChatAuroraWallpaper(modifier = Modifier.wesalSkySource())
 
             Column(
                 modifier = Modifier
@@ -504,12 +530,22 @@ fun ChatScreenContent(
                 Box(modifier = Modifier.weight(1f)) {
                     when (val state = messagesState) {
                         is UiState.Loading -> {
-                            GlassSkeletonList(
-                                count = 6,
+                            Column(
                                 modifier = Modifier
-                                    .align(Alignment.TopCenter)
+                                    .fillMaxSize()
                                     .testTag("chat_screen_loading"),
-                            )
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                WesalLottieStatusPill(
+                                    label = "جارٍ تحميل المحادثة…",
+                                    isSuccess = false,
+                                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                                )
+                                GlassSkeletonList(
+                                    count = 6,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
 
                         is UiState.Error -> {
@@ -549,15 +585,21 @@ fun ChatScreenContent(
                                     state = listState,
                                     modifier = Modifier
                                         .fillMaxSize()
+                                        .wesalSkySource()
                                         .testTag("chat_screen_messages_list"),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
                                     itemsIndexed(
                                         items = displayedMessages,
                                         key = { idx, msg -> msg.id.ifBlank { "${msg.senderId}_$idx" } },
                                     ) { index, message ->
                                         val prev = displayedMessages.getOrNull(index - 1)
+                                        val next = displayedMessages.getOrNull(index + 1)
+                                        val newDay = prev == null || !isSameMessageDay(prev, message)
+                                        val nextNewDay = next == null || !isSameMessageDay(message, next)
+                                        val isFirstInCluster = newDay || prev.senderId != message.senderId
+                                        val isLastInCluster = nextNewDay || next.senderId != message.senderId
                                         Column(
                                             modifier = Modifier.animateItem(
                                                 fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
@@ -568,7 +610,7 @@ fun ChatScreenContent(
                                                 fadeOutSpec = tween(140),
                                             ),
                                         ) {
-                                            if (prev == null || !isSameMessageDay(prev, message)) {
+                                            if (newDay) {
                                                 GlassDateSeparator(
                                                     label = formatDateSeparator(message.createdAt),
                                                     modifier = Modifier.testTag("chat_screen_date_${message.id}"),
@@ -579,6 +621,8 @@ fun ChatScreenContent(
                                                 isMine = !isChannel && message.senderId == currentUserId,
                                                 isGroupChat = isGroup,
                                                 currentUserId = currentUserId,
+                                                isFirstInCluster = isFirstInCluster,
+                                                isLastInCluster = isLastInCluster,
                                             )
                                         }
                                     }
@@ -619,6 +663,20 @@ fun ChatScreenContent(
                                 )
                             }
                         }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showSentSuccessPill,
+                        enter = scaleIn(initialScale = 0.85f) + fadeIn(),
+                        exit = scaleOut(targetScale = 0.85f) + fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 12.dp),
+                    ) {
+                        WesalLottieStatusPill(
+                            label = "تم إرسال الرسالة",
+                            isSuccess = true,
+                        )
                     }
                 }
 
@@ -737,12 +795,16 @@ fun ChatScreenContent(
                     }
                 } else {
                     val haptics = LocalHapticFeedback.current
+                    val nativeSafe = isWesalNativeGpuSafe()
                     val isSending = sendState is ChatSendState.Sending
                     val canSend = draftText.isNotBlank() && !isSending
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(glass.canvasSecondary),
+                            .wesalBackdropBlur(radius = 18, enabled = nativeSafe)
+                            .background(
+                                if (nativeSafe) glass.canvasSecondary.copy(alpha = 0.76f) else glass.canvasSecondary
+                            ),
                     ) {
                         androidx.compose.material3.HorizontalDivider(
                             thickness = 0.6.dp,
@@ -829,10 +891,10 @@ fun ChatScreenContent(
                                         .testTag("chat_screen_send_button"),
                                 ) {
                                     if (isSending) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(20.dp),
-                                            strokeWidth = 2.dp,
-                                            color = Color.White,
+                                        WesalRiveSendStateIndicator(
+                                            isSending = true,
+                                            sentNonce = 0,
+                                            size = 26.dp,
                                         )
                                     } else {
                                         Icon(
@@ -850,6 +912,7 @@ fun ChatScreenContent(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -858,13 +921,23 @@ private fun ChatScreenMessageBubble(
     isMine: Boolean,
     isGroupChat: Boolean,
     currentUserId: String,
+    isFirstInCluster: Boolean = true,
+    isLastInCluster: Boolean = true,
 ) {
     val glass = LocalWesalColors.current
     val bubbleShape = RoundedCornerShape(
-        topStart = 16.dp,
-        topEnd = 16.dp,
-        bottomStart = if (isMine) 16.dp else 4.dp,
-        bottomEnd = if (isMine) 4.dp else 16.dp,
+        topStart = if (!isMine && !isFirstInCluster) 6.dp else 16.dp,
+        topEnd = if (isMine && !isFirstInCluster) 6.dp else 16.dp,
+        bottomStart = when {
+            isMine -> 16.dp
+            isLastInCluster -> 4.dp
+            else -> 6.dp
+        },
+        bottomEnd = when {
+            !isMine -> 16.dp
+            isLastInCluster -> 4.dp
+            else -> 6.dp
+        },
     )
     val textColor = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface
     val subTextColor = if (isMine) Color.White.copy(alpha = 0.80f) else MaterialTheme.colorScheme.onSurfaceVariant
@@ -884,7 +957,9 @@ private fun ChatScreenMessageBubble(
                 .clip(bubbleShape)
                 .then(
                     if (isMine) {
-                        Modifier.background(glass.sentBubbleStart)
+                        Modifier.background(
+                            Brush.linearGradient(colors = listOf(glass.sentBubbleStart, glass.sentBubbleEnd))
+                        )
                     } else {
                         Modifier
                             .background(glass.receivedBubble)
@@ -894,7 +969,7 @@ private fun ChatScreenMessageBubble(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (!isMine && isGroupChat && message.senderName.isNotBlank()) {
+                if (!isMine && isGroupChat && isFirstInCluster && message.senderName.isNotBlank()) {
                     Text(
                         text = message.senderName,
                         style = MaterialTheme.typography.labelMedium,

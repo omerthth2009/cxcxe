@@ -65,6 +65,8 @@ import com.example.data.model.UsernameValidationResult
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalLottieLoadingIndicator
+import com.example.ui.components.WesalLottieSuccessBadge
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WesalDimens
 import kotlinx.coroutines.delay
@@ -335,10 +337,10 @@ fun UsernameSetupScreen(
                                 .testTag("username_setup_submit_button"),
                         ) {
                             if (isSaving) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.4.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
+                                WesalLottieLoadingIndicator(
+                                    size = 26.dp,
+                                    primaryColor = MaterialTheme.colorScheme.onPrimary,
+                                    secondaryColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f),
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text("جارٍ الحفظ…")
@@ -391,7 +393,7 @@ fun UsernameAvailabilityFeedback(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                WesalLottieLoadingIndicator(size = 22.dp)
                 Text(
                     text = "جارٍ التحقق من توفر @${availability.username.lowercase()}…",
                     style = MaterialTheme.typography.bodySmall,
@@ -407,11 +409,10 @@ fun UsernameAvailabilityFeedback(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = null,
-                    tint = glass.onlinePulse,
-                    modifier = Modifier.size(18.dp),
+                WesalLottieSuccessBadge(
+                    size = 24.dp,
+                    accentColor = glass.onlinePulse,
+                    triggerKey = availability.username,
                 )
                 Text(
                     text = "@${availability.username} متاح للتسجيل",
@@ -429,11 +430,10 @@ fun UsernameAvailabilityFeedback(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
+                WesalLottieSuccessBadge(
+                    size = 24.dp,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    triggerKey = availability.username,
                 )
                 Text(
                     text = "@${availability.username} هو معرّفك الحالي",

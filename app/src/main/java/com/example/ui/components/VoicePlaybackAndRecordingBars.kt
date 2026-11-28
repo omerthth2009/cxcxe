@@ -1,14 +1,23 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -29,10 +38,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,14 +68,32 @@ fun GlassRecordingBar(
     onTogglePauseResume: (() -> Unit)? = null,
 ) {
     val glass = LocalWesalColors.current
+    val nativeSafe = isWesalNativeGpuSafe()
+    val hasSky = LocalWesalSky.current != null
+    val sendInteraction = remember { MutableInteractionSource() }
+    val liveIntensity = ((amplitudes.lastOrNull() ?: 24L).toFloat() / 100f).coerceIn(0.15f, 1f)
+    val pulseTransition = rememberInfiniteTransition(label = "recDotPulse")
+    val recDotAlpha by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "recDotAlpha",
+    )
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(glass.canvasSecondary),
+            .wesalBackdropBlur(radius = 18, enabled = nativeSafe && hasSky)
+            .background(
+                if (nativeSafe && hasSky) glass.canvasSecondary.copy(alpha = 0.78f) else glass.canvasSecondary
+            ),
     ) {
         HorizontalDivider(
             thickness = WesalDimens.DividerThickness,
-            color = MaterialTheme.colorScheme.outlineVariant,
+            color = glass.glassBorderHighlight,
         )
         Row(
             modifier = Modifier
@@ -83,18 +115,41 @@ fun GlassRecordingBar(
                     modifier = Modifier.size(WesalDimens.IconLg),
                 )
             }
-            Column(horizontalAlignment = Alignment.Start) {
-                Text(
-                    text = formatDurationMillis(durationMs),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (isPaused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                    fontWeight = FontWeight.Bold,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                WesalRiveVoicePulse(
+                    isRecording = !isPaused,
+                    isPlaying = false,
+                    intensity = if (isPaused) 0.15f else liveIntensity,
+                    size = 24.dp,
                 )
-                Text(
-                    text = "/ ${formatDurationMillis(maxDurationMs)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(horizontalAlignment = Alignment.Start) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .graphicsLayer { alpha = if (isPaused) 0.35f else recDotAlpha }
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.error),
+                        )
+                        Text(
+                            text = formatDurationMillis(durationMs),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (isPaused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Text(
+                        text = "/ ${formatDurationMillis(maxDurationMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             WaveformBars(
                 amplitudes = amplitudes,
@@ -139,15 +194,26 @@ fun GlassRecordingBar(
             Box(
                 modifier = Modifier
                     .size(WesalDimens.TouchMin)
+                    .wesalPressScale(sendInteraction, pressedScale = 0.90f)
                     .testTag("send_recording_button")
-                    .clickable(onClick = onSend),
+                    .clickable(
+                        interactionSource = sendInteraction,
+                        indication = null,
+                        onClick = onSend,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
                     modifier = Modifier
                         .size(42.dp)
+                        .shadow(4.dp, CircleShape, clip = false, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+                            )
+                        )
+                        .border(0.7.dp, Color.White.copy(alpha = 0.24f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -172,14 +238,20 @@ fun GlassVoicePreviewBar(
     onSend: () -> Unit,
 ) {
     val glass = LocalWesalColors.current
+    val nativeSafe = isWesalNativeGpuSafe()
+    val hasSky = LocalWesalSky.current != null
+    val sendInteraction = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(glass.canvasSecondary),
+            .wesalBackdropBlur(radius = 18, enabled = nativeSafe && hasSky)
+            .background(
+                if (nativeSafe && hasSky) glass.canvasSecondary.copy(alpha = 0.78f) else glass.canvasSecondary
+            ),
     ) {
         HorizontalDivider(
             thickness = WesalDimens.DividerThickness,
-            color = MaterialTheme.colorScheme.outlineVariant,
+            color = glass.glassBorderHighlight,
         )
         Row(
             modifier = Modifier
@@ -224,24 +296,46 @@ fun GlassVoicePreviewBar(
                     height = 22.dp,
                     maxBarHeightDp = 20f,
                 )
-                Text(
-                    text = "معاينة • ${formatDurationMillis(recording.durationMs)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    WesalRiveVoicePulse(
+                        isRecording = false,
+                        isPlaying = isPlaying,
+                        intensity = if (isPlaying) 0.78f else 0.22f,
+                        size = 18.dp,
+                    )
+                    Text(
+                        text = "معاينة • ${formatDurationMillis(recording.durationMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             Box(
                 modifier = Modifier
                     .size(WesalDimens.TouchMin)
+                    .wesalPressScale(sendInteraction, pressedScale = 0.90f)
                     .testTag("send_voice_preview_button")
-                    .clickable(onClick = onSend),
+                    .clickable(
+                        interactionSource = sendInteraction,
+                        indication = null,
+                        onClick = onSend,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
                     modifier = Modifier
                         .size(42.dp)
+                        .shadow(4.dp, CircleShape, clip = false, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+                            )
+                        )
+                        .border(0.7.dp, Color.White.copy(alpha = 0.24f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -266,10 +360,21 @@ fun MiniVoicePlayerBanner(
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalWesalColors.current
+    val nativeSafe = isWesalNativeGpuSafe()
+    val hasSky = LocalWesalSky.current != null
+    val animProgress by animateFloatAsState(
+        targetValue = playbackState.progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 120),
+        label = "miniPlayerProgress",
+    )
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(glass.canvasSecondary)
+            .wesalLiquidGlassLens(blurRadius = 18, enabled = nativeSafe && hasSky)
+            .background(
+                if (nativeSafe && hasSky) glass.canvasSecondary.copy(alpha = 0.74f) else glass.canvasSecondary
+            )
             .then(if (onOpenChat != null) Modifier.clickable(onClick = onOpenChat) else Modifier),
     ) {
         Row(
@@ -286,11 +391,11 @@ fun MiniVoicePlayerBanner(
                     tint = MaterialTheme.colorScheme.primary,
                 )
             }
-            Icon(
-                imageVector = Icons.Rounded.GraphicEq,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp),
+            WesalRiveVoicePulse(
+                isRecording = false,
+                isPlaying = playbackState.isPlaying,
+                intensity = if (playbackState.isPlaying) 0.85f else 0.25f,
+                size = 24.dp,
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -336,9 +441,23 @@ fun MiniVoicePlayerBanner(
                 )
             }
         }
-        HorizontalDivider(
-            thickness = WesalDimens.DividerThickness,
-            color = MaterialTheme.colorScheme.outlineVariant,
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.5.dp)
+                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(animProgress)
+                    .height(2.5.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+                        )
+                    ),
+            )
+        }
     }
 }
+

@@ -1,9 +1,14 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,6 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -72,19 +79,45 @@ fun WesalHeaderContainer(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val glass = LocalWesalColors.current
-    Column(
+    val nativeSafe = isWesalNativeGpuSafe()
+    val hasSky = LocalWesalSky.current != null
+    val headerColor = if (nativeSafe && hasSky) {
+        glass.canvasSecondary.copy(alpha = if (glass.isDark) 0.72f else 0.76f)
+    } else {
+        glass.canvasSecondary.copy(alpha = if (glass.isDark) 0.96f else 0.98f)
+    }
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .background(glass.canvasSecondary)
-            .statusBarsPadding(),
+            .wesalBackdropBlur(radius = 18, enabled = nativeSafe && hasSky),
+        color = headerColor,
+        shadowElevation = 3.dp,
+        tonalElevation = 1.dp,
     ) {
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-            content()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    drawRect(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = if (glass.isDark) 0.03f else 0.55f),
+                                Color.Transparent,
+                            ),
+                            endY = 28.dp.toPx(),
+                        )
+                    )
+                }
+                .statusBarsPadding(),
+        ) {
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                content()
+            }
+            HorizontalDivider(
+                thickness = WesalDimens.DividerThickness,
+                color = glass.glassBorderHighlight,
+            )
         }
-        HorizontalDivider(
-            thickness = WesalDimens.DividerThickness,
-            color = MaterialTheme.colorScheme.outlineVariant,
-        )
     }
 }
 
@@ -101,14 +134,19 @@ fun WesalSearchField(
 ) {
     val glass = LocalWesalColors.current
     val hasQuery = query.isNotEmpty()
+    val borderColor by animateColorAsState(
+        targetValue = if (hasQuery) MaterialTheme.colorScheme.primary.copy(alpha = 0.72f) else MaterialTheme.colorScheme.outlineVariant,
+        animationSpec = tween(180),
+        label = "searchBorder",
+    )
     Row(
         modifier = modifier
             .height(40.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(glass.surfaceTierInner)
             .border(
-                width = WesalDimens.HairlineWidth,
-                color = if (hasQuery) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant,
+                width = if (hasQuery) 1.dp else WesalDimens.HairlineWidth,
+                color = borderColor,
                 shape = RoundedCornerShape(20.dp),
             )
             .padding(start = 14.dp, end = 4.dp),
@@ -257,7 +295,17 @@ fun WesalSectionTopBar(
         AnimatedContent(
             targetState = searchEnabled && isSearchExpanded,
             transitionSpec = {
-                fadeIn(tween(160)) togetherWith fadeOut(tween(120))
+                if (targetState) {
+                    (slideInHorizontally(
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                        initialOffsetX = { it / 10 },
+                    ) + fadeIn(tween(160))) togetherWith fadeOut(tween(110))
+                } else {
+                    fadeIn(tween(160)) togetherWith (slideOutHorizontally(
+                        animationSpec = tween(120),
+                        targetOffsetX = { it / 12 },
+                    ) + fadeOut(tween(110)))
+                }
             },
             label = "sectionTopBarSearchMode",
         ) { searching ->
