@@ -132,17 +132,15 @@ import com.example.data.model.MessageTranslationUiState
 import com.example.data.model.MessageType
 import com.example.data.model.VoiceTranscriptUiState
 import com.example.ui.theme.LocalWesalColors
-import com.example.ui.theme.SemanticWarning
 import com.example.ui.theme.WesalDimens
+import com.example.ui.theme.WesalMotion
+import com.example.ui.theme.WesalThemeTokens
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.rounded.BrokenImage
-import androidx.compose.ui.platform.LocalContext
-import coil.compose.SubcomposeAsyncImage
-import coil.request.ImageRequest
 import com.example.data.media.ChatMediaManager
 
 val QuickReactionEmojis = listOf("❤️", "👍", "😂", "😮", "😢", "🙏")
@@ -156,7 +154,7 @@ val ComposerEmojiPalette = listOf(
 
 @Composable
 fun GlassDateSeparator(label: String, modifier: Modifier = Modifier) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -165,13 +163,13 @@ fun GlassDateSeparator(label: String, modifier: Modifier = Modifier) {
     ) {
         Surface(
             shape = CircleShape,
-            color = glass.canvasSecondary,
-            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+            color = tokens.surfaceGrouped,
+            border = BorderStroke(WesalDimens.HairlineWidth, tokens.borderHairline),
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = tokens.inkSecondary,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
@@ -181,6 +179,7 @@ fun GlassDateSeparator(label: String, modifier: Modifier = Modifier) {
 
 @Composable
 fun UnreadMessagesDivider(count: Int, modifier: Modifier = Modifier) {
+    val tokens = WesalThemeTokens.colors
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -190,19 +189,19 @@ fun UnreadMessagesDivider(count: Int, modifier: Modifier = Modifier) {
     ) {
         HorizontalDivider(
             modifier = Modifier.weight(1f),
-            thickness = 0.75.dp,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+            thickness = WesalDimens.DividerThickness,
+            color = tokens.accentInk.copy(alpha = 0.40f),
         )
         Text(
             text = if (count == 1) "رسالة واحدة غير مقروءة" else "$count رسائل غير مقروءة",
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
+            color = tokens.accentInk,
             fontWeight = FontWeight.SemiBold,
         )
         HorizontalDivider(
             modifier = Modifier.weight(1f),
-            thickness = 0.75.dp,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+            thickness = WesalDimens.DividerThickness,
+            color = tokens.accentInk.copy(alpha = 0.40f),
         )
     }
 }
@@ -214,11 +213,11 @@ fun PinnedMessageGlassBar(
     onUnpin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(glass.canvasSecondary)
+            .background(tokens.surfaceBase)
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -231,13 +230,13 @@ fun PinnedMessageGlassBar(
                 modifier = Modifier
                     .width(2.5.dp)
                     .height(28.dp)
-                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp))
+                    .background(tokens.accentInk, RoundedCornerShape(2.dp))
             )
             Spacer(modifier = Modifier.width(10.dp))
             Icon(
                 imageVector = Icons.Rounded.PushPin,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = tokens.accentInk,
                 modifier = Modifier.size(18.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -245,13 +244,13 @@ fun PinnedMessageGlassBar(
                 Text(
                     text = "رسالة مثبتة",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = tokens.accentInk,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     text = preview,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = tokens.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -263,15 +262,12 @@ fun PinnedMessageGlassBar(
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "إلغاء التثبيت",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = tokens.inkSecondary,
                     modifier = Modifier.size(18.dp),
                 )
             }
         }
-        HorizontalDivider(
-            thickness = 0.6.dp,
-            color = MaterialTheme.colorScheme.outlineVariant,
-        )
+        WesalListDivider(startIndent = 0.dp, endIndent = 0.dp)
     }
 }
 
@@ -330,11 +326,12 @@ fun GlassMessageBubble(
         }
     }
     val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val haptic = LocalHapticFeedback.current
     var dragOffset by remember(message.id) { mutableFloatStateOf(0f) }
     val animatedOffset by animateFloatAsState(
         targetValue = dragOffset,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = WesalMotion.snappySpring(),
         label = "swipeOffset",
     )
     var triggeredSwipeHaptic by remember(message.id) { mutableStateOf(false) }
@@ -358,21 +355,21 @@ fun GlassMessageBubble(
     )
     val alignment = if (isMine) Alignment.CenterEnd else Alignment.CenterStart
     val isImportant = message.important && !message.deleted
-    val goldAccent = SemanticWarning
+    val goldAccent = tokens.statusWarning
 
     val bubbleInteraction = remember(message.id) { MutableInteractionSource() }
-    val sentTopSheen = Color.White.copy(alpha = if (glass.isDark) 0.08f else 0.14f)
-    val recvTopSheen = Color.White.copy(alpha = if (glass.isDark) 0.045f else 0.42f)
+    val sentTopSheen = tokens.onAccentSolid.copy(alpha = if (tokens.isDark) 0.08f else 0.14f)
+    val recvTopSheen = tokens.rimHighlight
 
     val bubbleModifier = if (isMine) {
         Modifier
             .wesalPressScale(interactionSource = bubbleInteraction, pressedScale = 0.984f)
             .shadow(
-                elevation = if (isImportant || isHighlighted) 5.dp else 2.5.dp,
+                elevation = if (isImportant || isHighlighted) 4.dp else 2.dp,
                 shape = shape,
                 clip = false,
-                ambientColor = glass.glassShadow,
-                spotColor = glass.glassShadow,
+                ambientColor = tokens.shadowAmbient,
+                spotColor = tokens.shadowAmbient,
             )
             .clip(shape)
             .background(
@@ -390,20 +387,20 @@ fun GlassMessageBubble(
             }
             .then(
                 when {
-                    isImportant -> Modifier.border(1.4.dp, goldAccent, shape)
-                    isHighlighted -> Modifier.border(1.4.dp, Color.White.copy(alpha = 0.7f), shape)
-                    else -> Modifier.border(0.6.dp, Color.White.copy(alpha = 0.15f), shape)
+                    isImportant -> Modifier.border(1.3.dp, goldAccent, shape)
+                    isHighlighted -> Modifier.border(1.3.dp, tokens.onAccentSolid.copy(alpha = 0.72f), shape)
+                    else -> Modifier.border(WesalDimens.HairlineWidth, tokens.onAccentSolid.copy(alpha = 0.14f), shape)
                 }
             )
     } else {
         Modifier
             .wesalPressScale(interactionSource = bubbleInteraction, pressedScale = 0.984f)
             .shadow(
-                elevation = if (isImportant || isHighlighted) 4.dp else 1.8.dp,
+                elevation = if (isImportant || isHighlighted) 3.dp else 1.5.dp,
                 shape = shape,
                 clip = false,
-                ambientColor = glass.glassShadow,
-                spotColor = glass.glassShadow,
+                ambientColor = tokens.shadowAmbient,
+                spotColor = tokens.shadowAmbient,
             )
             .clip(shape)
             .background(glass.receivedBubble)
@@ -416,26 +413,26 @@ fun GlassMessageBubble(
                 )
             }
             .border(
-                width = if (isImportant || isHighlighted) 1.4.dp else 0.7.dp,
+                width = if (isImportant || isHighlighted) 1.3.dp else WesalDimens.HairlineWidth,
                 color = when {
                     isImportant -> goldAccent
-                    isHighlighted -> MaterialTheme.colorScheme.primary
+                    isHighlighted -> tokens.accentInk
                     else -> glass.receivedBubbleBorder
                 },
                 shape = shape,
             )
     }
 
-    val textColor = if (isMine) glass.sentBubbleText else MaterialTheme.colorScheme.onSurface
-    val subTextColor = if (isMine) glass.sentBubbleSubtext else MaterialTheme.colorScheme.onSurfaceVariant
+    val textColor = if (isMine) glass.sentBubbleText else tokens.inkPrimary
+    val subTextColor = if (isMine) glass.sentBubbleSubtext else tokens.inkSecondary
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .then(
                 if (isSelected) Modifier.background(
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                    RoundedCornerShape(12.dp),
+                    tokens.accentSoft.copy(alpha = 0.45f),
+                    RoundedCornerShape(WesalDimens.RadiusSm),
                 ) else Modifier
             )
             .padding(
@@ -454,7 +451,7 @@ fun GlassMessageBubble(
                 Icon(
                     imageVector = if (isSelected) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
                     contentDescription = "تحديد",
-                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (isSelected) tokens.accentInk else tokens.inkSecondary,
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -497,13 +494,14 @@ fun GlassMessageBubble(
                             alpha = replyProgress
                         }
                         .clip(CircleShape)
-                        .background(glass.glassHigh),
+                        .background(tokens.surfaceElevated)
+                        .border(WesalDimens.HairlineWidth, tokens.borderHairline, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Reply,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = tokens.accentInk,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -601,7 +599,7 @@ fun GlassMessageBubble(
                             Text(
                                 text = message.senderName,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = tokens.accentInk,
                                 fontWeight = FontWeight.Bold,
                                 modifier = innerTextPad,
                             )
@@ -613,8 +611,8 @@ fun GlassMessageBubble(
                                 modifier = innerTextPad
                                     .fillMaxWidth()
                                     .padding(bottom = 6.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isMine) Color.White.copy(alpha = 0.14f) else glass.surfaceTierInner)
+                                    .clip(RoundedCornerShape(WesalDimens.RadiusXs))
+                                    .background(if (isMine) tokens.onAccentSolid.copy(alpha = 0.14f) else tokens.surfaceInput)
                                     .clickable(onClick = onReplyPreviewClick)
                                     .padding(horizontal = 8.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -624,7 +622,7 @@ fun GlassMessageBubble(
                                         .width(2.5.dp)
                                         .height(24.dp)
                                         .background(
-                                            if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                            if (isMine) tokens.onAccentSolid else tokens.accentInk,
                                             RoundedCornerShape(2.dp),
                                         )
                                 )
@@ -632,7 +630,7 @@ fun GlassMessageBubble(
                                 Text(
                                     text = message.replyPreview,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (isMine) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (isMine) tokens.onAccentSolid.copy(alpha = 0.92f) else tokens.inkSecondary,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -649,8 +647,8 @@ fun GlassMessageBubble(
                         } else if (isEphemeralMedia && !isMine) {
                             if (isEphemeralConsumedByMe) {
                                 Surface(
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                    shape = RoundedCornerShape(14.dp),
+                                    color = tokens.surfaceInput,
+                                    shape = RoundedCornerShape(WesalDimens.RadiusMd),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Row(
@@ -674,8 +672,8 @@ fun GlassMessageBubble(
                                 }
                             } else {
                                 Surface(
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                    shape = RoundedCornerShape(16.dp),
+                                    color = tokens.accentSoft,
+                                    shape = RoundedCornerShape(WesalDimens.RadiusMd),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Row(
@@ -687,21 +685,21 @@ fun GlassMessageBubble(
                                             modifier = Modifier
                                                 .size(38.dp)
                                                 .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primary),
+                                                .background(tokens.accentSolid),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Lock,
                                                 contentDescription = null,
-                                                tint = Color.White,
+                                                tint = tokens.onAccentSolid,
                                                 modifier = Modifier.size(20.dp),
                                             )
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "✨ وسائط للعرض لمرة واحدة",
+                                                text = "وسائط للعرض لمرة واحدة",
                                                 style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.primary,
+                                                color = tokens.accentInk,
                                                 fontWeight = FontWeight.Bold,
                                             )
                                             Text(
@@ -721,14 +719,14 @@ fun GlassMessageBubble(
                         } else {
                             if (isEphemeralMedia && isMine) {
                                 Surface(
-                                    color = Color.White.copy(alpha = 0.22f),
-                                    shape = RoundedCornerShape(10.dp),
+                                    color = tokens.onAccentSolid.copy(alpha = 0.20f),
+                                    shape = RoundedCornerShape(WesalDimens.RadiusXs),
                                     modifier = innerTextPad.padding(bottom = 6.dp),
                                 ) {
                                     Text(
-                                        text = "✨ وسائط مؤقتة (عرض لمرة واحدة)",
+                                        text = "وسائط مؤقتة (عرض لمرة واحدة)",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White,
+                                        color = tokens.onAccentSolid,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                     )
@@ -736,7 +734,6 @@ fun GlassMessageBubble(
                             }
                             when (message.resolvedType()) {
                                 MessageType.IMAGE -> {
-                                    val bubbleContext = LocalContext.current
                                         val thumbOrUrl = message.thumbnailUrl?.takeIf { it.isNotBlank() }
                                             ?: message.mediaUrl?.takeIf { it.isNotBlank() }
                                         val storageForImage = if (!message.thumbnailUrl.isNullOrBlank() && !message.thumbnailStoragePath.isNullOrBlank()) {
@@ -752,8 +749,8 @@ fun GlassMessageBubble(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .aspectRatio(ratio)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(Color(0xFF131720)),
+                                                .clip(RoundedCornerShape(WesalDimens.RadiusSm))
+                                                .background(tokens.canvasVoid),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             when {
@@ -771,7 +768,7 @@ fun GlassMessageBubble(
                                                                 contentAlignment = Alignment.Center,
                                                             ) {
                                                                 CircularProgressIndicator(
-                                                                    color = Color.White.copy(alpha = 0.78f),
+                                                                    color = tokens.onAccentSolid.copy(alpha = 0.78f),
                                                                     strokeWidth = 2.dp,
                                                                     modifier = Modifier.size(24.dp),
                                                                 )
@@ -785,7 +782,7 @@ fun GlassMessageBubble(
                                                                 Icon(
                                                                     imageVector = Icons.Rounded.BrokenImage,
                                                                     contentDescription = "تعذر تحميل الصورة",
-                                                                    tint = Color.White.copy(alpha = 0.7f),
+                                                                    tint = tokens.onAccentSolid.copy(alpha = 0.7f),
                                                                     modifier = Modifier.size(32.dp),
                                                                 )
                                                             }
@@ -804,7 +801,7 @@ fun GlassMessageBubble(
                                                 Icon(
                                                     imageVector = Icons.Rounded.BrokenImage,
                                                     contentDescription = "صورة غير متاحة",
-                                                    tint = Color.White.copy(alpha = 0.6f),
+                                                    tint = tokens.onAccentSolid.copy(alpha = 0.6f),
                                                     modifier = Modifier.size(32.dp),
                                                 )
                                             }
@@ -816,15 +813,15 @@ fun GlassMessageBubble(
                                                 .align(Alignment.BottomCenter)
                                                 .background(
                                                     Brush.verticalGradient(
-                                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.44f))
+                                                        listOf(Color.Transparent, tokens.mediaScrim.copy(alpha = 0.68f))
                                                     )
                                                 )
                                         )
                                         if ((message.fileSizeBytes ?: 0L) > 0L) {
                                             Surface(
-                                                color = Color.Black.copy(alpha = 0.64f),
-                                                shape = RoundedCornerShape(10.dp),
-                                                border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.18f)),
+                                                color = tokens.mediaScrim,
+                                                shape = RoundedCornerShape(WesalDimens.RadiusXs),
+                                                border = BorderStroke(WesalDimens.HairlineWidth, tokens.onAccentSolid.copy(alpha = 0.18f)),
                                                 modifier = Modifier
                                                     .align(Alignment.BottomStart)
                                                     .padding(8.dp),
@@ -832,7 +829,7 @@ fun GlassMessageBubble(
                                                 Text(
                                                     text = ChatMediaManager.formatReadableSize(message.fileSizeBytes ?: 0L),
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = Color.White,
+                                                    color = tokens.onAccentSolid,
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                                 )
                                             }
@@ -871,7 +868,7 @@ fun GlassMessageBubble(
                                         ) {
                                             val playBtnScale by animateFloatAsState(
                                                 targetValue = if (isPlayingThis) 1.07f else 1f,
-                                                animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+                                                animationSpec = WesalMotion.tactileSpring(),
                                                 label = "audioPlayCircleScale",
                                             )
                                             Box(
@@ -893,31 +890,31 @@ fun GlassMessageBubble(
                                                             elevation = if (isPlayingThis) 4.dp else 1.5.dp,
                                                             shape = CircleShape,
                                                             clip = false,
-                                                            ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                                                            spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                                            ambientColor = tokens.shadowAmbient,
+                                                            spotColor = tokens.shadowAmbient,
                                                         )
                                                         .clip(CircleShape)
                                                         .background(
                                                             if (isMine) {
                                                                 Brush.linearGradient(
-                                                                    colors = listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.16f))
+                                                                    colors = listOf(tokens.onAccentSolid.copy(alpha = 0.28f), tokens.onAccentSolid.copy(alpha = 0.16f))
                                                                 )
                                                             } else {
                                                                 Brush.linearGradient(
-                                                                    colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+                                                                    colors = listOf(tokens.accentSolid, tokens.accentSolid.copy(alpha = 0.85f))
                                                                 )
                                                             }
                                                         )
                                                         .border(
-                                                            width = if (isPlayingThis) 1.dp else 0.6.dp,
-                                                            color = Color.White.copy(alpha = if (isPlayingThis) 0.45f else 0.22f),
+                                                            width = if (isPlayingThis) 1.dp else WesalDimens.HairlineWidth,
+                                                            color = tokens.onAccentSolid.copy(alpha = if (isPlayingThis) 0.45f else 0.22f),
                                                             shape = CircleShape,
                                                         ),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     if (isLoadingThis) {
                                                         CircularProgressIndicator(
-                                                            color = Color.White,
+                                                            color = tokens.onAccentSolid,
                                                             strokeWidth = 2.dp,
                                                             modifier = Modifier.size(16.dp),
                                                         )
@@ -925,7 +922,7 @@ fun GlassMessageBubble(
                                                         Icon(
                                                             imageVector = if (isPlayingThis) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                                             contentDescription = if (isPlayingThis) "إيقاف مؤقت" else "تشغيل الرسالة الصوتية",
-                                                            tint = Color.White,
+                                                            tint = tokens.onAccentSolid,
                                                             modifier = Modifier.size(19.dp),
                                                         )
                                                     }
@@ -938,8 +935,8 @@ fun GlassMessageBubble(
                                                 WaveformBars(
                                                     amplitudes = message.waveform ?: emptyList(),
                                                     progress = progress,
-                                                    activeColor = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
-                                                    inactiveColor = if (isMine) Color.White.copy(alpha = 0.34f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f),
+                                                    activeColor = if (isMine) tokens.onAccentSolid else tokens.accentInk,
+                                                    inactiveColor = if (isMine) tokens.onAccentSolid.copy(alpha = 0.34f) else tokens.inkSecondary.copy(alpha = 0.30f),
                                                     isPlaying = isPlayingThis,
                                                     height = 17.dp,
                                                     maxBarHeightDp = 15f,
@@ -972,7 +969,7 @@ fun GlassMessageBubble(
                                                             modifier = Modifier
                                                                 .height(19.dp)
                                                                 .clip(RoundedCornerShape(5.dp))
-                                                                .background(if (isMine) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                                                .background(if (isMine) tokens.onAccentSolid.copy(alpha = 0.18f) else tokens.accentSoft)
                                                                 .clickable(onClick = onCycleAudioSpeed)
                                                                 .padding(horizontal = 5.dp)
                                                                 .testTag("audio_speed_button_${message.id}"),
@@ -981,7 +978,7 @@ fun GlassMessageBubble(
                                                             Text(
                                                                 text = playbackState.speedLabel(),
                                                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                                color = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                                                color = if (isMine) tokens.onAccentSolid else tokens.accentInk,
                                                                 fontWeight = FontWeight.Bold,
                                                                 maxLines = 1,
                                                                 softWrap = false,
@@ -991,7 +988,7 @@ fun GlassMessageBubble(
                                                             modifier = Modifier
                                                                 .size(20.dp)
                                                                 .clip(CircleShape)
-                                                                .background(if (isMine) Color.White.copy(alpha = 0.14f) else glass.surfaceTierInner)
+                                                                .background(if (isMine) tokens.onAccentSolid.copy(alpha = 0.14f) else tokens.surfaceInput)
                                                                 .clickable(onClick = onDownloadAudio)
                                                                 .testTag("audio_download_button_${message.id}"),
                                                             contentAlignment = Alignment.Center,
@@ -999,7 +996,7 @@ fun GlassMessageBubble(
                                                             Icon(
                                                                 imageVector = Icons.Rounded.Download,
                                                                 contentDescription = "تنزيل الرسالة الصوتية",
-                                                                tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                                                tint = if (isMine) tokens.onAccentSolid else tokens.accentInk,
                                                                 modifier = Modifier.size(13.dp),
                                                             )
                                                         }
@@ -1008,7 +1005,7 @@ fun GlassMessageBubble(
                                                                 modifier = Modifier
                                                                     .height(19.dp)
                                                                     .clip(RoundedCornerShape(5.dp))
-                                                                    .background(if (isMine) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                                                                    .background(if (isMine) tokens.onAccentSolid.copy(alpha = 0.16f) else tokens.accentSoft)
                                                                     .clickable { showTranscript = !showTranscript }
                                                                     .padding(horizontal = 5.dp),
                                                                 contentAlignment = Alignment.Center,
@@ -1016,7 +1013,7 @@ fun GlassMessageBubble(
                                                                 Text(
                                                                     text = if (showTranscript) "إخفاء" else "النص",
                                                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                                    color = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                                                    color = if (isMine) tokens.onAccentSolid else tokens.accentInk,
                                                                     fontWeight = FontWeight.SemiBold,
                                                                     maxLines = 1,
                                                                     softWrap = false,
@@ -1027,7 +1024,7 @@ fun GlassMessageBubble(
                                                                 modifier = Modifier
                                                                     .size(20.dp)
                                                                     .clip(CircleShape)
-                                                                    .background(if (isMine) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                                                    .background(if (isMine) tokens.onAccentSolid.copy(alpha = 0.18f) else tokens.accentSoft)
                                                                 .clickable(
                                                                     enabled = voiceTranscriptState?.isLoading != true,
                                                                     onClick = onTranscribeAudio,
@@ -1039,13 +1036,13 @@ fun GlassMessageBubble(
                                                                     CircularProgressIndicator(
                                                                         modifier = Modifier.size(11.dp),
                                                                         strokeWidth = 1.6.dp,
-                                                                        color = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                                                        color = if (isMine) tokens.onAccentSolid else tokens.accentInk,
                                                                     )
                                                                 } else {
                                                                     Icon(
                                                                         imageVector = Icons.Rounded.RecordVoiceOver,
                                                                         contentDescription = "تفريغ النص ذكياً",
-                                                                        tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                                                        tint = if (isMine) tokens.onAccentSolid else tokens.accentInk,
                                                                         modifier = Modifier.size(13.dp),
                                                                     )
                                                                 }
@@ -1063,7 +1060,7 @@ fun GlassMessageBubble(
                                                             Icon(
                                                                 imageVector = Icons.Rounded.Star,
                                                                 contentDescription = "رسالة مهمة",
-                                                                tint = SemanticWarning,
+                                                                tint = tokens.statusWarning,
                                                                 modifier = Modifier.size(12.dp),
                                                             )
                                                         }
@@ -1087,12 +1084,7 @@ fun GlassMessageBubble(
                                                             }
                                                             AnimatedContent(
                                                                 targetState = deliveryStage,
-                                                                transitionSpec = {
-                                                                    (scaleIn(
-                                                                        initialScale = 0.78f,
-                                                                        animationSpec = spring(dampingRatio = 0.76f, stiffness = 500f),
-                                                                    ) + fadeIn(tween(130))) togetherWith fadeOut(tween(100))
-                                                                },
+                                                                transitionSpec = { WesalMotion.fabSwapTransition },
                                                                 label = "audioDeliveryStage",
                                                             ) { stage ->
                                                                 Icon(
@@ -1123,11 +1115,11 @@ fun GlassMessageBubble(
                                         if (!playbackError.isNullOrBlank()) {
                                             Surface(
                                                 onClick = onToggleAudio,
-                                                shape = RoundedCornerShape(8.dp),
+                                                shape = RoundedCornerShape(WesalDimens.RadiusXs),
                                                 color = if (isMine) {
-                                                    Color(0xFFFEE2E2).copy(alpha = 0.22f)
+                                                    tokens.statusError.copy(alpha = 0.24f)
                                                 } else {
-                                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+                                                    tokens.statusError.copy(alpha = 0.14f)
                                                 },
                                                 modifier = Modifier.testTag("audio_retry_button_${message.id}"),
                                             ) {
@@ -1139,13 +1131,13 @@ fun GlassMessageBubble(
                                                     Icon(
                                                         imageVector = Icons.Rounded.Refresh,
                                                         contentDescription = "إعادة تحميل البصمة الصوتية",
-                                                        tint = if (isMine) Color(0xFFFEE2E2) else MaterialTheme.colorScheme.onErrorContainer,
+                                                        tint = if (isMine) tokens.onAccentSolid else tokens.statusError,
                                                         modifier = Modifier.size(14.dp),
                                                     )
                                                     Text(
                                                         text = "$playbackError • إعادة المحاولة",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = if (isMine) Color(0xFFFEE2E2) else MaterialTheme.colorScheme.onErrorContainer,
+                                                        color = if (isMine) tokens.onAccentSolid else tokens.statusError,
                                                     )
                                                 }
                                             }
@@ -1158,21 +1150,21 @@ fun GlassMessageBubble(
                                                 color = textColor,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(if (isMine) Color.White.copy(alpha = 0.12f) else glass.surfaceTierInner)
+                                                    .clip(RoundedCornerShape(WesalDimens.RadiusXs))
+                                                    .background(if (isMine) tokens.onAccentSolid.copy(alpha = 0.12f) else tokens.surfaceInput)
                                                     .padding(horizontal = 8.dp, vertical = 5.dp),
                                             )
                                         } else if (voiceTranscriptState?.error != null && canTranscribe) {
                                             Surface(
                                                 onClick = onTranscribeAudio,
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                                                shape = RoundedCornerShape(WesalDimens.RadiusXs),
+                                                color = tokens.statusError.copy(alpha = 0.14f),
                                                 modifier = Modifier.fillMaxWidth(),
                                             ) {
                                                 Text(
                                                     text = "تعذر التفريغ • إعادة المحاولة",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                                    color = tokens.statusError,
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                                 )
                                             }
@@ -1191,14 +1183,14 @@ fun GlassMessageBubble(
                                         Box(
                                             modifier = Modifier
                                                 .size(40.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(if (isMine) Color.White.copy(alpha = 0.20f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                                .clip(RoundedCornerShape(WesalDimens.RadiusSm))
+                                                .background(if (isMine) tokens.onAccentSolid.copy(alpha = 0.20f) else tokens.accentSoft),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Description,
                                                 contentDescription = null,
-                                                tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                                tint = if (isMine) tokens.onAccentSolid else tokens.accentInk,
                                                 modifier = Modifier.size(21.dp),
                                             )
                                         }
@@ -1266,13 +1258,13 @@ fun GlassMessageBubble(
                                                 modifier = Modifier
                                                     .size(34.dp)
                                                     .clip(CircleShape)
-                                                    .background(if (isMine) Color.White.copy(alpha = 0.20f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                                    .background(if (isMine) tokens.onAccentSolid.copy(alpha = 0.20f) else tokens.accentSoft),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.LocationOn,
                                                     contentDescription = null,
-                                                    tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                                    tint = if (isMine) tokens.onAccentSolid else tokens.accentInk,
                                                     modifier = Modifier.size(18.dp),
                                                 )
                                             }
@@ -1320,7 +1312,7 @@ fun GlassMessageBubble(
                                     Icon(
                                         imageVector = Icons.Rounded.Star,
                                         contentDescription = "رسالة مهمة",
-                                        tint = SemanticWarning,
+                                        tint = tokens.statusWarning,
                                         modifier = Modifier.size(14.dp),
                                     )
                                 }
@@ -1374,12 +1366,7 @@ fun GlassMessageBubble(
                                     }
                                     AnimatedContent(
                                         targetState = deliveryStage,
-                                        transitionSpec = {
-                                            (scaleIn(
-                                                initialScale = 0.78f,
-                                                animationSpec = spring(dampingRatio = 0.76f, stiffness = 500f),
-                                            ) + fadeIn(tween(130))) togetherWith fadeOut(tween(100))
-                                        },
+                                        transitionSpec = { WesalMotion.fabSwapTransition },
                                         label = "textDeliveryStage",
                                     ) { stage ->
                                         Icon(
@@ -1409,8 +1396,8 @@ fun GlassMessageBubble(
                             Spacer(modifier = Modifier.height(4.dp))
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isMine) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                                    .clip(RoundedCornerShape(WesalDimens.RadiusXs))
+                                    .background(if (isMine) tokens.onAccentSolid.copy(alpha = 0.16f) else tokens.accentSoft)
                                     .clickable(onClick = onOpenThread)
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1419,13 +1406,13 @@ fun GlassMessageBubble(
                                 Icon(
                                     imageVector = Icons.Rounded.Forum,
                                     contentDescription = null,
-                                    tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                    tint = if (isMine) tokens.onAccentSolid else tokens.accentInk,
                                     modifier = Modifier.size(14.dp),
                                 )
                                 Text(
                                     text = if (replyCount == 1) "رد واحد • عرض السلسلة" else "$replyCount ردود • عرض السلسلة",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                    color = if (isMine) tokens.onAccentSolid else tokens.accentInk,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
@@ -1436,15 +1423,15 @@ fun GlassMessageBubble(
                 // Inline separate translation sub-card (always preserves original message above)
                 AnimatedVisibility(
                     visible = translationState != null && !message.deleted,
-                    enter = expandVertically(spring()) + fadeIn(),
-                    exit = shrinkVertically() + fadeOut(),
+                    enter = WesalMotion.bannerEnter,
+                    exit = WesalMotion.bannerExit,
                 ) {
                     if (translationState != null) {
                         val langs = listOf("العربية", "الإنجليزية", "الفرنسية", "الإسبانية", "التركية")
-                        FrostedGlassSurface(
-                            shape = RoundedCornerShape(18.dp),
-                            containerColor = glass.glassHigh,
-                            elevation = 4.dp,
+                        WesalPanel(
+                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                            containerColor = tokens.surfaceGrouped,
+                            elevation = WesalDimens.ElevationMedium,
                             modifier = Modifier
                                 .widthIn(min = 180.dp, max = 312.dp)
                                 .padding(top = 5.dp)
@@ -1466,13 +1453,13 @@ fun GlassMessageBubble(
                                         Icon(
                                             imageVector = Icons.Rounded.Translate,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.secondary,
+                                            tint = tokens.accentInk,
                                             modifier = Modifier.size(16.dp),
                                         )
                                         Text(
                                             text = "مترجمة إلى ${translationState.targetLang}",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.secondary,
+                                            color = tokens.accentInk,
                                             fontWeight = FontWeight.Bold,
                                         )
                                     }
@@ -1487,7 +1474,7 @@ fun GlassMessageBubble(
                                                 Icon(
                                                     imageVector = Icons.Rounded.ContentCopy,
                                                     contentDescription = "نسخ الترجمة",
-                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    tint = tokens.accentInk,
                                                     modifier = Modifier.size(18.dp),
                                                 )
                                             }
@@ -1501,7 +1488,7 @@ fun GlassMessageBubble(
                                             Icon(
                                                 imageVector = Icons.Rounded.Close,
                                                 contentDescription = "إخفاء الترجمة",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                tint = tokens.inkSecondary,
                                                 modifier = Modifier.size(18.dp),
                                             )
                                         }
@@ -1514,22 +1501,12 @@ fun GlassMessageBubble(
                                 ) {
                                     langs.forEach { lang ->
                                         val selected = translationState.targetLang == lang
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = if (selected) MaterialTheme.colorScheme.secondary else glass.glassLow,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable { onChangeTranslationLang(lang) }
-                                                .testTag("translate_lang_chip_$lang"),
-                                        ) {
-                                            Text(
-                                                text = lang,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                            )
-                                        }
+                                        WesalFilterPill(
+                                            label = lang,
+                                            selected = selected,
+                                            onClick = { onChangeTranslationLang(lang) },
+                                            modifier = Modifier.testTag("translate_lang_chip_$lang"),
+                                        )
                                     }
                                 }
 
@@ -1540,11 +1517,15 @@ fun GlassMessageBubble(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             modifier = Modifier.padding(vertical = 4.dp),
                                         ) {
-                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = tokens.accentInk,
+                                            )
                                             Text(
                                                 text = "جارٍ الترجمة…",
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = tokens.inkSecondary,
                                             )
                                         }
                                     }
@@ -1557,11 +1538,11 @@ fun GlassMessageBubble(
                                             Text(
                                                 text = translationState.error,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.error,
+                                                color = tokens.statusError,
                                                 modifier = Modifier.weight(1f),
                                             )
                                             TextButton(onClick = { onChangeTranslationLang(translationState.targetLang) }) {
-                                                Text("إعادة")
+                                                Text("إعادة", color = tokens.accentInk)
                                             }
                                         }
                                     }
@@ -1569,7 +1550,7 @@ fun GlassMessageBubble(
                                         Text(
                                             text = translationState.translatedText,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                            color = tokens.inkPrimary,
                                         )
                                     }
                                 }
@@ -1582,8 +1563,8 @@ fun GlassMessageBubble(
                 val reactions = message.groupedReactions()
                 AnimatedVisibility(
                     visible = reactions.isNotEmpty() && !message.deleted,
-                    enter = scaleIn(spring()) + fadeIn(),
-                    exit = scaleOut() + fadeOut(),
+                    enter = WesalMotion.modalEnter,
+                    exit = WesalMotion.modalExit,
                 ) {
                     FlowRow(
                         modifier = Modifier.padding(top = 5.dp),
@@ -1592,14 +1573,14 @@ fun GlassMessageBubble(
                         reactions.forEach { (emoji, count) ->
                             val myReacted = message.reactions[currentUserId] == emoji
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (myReacted) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else glass.glassHigh,
+                                shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                                color = if (myReacted) tokens.accentSoft else tokens.surfaceGrouped,
                                 border = BorderStroke(
-                                    1.dp,
-                                    if (myReacted) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle,
+                                    WesalDimens.HairlineWidth,
+                                    if (myReacted) tokens.accentInk.copy(alpha = 0.55f) else tokens.borderHairline,
                                 ),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                                     .clickable { onReactionClick(emoji) },
                             ) {
                                 Row(
@@ -1612,7 +1593,7 @@ fun GlassMessageBubble(
                                         Text(
                                             text = count.toString(),
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = if (myReacted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            color = if (myReacted) tokens.onAccentSoft else tokens.inkPrimary,
                                             fontWeight = FontWeight.Bold,
                                         )
                                     }
@@ -1651,14 +1632,14 @@ fun MessageContextOverlay(
     onTranslateMessage: () -> Unit = {},
     onSummarizeMessage: (() -> Unit)? = null,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val isMine = message.senderId == currentUserId
     var expandedReactions by remember { mutableStateOf(false) }
     var visibleAnim by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visibleAnim = true }
     val scaleAnim by animateFloatAsState(
-        targetValue = if (visibleAnim) 1f else 0.90f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (visibleAnim) 1f else 0.92f,
+        animationSpec = WesalMotion.snappySpring(),
         label = "contextScale",
     )
 
@@ -1669,7 +1650,7 @@ fun MessageContextOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(if (glass.isDark) Color(0xAA0A0C0F) else Color(0x77111418))
+                .background(tokens.mediaScrim)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1698,8 +1679,8 @@ fun MessageContextOverlay(
                 if (!message.deleted) {
                     FrostedGlassSurface(
                         shape = RoundedCornerShape(30.dp),
-                        containerColor = glass.glassHigh,
-                        elevation = 14.dp,
+                        containerColor = tokens.surfaceElevated,
+                        elevation = WesalDimens.ElevationHigh,
                         enableBackdropBlur = true,
                         blurRadius = 22,
                         modifier = Modifier.wesalLiquidGlassLens(blurRadius = 22),
@@ -1720,8 +1701,7 @@ fun MessageContextOverlay(
                                             .clip(CircleShape)
                                             .wesalMirageLiquidMetal(enabled = selected)
                                             .background(
-                                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
-                                                else Color.Transparent
+                                                if (selected) tokens.accentSoft else Color.Transparent
                                             )
                                             .clickable { onReact(emoji) },
                                         contentAlignment = Alignment.Center,
@@ -1733,14 +1713,14 @@ fun MessageContextOverlay(
                                     modifier = Modifier
                                         .size(38.dp)
                                         .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                        .background(tokens.accentSoft)
                                         .clickable { expandedReactions = !expandedReactions },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         imageVector = if (expandedReactions) Icons.Rounded.Close else Icons.Rounded.Add,
                                         contentDescription = "المزيد من التفاعلات",
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = tokens.accentInk,
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
@@ -1757,8 +1737,7 @@ fun MessageContextOverlay(
                                                 .size(38.dp)
                                                 .clip(CircleShape)
                                                 .background(
-                                                    if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                                                    else Color.Transparent
+                                                    if (selected) tokens.accentSoft else Color.Transparent
                                                 )
                                                 .clickable { onReact(emoji) },
                                             contentAlignment = Alignment.Center,
@@ -1773,9 +1752,9 @@ fun MessageContextOverlay(
                 }
 
                 FrostedGlassSurface(
-                    shape = RoundedCornerShape(22.dp),
-                    containerColor = glass.glassHigh,
-                    elevation = 8.dp,
+                    shape = RoundedCornerShape(WesalDimens.RadiusXl),
+                    containerColor = tokens.surfaceElevated,
+                    elevation = WesalDimens.ElevationMedium,
                     enableBackdropBlur = true,
                     blurRadius = 18,
                 ) {
@@ -1787,25 +1766,25 @@ fun MessageContextOverlay(
                         Text(
                             text = message.senderName,
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = tokens.accentInk,
                             fontWeight = FontWeight.Bold,
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = when {
                                 message.deleted -> "🚫 رسالة محذوفة"
-                                message.ephemeral && !isMine -> "✨ وسائط للعرض لمرة واحدة"
-                                message.resolvedType() == MessageType.LOCATION -> "📍 ${message.locationLabel ?: "موقع مشارَك"}"
-                                message.resolvedType() == MessageType.POLL -> "📊 ${message.pollQuestion ?: message.text}"
-                                message.resolvedType() == MessageType.VIDEO -> "🎬 ${message.text.ifBlank { "مقطع فيديو" }}"
+                                message.ephemeral && !isMine -> "وسائط للعرض لمرة واحدة"
+                                message.resolvedType() == MessageType.LOCATION -> "موقع: ${message.locationLabel ?: "موقع مشارَك"}"
+                                message.resolvedType() == MessageType.POLL -> "استطلاع: ${message.pollQuestion ?: message.text}"
+                                message.resolvedType() == MessageType.VIDEO -> message.text.ifBlank { "مقطع فيديو" }
                                 message.text.isNotBlank() -> message.text
-                                message.resolvedType() == MessageType.IMAGE -> "📷 صورة"
-                                message.resolvedType() == MessageType.AUDIO -> "🎤 رسالة صوتية"
-                                message.resolvedType() == MessageType.FILE -> "📎 ${message.fileName ?: "ملف"}"
+                                message.resolvedType() == MessageType.IMAGE -> "صورة"
+                                message.resolvedType() == MessageType.AUDIO -> "رسالة صوتية"
+                                message.resolvedType() == MessageType.FILE -> message.fileName ?: "ملف"
                                 else -> "رسالة"
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = tokens.inkPrimary,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1813,9 +1792,9 @@ fun MessageContextOverlay(
                 }
 
                 FrostedGlassSurface(
-                    shape = RoundedCornerShape(26.dp),
-                    containerColor = glass.glassHigh,
-                    elevation = 16.dp,
+                    shape = RoundedCornerShape(WesalDimens.RadiusXl),
+                    containerColor = tokens.surfaceElevated,
+                    elevation = WesalDimens.ElevationHigh,
                     enableBackdropBlur = true,
                     blurRadius = 20,
                 ) {
@@ -1826,63 +1805,64 @@ fun MessageContextOverlay(
                             .verticalScroll(rememberScrollState()),
                     ) {
                         if (!message.deleted) {
-                            ContextMenuItem(Icons.AutoMirrored.Rounded.Reply, "رد", MaterialTheme.colorScheme.primary, onClick = onReply)
-                            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
-                            ContextMenuItem(Icons.Rounded.Forum, "فتح سلسلة الردود", MaterialTheme.colorScheme.secondary, onClick = onOpenThread)
+                            ContextMenuItem(Icons.AutoMirrored.Rounded.Reply, "رد", tokens.accentInk, onClick = onReply)
+                            WesalListDivider(startIndent = 16.dp, endIndent = 16.dp)
+                            ContextMenuItem(Icons.Rounded.Forum, "فتح سلسلة الردود", tokens.inkSecondary, onClick = onOpenThread)
                             if (message.text.isNotBlank()) {
-                                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
-                                ContextMenuItem(Icons.Rounded.ContentCopy, "نسخ النص", MaterialTheme.colorScheme.primary, onClick = onCopy)
+                                WesalListDivider(startIndent = 16.dp, endIndent = 16.dp)
+                                ContextMenuItem(Icons.Rounded.ContentCopy, "نسخ النص", tokens.inkSecondary, onClick = onCopy)
                                 if (aiOptInEnabled) {
-                                    HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
-                                    ContextMenuItem(Icons.Rounded.Translate, "ترجمة ذكية", MaterialTheme.colorScheme.secondary, onClick = onTranslateMessage)
+                                    WesalListDivider(startIndent = 16.dp, endIndent = 16.dp)
+                                    ContextMenuItem(Icons.Rounded.Translate, "ترجمة ذكية", tokens.accentInk, onClick = onTranslateMessage)
                                     if (onSummarizeMessage != null && message.text.length >= 120) {
-                                        HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
-                                        ContextMenuItem(Icons.Rounded.AutoAwesome, "تلخيص واستخلاص النقاط", MaterialTheme.colorScheme.primary, onClick = onSummarizeMessage)
+                                        WesalListDivider(startIndent = 16.dp, endIndent = 16.dp)
+                                        ContextMenuItem(Icons.Rounded.AutoAwesome, "تلخيص واستخلاص النقاط", tokens.accentInk, onClick = onSummarizeMessage)
                                     }
                                 }
                             }
-                            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
-                            ContextMenuItem(Icons.AutoMirrored.Rounded.Forward, "إعادة توجيه", MaterialTheme.colorScheme.secondary, onClick = onForward)
+                            WesalListDivider(startIndent = 16.dp, endIndent = 16.dp)
+                            ContextMenuItem(Icons.AutoMirrored.Rounded.Forward, "إعادة توجيه", tokens.inkSecondary, onClick = onForward)
                             if (isMine && message.resolvedType() == MessageType.TEXT) {
-                                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
-                                ContextMenuItem(Icons.Rounded.Edit, "تعديل الرسالة", MaterialTheme.colorScheme.primary, onClick = onEdit)
+                                WesalListDivider(startIndent = 16.dp, endIndent = 16.dp)
+                                ContextMenuItem(Icons.Rounded.Edit, "تعديل الرسالة", tokens.accentInk, onClick = onEdit)
                             }
                             if (message.editHistory.isNotEmpty()) {
-                                HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
-                                ContextMenuItem(Icons.Rounded.History, "سجل التعديلات (${message.editHistory.size})", MaterialTheme.colorScheme.tertiary, onClick = onViewEditHistory)
+                                WesalListDivider(startIndent = 16.dp, endIndent = 16.dp)
+                                ContextMenuItem(Icons.Rounded.History, "سجل التعديلات (${message.editHistory.size})", tokens.inkSecondary, onClick = onViewEditHistory)
                             }
-                            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+                            WesalListDivider(startIndent = 16.dp, endIndent = 16.dp)
                             ContextMenuItem(
                                 Icons.Rounded.Star,
                                 if (message.important) "إزالة تمييز الأهمية" else "تمييز كرسالة مهمة",
-                                SemanticWarning,
+                                tokens.statusWarning,
                                 onClick = onToggleImportant,
                             )
-                            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+                            WesalListDivider(startIndent = 16.dp, endIndent = 16.dp)
                             ContextMenuItem(
                                 Icons.Rounded.PushPin,
                                 if (isPinned) "إلغاء تثبيت الرسالة" else "تثبيت الرسالة",
-                                MaterialTheme.colorScheme.tertiary,
+                                tokens.inkSecondary,
                                 onClick = onPinToggle,
                             )
-                            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+                            WesalListDivider(startIndent = 16.dp, endIndent = 16.dp)
                             ContextMenuItem(
                                 Icons.Rounded.Star,
                                 if (isBookmarked) "إزالة من المفضلة" else "حفظ في المفضلة",
-                                if (isBookmarked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                                if (isBookmarked) tokens.statusWarning else tokens.inkSecondary,
                                 onClick = onBookmarkToggle,
                             )
-                            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
-                            ContextMenuItem(Icons.Rounded.Alarm, "تذكير لاحقاً", MaterialTheme.colorScheme.secondary, onClick = onSetReminder)
-                            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
-                            ContextMenuItem(Icons.Rounded.CheckBox, "تحديد متعدد", MaterialTheme.colorScheme.primary, onClick = onSelect)
+                            WesalListDivider(startIndent = 16.dp, endIndent = 16.dp)
+                            ContextMenuItem(Icons.Rounded.Alarm, "تذكير لاحقاً", tokens.inkSecondary, onClick = onSetReminder)
+                            WesalListDivider(startIndent = 16.dp, endIndent = 16.dp)
+                            ContextMenuItem(Icons.Rounded.CheckBox, "تحديد متعدد", tokens.inkSecondary, onClick = onSelect)
                         }
                         if (isMine && !message.deleted) {
-                            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.25f))
+                            WesalListDivider(startIndent = 16.dp, endIndent = 16.dp)
                             ContextMenuItem(
                                 icon = Icons.Rounded.Delete,
                                 label = "حذف لدى الجميع",
-                                tint = MaterialTheme.colorScheme.error,
+                                tint = tokens.statusError,
+                                isDestructive = true,
                                 onClick = onDelete,
                             )
                         }
@@ -1897,13 +1877,16 @@ fun MessageContextOverlay(
 private fun ContextMenuItem(
     icon: ImageVector,
     label: String,
-    tint: Color = MaterialTheme.colorScheme.primary,
+    tint: Color,
+    isDestructive: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val labelColor = if (tint == MaterialTheme.colorScheme.error) tint else MaterialTheme.colorScheme.onSurface
+    val tokens = WesalThemeTokens.colors
+    val labelColor = if (isDestructive) tokens.statusError else tokens.inkPrimary
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = WesalDimens.TouchMin)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1947,7 +1930,7 @@ fun FloatingGlassComposer(
     isSending: Boolean = false,
     sentSuccessNonce: Int = 0,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val nativeSafe = isWesalNativeGpuSafe()
     val hasSky = LocalWesalSky.current != null
     val haptics = LocalHapticFeedback.current
@@ -1957,17 +1940,17 @@ fun FloatingGlassComposer(
     val actionInteractionSource = remember { MutableInteractionSource() }
     val isActionPressed by actionInteractionSource.collectIsPressedAsState()
     val actionScale by animateFloatAsState(
-        targetValue = if (isActionPressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+        targetValue = if (isActionPressed) WesalMotion.PressScaleButton else 1f,
+        animationSpec = WesalMotion.snappySpring(),
         label = "sendActionScale",
     )
     val composerBorderColor by animateColorAsState(
         targetValue = if (canSend || isEditing) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+            tokens.accentInk.copy(alpha = 0.45f)
         } else {
-            MaterialTheme.colorScheme.outlineVariant
+            tokens.borderHairline
         },
-        animationSpec = tween(180),
+        animationSpec = WesalMotion.fastTween(),
         label = "composerBorderTint",
     )
 
@@ -1976,20 +1959,15 @@ fun FloatingGlassComposer(
             .fillMaxWidth()
             .wesalBackdropBlur(radius = 18, enabled = nativeSafe && hasSky)
             .background(
-                if (nativeSafe && hasSky) glass.canvasSecondary.copy(alpha = if (glass.isDark) 0.74f else 0.78f)
-                else glass.canvasSecondary
+                if (nativeSafe && hasSky) tokens.surfaceBase.copy(alpha = if (tokens.isDark) 0.84f else 0.88f)
+                else tokens.surfaceBase
             ),
     ) {
-        HorizontalDivider(
-            thickness = WesalDimens.DividerThickness,
-            color = MaterialTheme.colorScheme.outlineVariant,
-        )
+        WesalListDivider(startIndent = 0.dp, endIndent = 0.dp)
         AnimatedVisibility(
             visible = replyingTo != null || editingMessage != null,
-            enter = expandVertically(
-                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-            ) + fadeIn(tween(150)),
-            exit = shrinkVertically(tween(140)) + fadeOut(tween(120)),
+            enter = WesalMotion.bannerEnter,
+            exit = WesalMotion.bannerExit,
         ) {
             val title = if (isEditing) "تعديل الرسالة" else replyingTo?.senderName.orEmpty()
             val body = if (isEditing) editingMessage.text else replyingTo?.text?.ifBlank { "مرفق وسائط" }.orEmpty()
@@ -2004,32 +1982,34 @@ fun FloatingGlassComposer(
                         modifier = Modifier
                             .width(2.5.dp)
                             .height(30.dp)
-                            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp))
+                            .background(tokens.accentInk, RoundedCornerShape(2.dp))
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = title,
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = tokens.accentInk,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
                             text = body,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = tokens.inkSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                     IconButton(onClick = onCancelReplyOrEdit, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "إلغاء", modifier = Modifier.size(18.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "إلغاء",
+                            tint = tokens.inkSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
-                HorizontalDivider(
-                    thickness = WesalDimens.DividerThickness,
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
+                WesalListDivider(startIndent = 0.dp, endIndent = 0.dp)
             }
         }
 
@@ -2045,9 +2025,9 @@ fun FloatingGlassComposer(
                 modifier = Modifier
                     .weight(1f)
                     .defaultMinSize(minHeight = 48.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(glass.surfaceTierInner)
-                    .border(0.8.dp, composerBorderColor, RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(WesalDimens.RadiusPill))
+                    .background(tokens.surfaceInput)
+                    .border(WesalDimens.HairlineWidth, composerBorderColor, RoundedCornerShape(WesalDimens.RadiusPill))
                     .padding(horizontal = 4.dp, vertical = 1.dp),
             ) {
                 IconButton(
@@ -2059,7 +2039,7 @@ fun FloatingGlassComposer(
                     Icon(
                         imageVector = if (showEmojiDrawer) Icons.Rounded.Keyboard else Icons.Rounded.Mood,
                         contentDescription = "الرموز التعبيرية",
-                        tint = if (showEmojiDrawer) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (showEmojiDrawer) tokens.accentInk else tokens.inkSecondary,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -2074,16 +2054,16 @@ fun FloatingGlassComposer(
                         Text(
                             text = if (hasAttachments) "أضف تعليقاً… (اختياري)" else stringResource(id = R.string.type_message_hint),
                             style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            color = tokens.inkMuted,
                         )
                     }
                     BasicTextField(
                         value = text,
                         onValueChange = onTextChange,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = tokens.inkPrimary,
                         ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        cursorBrush = SolidColor(tokens.accentInk),
                         maxLines = 5,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2102,7 +2082,7 @@ fun FloatingGlassComposer(
                             Icon(
                                 imageVector = Icons.Rounded.Schedule,
                                 contentDescription = "جدولة الرسالة",
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = tokens.accentInk,
                                 modifier = Modifier.size(21.dp),
                             )
                         }
@@ -2117,7 +2097,7 @@ fun FloatingGlassComposer(
                             Icon(
                                 imageVector = Icons.Rounded.RecordVoiceOver,
                                 contentDescription = if (isDictating) "إيقاف الإملاء الصوتي" else "تحويل الكلام إلى نص",
-                                tint = if (isDictating) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (isDictating) tokens.statusError else tokens.inkSecondary,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -2132,7 +2112,7 @@ fun FloatingGlassComposer(
                             Icon(
                                 imageVector = Icons.Rounded.AttachFile,
                                 contentDescription = "خيارات ومرفقات المحادثة",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = tokens.inkSecondary,
                                 modifier = Modifier.size(22.dp),
                             )
                         }
@@ -2147,14 +2127,10 @@ fun FloatingGlassComposer(
                         scaleX = actionScale
                         scaleY = actionScale
                     }
-                    .shadow(4.dp, CircleShape, clip = false, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f), spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f))
+                    .shadow(3.dp, CircleShape, clip = false, ambientColor = tokens.shadowAmbient, spotColor = tokens.shadowAmbient)
                     .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
-                        )
-                    )
-                    .border(0.7.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                    .background(tokens.accentSolid)
+                    .border(WesalDimens.HairlineWidth, tokens.onAccentSolid.copy(alpha = 0.22f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 IconButton(
@@ -2177,15 +2153,7 @@ fun FloatingGlassComposer(
                         AnimatedContent(
                             targetState = canSend || isEditing,
                             label = "MicOrSend",
-                            transitionSpec = {
-                                (scaleIn(
-                                    initialScale = 0.78f,
-                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
-                                ) + fadeIn(tween(140))) togetherWith (scaleOut(
-                                    targetScale = 0.8f,
-                                    animationSpec = tween(110),
-                                ) + fadeOut(tween(110)))
-                            },
+                            transitionSpec = { WesalMotion.fabSwapTransition },
                         ) { sendMode ->
                             Icon(
                                 imageVector = when {
@@ -2198,7 +2166,7 @@ fun FloatingGlassComposer(
                                     sendMode -> "إرسال"
                                     else -> "تسجيل صوتي"
                                 },
-                                tint = Color.White,
+                                tint = tokens.onAccentSolid,
                                 modifier = Modifier.size(22.dp),
                             )
                         }
@@ -2209,13 +2177,11 @@ fun FloatingGlassComposer(
 
         AnimatedVisibility(
             visible = showEmojiDrawer,
-            enter = expandVertically(
-                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-            ) + fadeIn(tween(150)),
-            exit = shrinkVertically(tween(130)) + fadeOut(tween(110)),
+            enter = WesalMotion.bannerEnter,
+            exit = WesalMotion.bannerExit,
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                HorizontalDivider(thickness = WesalDimens.DividerThickness, color = MaterialTheme.colorScheme.outlineVariant)
+                WesalListDivider(startIndent = 0.dp, endIndent = 0.dp)
                 FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()

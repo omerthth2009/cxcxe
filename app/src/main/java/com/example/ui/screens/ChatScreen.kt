@@ -113,12 +113,12 @@ import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalRiveConnectivityIndicator
 import com.example.ui.components.WesalRiveSendStateIndicator
 import com.example.ui.components.WesalSkyProvider
+import com.example.ui.components.WesalSkySourceContainer
 import com.example.ui.components.formatDateSeparator
 import com.example.ui.components.formatLastSeen
 import com.example.ui.components.formatTimeShort
 import com.example.ui.components.isWesalNativeGpuSafe
 import com.example.ui.components.wesalBackdropBlur
-import com.example.ui.components.wesalSkySource
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.viewmodel.ChatSendState
 import com.example.ui.viewmodel.ChatViewModel
@@ -519,7 +519,9 @@ fun ChatScreenContent(
                 .navigationBarsPadding(),
             contentAlignment = Alignment.TopCenter,
         ) {
-            ChatAuroraWallpaper(modifier = Modifier.wesalSkySource())
+            WesalSkySourceContainer(modifier = Modifier.fillMaxSize()) {
+                ChatAuroraWallpaper()
+            }
 
             Column(
                 modifier = Modifier
@@ -585,7 +587,6 @@ fun ChatScreenContent(
                                     state = listState,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .wesalSkySource()
                                         .testTag("chat_screen_messages_list"),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
                                     verticalArrangement = Arrangement.spacedBy(3.dp),

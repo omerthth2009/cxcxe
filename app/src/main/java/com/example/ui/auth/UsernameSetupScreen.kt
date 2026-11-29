@@ -21,20 +21,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AlternateEmail
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,7 +47,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -63,12 +59,16 @@ import com.example.data.model.UsernameAvailability
 import com.example.data.model.UsernamePolicy
 import com.example.data.model.UsernameValidationResult
 import com.example.ui.components.AuroraGlassBackground
-import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalBannerTone
 import com.example.ui.components.WesalLottieLoadingIndicator
 import com.example.ui.components.WesalLottieSuccessBadge
-import com.example.ui.theme.LocalWesalColors
+import com.example.ui.components.WesalPanel
+import com.example.ui.components.WesalSecondaryButton
+import com.example.ui.components.WesalStatusBanner
+import com.example.ui.components.WesalTextField
 import com.example.ui.theme.WesalDimens
+import com.example.ui.theme.WesalThemeTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -82,7 +82,7 @@ fun UsernameSetupScreen(
     onSignOut: () -> Unit,
     onCompleted: () -> Unit = {},
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val scope = rememberCoroutineScope()
 
     var usernameInput by rememberSaveable { mutableStateOf(initialUsername) }
@@ -141,14 +141,14 @@ fun UsernameSetupScreen(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        color = tokens.accentSoft,
                         modifier = Modifier.size(56.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.AlternateEmail,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                tint = tokens.accentInk,
                                 modifier = Modifier.size(28.dp),
                             )
                         }
@@ -156,21 +156,22 @@ fun UsernameSetupScreen(
                     Text(
                         text = "اختر اسم المستخدم",
                         style = MaterialTheme.typography.headlineSmall,
+                        color = tokens.inkPrimary,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
                     )
                     Text(
                         text = "يُستخدم @username للتواصل والبحث عنك دون مشاركة بريدك.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = tokens.inkSecondary,
                         textAlign = TextAlign.Center,
                     )
                 }
 
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(WesalDimens.RadiusLg),
-                    containerColor = glass.glassHigh,
-                    elevation = 0.dp,
+                WesalPanel(
+                    shape = RoundedCornerShape(WesalDimens.RadiusXl),
+                    containerColor = tokens.surfaceGrouped,
+                    elevation = WesalDimens.ElevationLow,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -181,8 +182,8 @@ fun UsernameSetupScreen(
                     ) {
                         // Live Profile Identity Preview
                         Surface(
-                            color = glass.surfaceTierInner,
-                            shape = RoundedCornerShape(18.dp),
+                            color = tokens.surfaceInput,
+                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -203,19 +204,20 @@ fun UsernameSetupScreen(
                                     Text(
                                         text = previewName,
                                         style = MaterialTheme.typography.titleMedium,
+                                        color = tokens.inkPrimary,
                                         fontWeight = FontWeight.Bold,
                                     )
                                     Text(
                                         text = "@$previewHandle",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = tokens.accentInk,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     if (aboutInput.isNotBlank()) {
                                         Text(
                                             text = aboutInput.trim(),
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = tokens.inkSecondary,
                                             maxLines = 1,
                                         )
                                     }
@@ -223,7 +225,7 @@ fun UsernameSetupScreen(
                             }
                         }
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            OutlinedTextField(
+                            WesalTextField(
                                 value = usernameInput,
                                 onValueChange = { raw ->
                                     usernameInput = raw
@@ -231,13 +233,13 @@ fun UsernameSetupScreen(
                                         .replace(" ", "")
                                         .take(UsernamePolicy.MAX_LENGTH)
                                 },
-                                label = { Text("اسم المستخدم الفريد") },
-                                placeholder = { Text("ahmed_iraq") },
+                                label = "اسم المستخدم الفريد",
+                                placeholder = "ahmed_iraq",
                                 prefix = {
                                     Text(
                                         text = "@",
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = tokens.accentInk,
                                     )
                                 },
                                 singleLine = true,
@@ -248,7 +250,6 @@ fun UsernameSetupScreen(
                                 isError = availability is UsernameAvailability.Invalid ||
                                     availability is UsernameAvailability.Taken ||
                                     availability is UsernameAvailability.Error,
-                                shape = RoundedCornerShape(WesalDimens.RadiusMd),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("username_setup_input"),
@@ -263,46 +264,35 @@ fun UsernameSetupScreen(
                         Text(
                             text = "3–30 خانة: أحرف إنجليزية وأرقام و _ فقط.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = tokens.inkMuted,
                         )
 
-                        OutlinedTextField(
+                        WesalTextField(
                             value = displayNameInput,
                             onValueChange = { displayNameInput = it.take(60) },
-                            label = { Text("الاسم الظاهر في المحادثات") },
+                            label = "الاسم الظاهر في المحادثات",
                             singleLine = true,
-                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("username_setup_name_input"),
                         )
 
-                        OutlinedTextField(
+                        WesalTextField(
                             value = aboutInput,
                             onValueChange = { aboutInput = it.take(140) },
-                            label = { Text("النبذة التعريفية (اختياري)") },
+                            label = "النبذة التعريفية (اختياري)",
+                            singleLine = false,
                             maxLines = 2,
-                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("username_setup_bio_input"),
                         )
 
-                        AnimatedVisibility(visible = !submitError.isNullOrBlank()) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = submitError.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(12.dp),
-                                )
-                            }
-                        }
+                        WesalStatusBanner(
+                            visible = !submitError.isNullOrBlank(),
+                            message = submitError.orEmpty(),
+                            tone = WesalBannerTone.ERROR,
+                        )
 
                         Button(
                             onClick = {
@@ -324,23 +314,23 @@ fun UsernameSetupScreen(
                                 }
                             },
                             enabled = canSubmit,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                                disabledContainerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f),
-                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                containerColor = tokens.accentSolid,
+                                contentColor = tokens.onAccentSolid,
+                                disabledContainerColor = tokens.surfaceOverlay,
+                                disabledContentColor = tokens.inkDisabled,
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(52.dp)
+                                .defaultMinSize(minHeight = WesalDimens.ButtonHeightLg)
                                 .testTag("username_setup_submit_button"),
                         ) {
                             if (isSaving) {
                                 WesalLottieLoadingIndicator(
                                     size = 26.dp,
-                                    primaryColor = MaterialTheme.colorScheme.onPrimary,
-                                    secondaryColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f),
+                                    primaryColor = tokens.onAccentSolid,
+                                    secondaryColor = tokens.onAccentSolid.copy(alpha = 0.72f),
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text("جارٍ الحفظ…")
@@ -356,21 +346,14 @@ fun UsernameSetupScreen(
                     }
                 }
 
-                OutlinedButton(
+                WesalSecondaryButton(
+                    text = "استخدام حساب Google آخر",
+                    icon = Icons.AutoMirrored.Rounded.Logout,
                     onClick = onSignOut,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
                         .testTag("username_setup_signout_button"),
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("استخدام حساب Google آخر")
-                }
+                )
             }
         }
     }
@@ -382,7 +365,7 @@ fun UsernameAvailabilityFeedback(
     onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     when (availability) {
         is UsernameAvailability.Idle -> Unit
         is UsernameAvailability.Checking -> {
@@ -397,7 +380,7 @@ fun UsernameAvailabilityFeedback(
                 Text(
                     text = "جارٍ التحقق من توفر @${availability.username.lowercase()}…",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = tokens.inkSecondary,
                 )
             }
         }
@@ -411,13 +394,13 @@ fun UsernameAvailabilityFeedback(
             ) {
                 WesalLottieSuccessBadge(
                     size = 24.dp,
-                    accentColor = glass.onlinePulse,
+                    accentColor = tokens.statusSuccess,
                     triggerKey = availability.username,
                 )
                 Text(
                     text = "@${availability.username} متاح للتسجيل",
                     style = MaterialTheme.typography.bodySmall,
-                    color = glass.onlinePulse,
+                    color = tokens.statusSuccess,
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -432,13 +415,13 @@ fun UsernameAvailabilityFeedback(
             ) {
                 WesalLottieSuccessBadge(
                     size = 24.dp,
-                    accentColor = MaterialTheme.colorScheme.primary,
+                    accentColor = tokens.accentInk,
                     triggerKey = availability.username,
                 )
                 Text(
                     text = "@${availability.username} هو معرّفك الحالي",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = tokens.accentInk,
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -454,13 +437,13 @@ fun UsernameAvailabilityFeedback(
                 Icon(
                     imageVector = Icons.Rounded.ErrorOutline,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
+                    tint = tokens.statusError,
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
                     text = "@${availability.normalizedUsername} محجوز لمستخدم آخر",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = tokens.statusError,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -476,13 +459,13 @@ fun UsernameAvailabilityFeedback(
                 Icon(
                     imageVector = Icons.Rounded.ErrorOutline,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
+                    tint = tokens.statusError,
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
                     text = availability.message,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = tokens.statusError,
                 )
             }
         }
@@ -502,20 +485,25 @@ fun UsernameAvailabilityFeedback(
                     Icon(
                         imageVector = Icons.Rounded.ErrorOutline,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
+                        tint = tokens.statusError,
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
                         text = availability.message,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        color = tokens.statusError,
                     )
                 }
                 if (onRetry != null) {
                     TextButton(onClick = onRetry) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            tint = tokens.accentInk,
+                            modifier = Modifier.size(16.dp),
+                        )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("إعادة")
+                        Text("إعادة", color = tokens.accentInk)
                     }
                 }
             }

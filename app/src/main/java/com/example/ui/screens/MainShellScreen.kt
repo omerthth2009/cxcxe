@@ -8,19 +8,8 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +22,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -89,7 +79,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -136,9 +128,11 @@ import com.example.ui.components.FloatingGlassBottomDock
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.MiniVoicePlayerBanner
 import com.example.ui.components.WesalSkyProvider
+import com.example.ui.components.WesalSkySourceContainer
 import com.example.ui.components.wesalPressScale
-import com.example.ui.components.wesalSkySource
-import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
+import com.example.ui.theme.WesalMotion
+import com.example.ui.theme.WesalThemeTokens
 import com.example.ui.viewmodel.ActiveCallViewModel
 import com.example.ui.viewmodel.BookmarksAndNotificationsViewModel
 import com.example.ui.viewmodel.CallsViewModel
@@ -562,44 +556,10 @@ fun MainAppNavHost(
     NavHost(
         navController = navController,
         startDestination = Routes.HOME,
-        enterTransition = {
-            slideIntoContainer(
-                towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            ) + fadeIn(tween(180))
-        },
-        exitTransition = {
-            slideOutOfContainer(
-                towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-                targetOffset = { it / 5 },
-            ) + fadeOut(tween(140))
-        },
-        popEnterTransition = {
-            slideIntoContainer(
-                towards = AnimatedContentTransitionScope.SlideDirection.End,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-                initialOffset = { it / 5 },
-            ) + fadeIn(tween(160))
-        },
-        popExitTransition = {
-            slideOutOfContainer(
-                towards = AnimatedContentTransitionScope.SlideDirection.End,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            ) + fadeOut(tween(140))
-        },
+        enterTransition = WesalMotion.screenEnter,
+        exitTransition = WesalMotion.screenExit,
+        popEnterTransition = WesalMotion.screenPopEnter,
+        popExitTransition = WesalMotion.screenPopExit,
     ) {
         composable(Routes.HOME) {
             HomeTabsShell(
@@ -1128,7 +1088,7 @@ private fun HomeTabsShell(
     val scope = rememberCoroutineScope()
     val incomingCall by homeViewModel.incomingRingingCall.collectAsStateWithLifecycle()
     val allChats by homeViewModel.allChats.collectAsStateWithLifecycle()
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
 
     val totalUnread = remember(allChats) {
         allChats.sumOf { it.unreadCountFor(homeViewModel.currentUserId) }
@@ -1150,131 +1110,124 @@ private fun HomeTabsShell(
     }
 
     WesalSkyProvider(modifier = Modifier.fillMaxSize()) {
-        AuroraGlassBackground(modifier = Modifier.wesalSkySource()) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val useRail = maxWidth >= 600.dp
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
+            var dockHeightPx by remember { mutableIntStateOf(0) }
+            val density = LocalDensity.current
+            val dockBottomSpacer = if (!useRail) {
+                if (dockHeightPx > 0) with(density) { dockHeightPx.toDp() } else 88.dp
+            } else {
+                0.dp
+            }
 
-            Row(modifier = Modifier.fillMaxSize()) {
-                if (useRail) {
-                    Row(modifier = Modifier.fillMaxHeight()) {
-                        NavigationRail(
-                            containerColor = glass.canvasSecondary,
-                            modifier = Modifier.fillMaxHeight(),
-                        ) {
-                            Spacer(modifier = Modifier.weight(0.1f))
-                            tabs.forEachIndexed { index, tab ->
-                                val selected = selectedTabIndex == index
-                                val railIconScale by animateFloatAsState(
-                                    targetValue = if (selected) 1.12f else 1f,
-                                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
-                                    label = "railIconScale",
-                                )
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = {
-                                        selectedTabIndex = index
-                                        onExternalTabConsumed(index)
-                                    },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = stringResource(id = tab.titleRes),
-                                            modifier = Modifier
-                                                .size(24.dp)
-                                                .graphicsLayer {
-                                                    scaleX = railIconScale
-                                                    scaleY = railIconScale
-                                                },
+            val dockItems = tabs.mapIndexed { index, tab ->
+                DockTabItem(
+                    title = stringResource(tab.titleRes),
+                    selectedIcon = tab.selectedIcon,
+                    unselectedIcon = tab.unselectedIcon,
+                    badgeCount = if (index == 0) totalUnread else 0,
+                    testTag = tab.testTag,
+                )
+            }
+
+            WesalSkySourceContainer(modifier = Modifier.fillMaxSize()) {
+                AuroraGlassBackground {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        if (useRail) {
+                            Row(modifier = Modifier.fillMaxHeight()) {
+                                NavigationRail(
+                                    containerColor = tokens.surfaceBase,
+                                    modifier = Modifier.fillMaxHeight(),
+                                ) {
+                                    Spacer(modifier = Modifier.weight(0.1f))
+                                    tabs.forEachIndexed { index, tab ->
+                                        val selected = selectedTabIndex == index
+                                        val railIconScale by animateFloatAsState(
+                                            targetValue = if (selected) 1.08f else 1f,
+                                            animationSpec = WesalMotion.tactileSpring(),
+                                            label = "railIconScale",
                                         )
-                                    },
-                                    label = { Text(stringResource(id = tab.titleRes)) },
-                                    colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                    ),
-                                    modifier = Modifier.testTag(tab.testTag),
+                                        NavigationRailItem(
+                                            selected = selected,
+                                            onClick = {
+                                                selectedTabIndex = index
+                                                onExternalTabConsumed(index)
+                                            },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = stringResource(id = tab.titleRes),
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .graphicsLayer {
+                                                            scaleX = railIconScale
+                                                            scaleY = railIconScale
+                                                        },
+                                                )
+                                            },
+                                            label = { Text(stringResource(id = tab.titleRes)) },
+                                            colors = NavigationRailItemDefaults.colors(
+                                                selectedIconColor = tokens.accentInk,
+                                                selectedTextColor = tokens.accentInk,
+                                                unselectedIconColor = tokens.inkSecondary,
+                                                unselectedTextColor = tokens.inkSecondary,
+                                                indicatorColor = tokens.accentSoft,
+                                            ),
+                                            modifier = Modifier.testTag(tab.testTag),
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .width(WesalDimens.HairlineWidth)
+                                        .background(tokens.borderSubtle),
                                 )
                             }
-                            Spacer(modifier = Modifier.weight(1f))
                         }
-                        Box(
+
+                        Scaffold(
                             modifier = Modifier
-                                .fillMaxHeight()
-                                .width(0.8.dp)
-                                .background(glass.glassBorderSubtle.copy(alpha = 0.4f)),
-                        )
-                    }
-                }
-
-                val dockItems = tabs.mapIndexed { index, tab ->
-                    DockTabItem(
-                        title = stringResource(tab.titleRes),
-                        selectedIcon = tab.selectedIcon,
-                        unselectedIcon = tab.unselectedIcon,
-                        badgeCount = if (index == 0) totalUnread else 0,
-                        testTag = tab.testTag,
-                    )
-                }
-
-                Scaffold(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize(),
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                    containerColor = Color.Transparent,
-                    contentColor = MaterialTheme.colorScheme.onBackground,
-                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                    bottomBar = {
-                        if (!useRail) {
-                            FloatingGlassBottomDock(
-                                items = dockItems,
-                                selectedIndex = selectedTabIndex,
-                                onSelect = {
-                                    selectedTabIndex = it
-                                    onExternalTabConsumed(it)
-                                },
-                            )
-                        }
-                    },
+                                .weight(1f)
+                                .fillMaxSize(),
+                            snackbarHost = { SnackbarHost(snackbarHostState) },
+                            containerColor = Color.Transparent,
+                            contentColor = tokens.inkPrimary,
+                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                            bottomBar = {
+                                if (!useRail) {
+                                    Spacer(modifier = Modifier.height(dockBottomSpacer))
+                                }
+                            },
                     floatingActionButton = {
                         AnimatedContent(
                             targetState = selectedTabIndex,
-                            transitionSpec = {
-                                (scaleIn(
-                                    initialScale = 0.86f,
-                                    animationSpec = spring(
-                                        dampingRatio = 0.78f,
-                                        stiffness = Spring.StiffnessMedium,
-                                    ),
-                                ) + fadeIn(tween(160))) togetherWith (scaleOut(
-                                    targetScale = 0.88f,
-                                    animationSpec = tween(120),
-                                ) + fadeOut(tween(120)))
-                            },
+                            transitionSpec = { WesalMotion.fabSwapTransition },
                             label = "shellFab",
                         ) { tab ->
-                            val fabShape = RoundedCornerShape(16.dp)
+                            val fabShape = RoundedCornerShape(WesalDimens.RadiusLg)
                             val fabInteraction = remember(tab) { MutableInteractionSource() }
                             val fabElevation = FloatingActionButtonDefaults.elevation(
-                                defaultElevation = 6.dp,
-                                pressedElevation = 2.dp,
+                                defaultElevation = WesalDimens.ElevationMedium,
+                                pressedElevation = WesalDimens.ElevationLow,
                             )
                             when (tab) {
                                 0 -> FloatingActionButton(
                                     onClick = onOpenContacts,
                                     interactionSource = fabInteraction,
                                     elevation = fabElevation,
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    containerColor = tokens.accentSolid,
+                                    contentColor = tokens.onAccentSolid,
                                     shape = fabShape,
                                     modifier = Modifier
-                                        .wesalPressScale(fabInteraction, pressedScale = 0.92f)
+                                        .wesalPressScale(fabInteraction, pressedScale = WesalMotion.PressScaleCompact)
                                         .testTag("new_chat_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AddComment,
                                         contentDescription = stringResource(id = R.string.new_chat),
-                                        modifier = Modifier.size(24.dp),
+                                        modifier = Modifier.size(22.dp),
                                     )
                                 }
 
@@ -1282,17 +1235,17 @@ private fun HomeTabsShell(
                                     onClick = { photoStatusTrigger++ },
                                     interactionSource = fabInteraction,
                                     elevation = fabElevation,
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    containerColor = tokens.accentSolid,
+                                    contentColor = tokens.onAccentSolid,
                                     shape = fabShape,
                                     modifier = Modifier
-                                        .wesalPressScale(fabInteraction, pressedScale = 0.92f)
+                                        .wesalPressScale(fabInteraction, pressedScale = WesalMotion.PressScaleCompact)
                                         .testTag("add_photo_status_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Edit,
                                         contentDescription = "إضافة حالة نصية",
-                                        modifier = Modifier.size(24.dp),
+                                        modifier = Modifier.size(22.dp),
                                     )
                                 }
 
@@ -1300,17 +1253,17 @@ private fun HomeTabsShell(
                                     onClick = { createCommunityTrigger++ },
                                     interactionSource = fabInteraction,
                                     elevation = fabElevation,
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    containerColor = tokens.accentSolid,
+                                    contentColor = tokens.onAccentSolid,
                                     shape = fabShape,
                                     modifier = Modifier
-                                        .wesalPressScale(fabInteraction, pressedScale = 0.92f)
+                                        .wesalPressScale(fabInteraction, pressedScale = WesalMotion.PressScaleCompact)
                                         .testTag("new_community_fab"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.GroupAdd,
                                         contentDescription = "مجموعة جديدة",
-                                        modifier = Modifier.size(24.dp),
+                                        modifier = Modifier.size(22.dp),
                                     )
                                 }
 
@@ -1322,24 +1275,13 @@ private fun HomeTabsShell(
                     val bottomPad = innerPadding.calculateBottomPadding()
 
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .wesalSkySource(),
+                        modifier = Modifier.fillMaxSize(),
                     ) {
                         AnimatedContent(
                             targetState = selectedTabIndex,
                             transitionSpec = {
                                 val direction = if (targetState > initialState) 1 else -1
-                                (slideInHorizontally(
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow,
-                                    ),
-                                    initialOffsetX = { fullWidth -> (fullWidth / 14) * direction },
-                                ) + fadeIn(tween(180))) togetherWith (slideOutHorizontally(
-                                    animationSpec = tween(140),
-                                    targetOffsetX = { fullWidth -> -(fullWidth / 18) * direction },
-                                ) + fadeOut(tween(140)))
+                                WesalMotion.tabTransition(direction)
                             },
                             label = "homeTabSwitch",
                         ) { activeTab ->
@@ -1460,7 +1402,25 @@ private fun HomeTabsShell(
                     }
                 }
             }
-        }
+                }
+            }
+
+            if (!useRail) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .onSizeChanged { size -> dockHeightPx = size.height },
+                ) {
+                    FloatingGlassBottomDock(
+                        items = dockItems,
+                        selectedIndex = selectedTabIndex,
+                        onSelect = {
+                            selectedTabIndex = it
+                            onExternalTabConsumed(it)
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -1471,11 +1431,11 @@ private fun IncomingCallGlassBanner(
     onAccept: () -> Unit,
     onDecline: () -> Unit,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     FrostedGlassSurface(
-        shape = RoundedCornerShape(22.dp),
-        containerColor = glass.glassHigh,
-        elevation = 12.dp,
+        shape = RoundedCornerShape(WesalDimens.RadiusXl),
+        containerColor = tokens.surfaceElevated,
+        elevation = WesalDimens.ElevationHigh,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -1490,7 +1450,7 @@ private fun IncomingCallGlassBanner(
                 Text(
                     text = if (call.groupCall) call.chatTitle.ifBlank { call.calleeName } else call.callerName,
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = tokens.inkPrimary,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
@@ -1501,7 +1461,7 @@ private fun IncomingCallGlassBanner(
                         else -> "مكالمة صوتية واردة…"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = tokens.accentInk,
                 )
             }
             IconButton(
@@ -1509,9 +1469,9 @@ private fun IncomingCallGlassBanner(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(glass.missedCallRed),
+                    .background(tokens.statusError),
             ) {
-                Icon(Icons.Rounded.CallEnd, contentDescription = "رفض", tint = Color.White, modifier = Modifier.size(22.dp))
+                Icon(Icons.Rounded.CallEnd, contentDescription = "رفض", tint = tokens.onAccentSolid, modifier = Modifier.size(22.dp))
             }
             Spacer(modifier = Modifier.width(10.dp))
             IconButton(
@@ -1519,9 +1479,9 @@ private fun IncomingCallGlassBanner(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(glass.onlinePulse),
+                    .background(tokens.statusSuccess),
             ) {
-                Icon(Icons.Rounded.Call, contentDescription = "رد", tint = Color.White, modifier = Modifier.size(22.dp))
+                Icon(Icons.Rounded.Call, contentDescription = "رد", tint = tokens.onAccentSolid, modifier = Modifier.size(22.dp))
             }
         }
     }

@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,14 +9,11 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -35,15 +31,12 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,7 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -67,15 +59,15 @@ import com.example.data.model.ScheduleTimeValidator
 import com.example.data.model.ScheduleValidationResult
 import com.example.data.model.UiState
 import com.example.ui.screens.ScheduleDateTimePickersHost
-import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WesalDimens
+import com.example.ui.theme.WesalThemeTokens
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GroupActivitiesBottomSheet(
     activitiesState: UiState<List<GroupActivity>>,
@@ -87,20 +79,21 @@ fun GroupActivitiesBottomSheet(
     onDelete: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     var selectedFilter by remember { mutableStateOf<GroupActivityType?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = glass.glassHigh,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = tokens.surfaceElevated,
+        contentColor = tokens.inkPrimary,
+        shape = RoundedCornerShape(topStart = WesalDimens.RadiusXl, topEnd = WesalDimens.RadiusXl),
     ) {
         Column(
             modifier = Modifier
                 .widthIn(max = WesalDimens.MaxContentWidth)
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(horizontal = WesalDimens.SheetPadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -112,25 +105,21 @@ fun GroupActivitiesBottomSheet(
                     Text(
                         text = "أنشطة ومهام المجموعة",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
+                        color = tokens.inkPrimary,
+                        fontWeight = FontWeight.SemiBold,
                     )
                     Text(
                         text = "تنسيق الفعاليات والإعلانات والمهام المشتركة",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = tokens.inkSecondary,
                     )
                 }
-                Button(
+                WesalPrimaryButton(
+                    text = "جديد",
+                    icon = Icons.Rounded.Add,
                     onClick = { showCreateDialog = true },
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("new_group_activity_button"),
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("جديد", fontWeight = FontWeight.Bold)
-                }
+                    modifier = Modifier.testTag("new_group_activity_button"),
+                )
             }
 
             LazyRow(
@@ -138,104 +127,69 @@ fun GroupActivitiesBottomSheet(
                 contentPadding = PaddingValues(vertical = 2.dp),
             ) {
                 item {
-                    val allSel = selectedFilter == null
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (allSel) MaterialTheme.colorScheme.primary else glass.glassLow,
-                        border = BorderStroke(1.dp, if (allSel) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
-                            .clip(RoundedCornerShape(WesalDimens.RadiusMd))
-                            .clickable { selectedFilter = null },
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "الكل",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (allSel) Color.White else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
+                    WesalFilterPill(
+                        label = "الكل",
+                        selected = selectedFilter == null,
+                        onClick = { selectedFilter = null },
+                    )
                 }
                 items(GroupActivityType.entries) { type ->
-                    val sel = selectedFilter == type
-                    Surface(
-                        shape = RoundedCornerShape(WesalDimens.RadiusMd),
-                        color = if (sel) MaterialTheme.colorScheme.primary else glass.glassLow,
-                        border = BorderStroke(0.8.dp, if (sel) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
-                            .clip(RoundedCornerShape(WesalDimens.RadiusMd))
-                            .clickable { selectedFilter = type },
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "${type.badgeEmoji} ${type.labelAr}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                            )
-                        }
-                    }
+                    WesalFilterPill(
+                        label = "${type.badgeEmoji} ${type.labelAr}",
+                        selected = selectedFilter == type,
+                        onClick = { selectedFilter = type },
+                    )
                 }
             }
 
-            when (activitiesState) {
-                is UiState.Loading -> {
+            WesalStateContainer(
+                state = activitiesState,
+                loadingContent = {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(180.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator()
+                        CircularProgressIndicator(color = tokens.accentInk)
                     }
-                }
-                is UiState.Error -> {
+                },
+                errorContent = { msg ->
                     EmptyStatePanel(
                         icon = Icons.Rounded.Event,
                         title = "تعذر تحميل الأنشطة",
-                        subtitle = activitiesState.message,
+                        subtitle = msg,
                         isError = true,
                     )
+                },
+            ) { allActivities ->
+                val filtered = remember(allActivities, selectedFilter) {
+                    if (selectedFilter == null) allActivities
+                    else allActivities.filter { it.resolvedType() == selectedFilter }
                 }
-                is UiState.Success -> {
-                    val filtered = remember(activitiesState.data, selectedFilter) {
-                        val list = activitiesState.data
-                        if (selectedFilter == null) list
-                        else list.filter { it.resolvedType() == selectedFilter }
-                    }
-                    if (filtered.isEmpty()) {
-                        EmptyStatePanel(
-                            icon = Icons.Rounded.TaskAlt,
-                            title = "لا توجد أنشطة بعد",
-                            subtitle = "أنشئ فعالية أو مهمة أو إعلاناً يظهر لجميع أعضاء المجموعة.",
-                        )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 420.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(bottom = 16.dp),
-                        ) {
-                            items(filtered, key = { it.id }) { activity ->
-                                GroupActivityCard(
-                                    activity = activity,
-                                    currentUserId = currentUserId,
-                                    canDelete = isAdmin || activity.creatorId == currentUserId,
-                                    onRsvp = { resp -> onRsvp(activity, resp) },
-                                    onToggleTask = { onToggleTask(activity) },
-                                    onDelete = { onDelete(activity.id) },
-                                )
-                            }
+                if (filtered.isEmpty()) {
+                    EmptyStatePanel(
+                        icon = Icons.Rounded.TaskAlt,
+                        title = "لا توجد أنشطة بعد",
+                        subtitle = "أنشئ فعالية أو مهمة أو إعلاناً يظهر لجميع أعضاء المجموعة.",
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                    ) {
+                        items(filtered, key = { it.id }) { activity ->
+                            GroupActivityCard(
+                                activity = activity,
+                                currentUserId = currentUserId,
+                                canDelete = isAdmin || activity.creatorId == currentUserId,
+                                onRsvp = { resp -> onRsvp(activity, resp) },
+                                onToggleTask = { onToggleTask(activity) },
+                                onDelete = { onDelete(activity.id) },
+                            )
                         }
                     }
                 }
@@ -264,12 +218,12 @@ private fun GroupActivityCard(
     onToggleTask: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val actType = activity.resolvedType()
     val tint = when (actType) {
-        GroupActivityType.EVENT -> MaterialTheme.colorScheme.primary
-        GroupActivityType.ANNOUNCEMENT -> MaterialTheme.colorScheme.secondary
-        GroupActivityType.TASK -> MaterialTheme.colorScheme.tertiary
+        GroupActivityType.EVENT -> tokens.accentInk
+        GroupActivityType.ANNOUNCEMENT -> tokens.statusWarning
+        GroupActivityType.TASK -> tokens.statusInfo
     }
     val icon = when (actType) {
         GroupActivityType.EVENT -> Icons.Rounded.Event
@@ -277,14 +231,18 @@ private fun GroupActivityCard(
         GroupActivityType.TASK -> Icons.Rounded.TaskAlt
     }
 
-    FrostedGlassSurface(
+    WesalPanel(
         shape = RoundedCornerShape(WesalDimens.RadiusLg),
         containerColor = if (actType == GroupActivityType.ANNOUNCEMENT) {
-            tint.copy(alpha = 0.08f)
+            tokens.surfaceElevated
         } else {
-            glass.glassMedium
+            tokens.surfaceGrouped
         },
-        elevation = 0.dp,
+        borderColor = if (actType == GroupActivityType.ANNOUNCEMENT) {
+            tint.copy(alpha = 0.30f)
+        } else {
+            tokens.borderHairline
+        },
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -302,40 +260,28 @@ private fun GroupActivityCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Surface(
-                        color = tint.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
-                            Text(
-                                text = actType.labelAr,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = tint,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
+                    WesalBadgePill(
+                        text = actType.labelAr,
+                        containerColor = tint.copy(alpha = 0.14f),
+                        contentColor = tint,
+                        icon = icon,
+                    )
                     Text(
                         text = activity.creatorName,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = tokens.inkMuted,
                     )
                 }
 
                 if (canDelete) {
                     IconButton(
                         onClick = onDelete,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(WesalDimens.TouchMin),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "حذف النشاط",
-                            tint = MaterialTheme.colorScheme.error,
+                            tint = tokens.statusError,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -346,7 +292,7 @@ private fun GroupActivityCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(WesalDimens.RadiusSm))
                         .clickable(onClick = onToggleTask)
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -355,22 +301,22 @@ private fun GroupActivityCard(
                     Icon(
                         imageVector = if (activity.completed) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                         contentDescription = if (activity.completed) "مكتملة" else "تحديد كمكتملة",
-                        tint = if (activity.completed) glass.onlinePulse else MaterialTheme.colorScheme.primary,
+                        tint = if (activity.completed) tokens.statusSuccess else tokens.accentInk,
                         modifier = Modifier.size(26.dp),
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = activity.title,
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             textDecoration = if (activity.completed) TextDecoration.LineThrough else null,
-                            color = if (activity.completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                            color = if (activity.completed) tokens.inkSecondary else tokens.inkPrimary,
                         )
                         if (!activity.description.isNullOrBlank()) {
                             Text(
                                 text = activity.description,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = tokens.inkSecondary,
                             )
                         }
                     }
@@ -379,20 +325,21 @@ private fun GroupActivityCard(
                     Text(
                         text = if (activity.completed) "✓ أُنجزت المهمة" else "${activity.completedBy.size} مشاركاً تابع الإنجاز",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (activity.completed) glass.onlinePulse else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (activity.completed) tokens.statusSuccess else tokens.inkMuted,
                     )
                 }
             } else {
                 Text(
                     text = activity.title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    color = tokens.inkPrimary,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 if (!activity.description.isNullOrBlank()) {
                     Text(
                         text = activity.description,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = tokens.inkSecondary,
                     )
                 }
             }
@@ -432,30 +379,11 @@ private fun GroupActivityCard(
                             RsvpResponse.MAYBE -> maybeCount
                             RsvpResponse.DECLINED -> declinedCount
                         }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else glass.glassLow,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle,
-                            ),
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = WesalDimens.TouchMin)
-                                .clip(RoundedCornerShape(WesalDimens.RadiusMd))
-                                .clickable { onRsvp(resp) },
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = if (count > 0) "${resp.labelAr} ($count)" else resp.labelAr,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                )
-                            }
-                        }
+                        WesalFilterPill(
+                            label = if (count > 0) "${resp.labelAr} ($count)" else resp.labelAr,
+                            selected = selected,
+                            onClick = { onRsvp(resp) },
+                        )
                     }
                 }
             }
@@ -469,7 +397,7 @@ private fun CreateGroupActivityDialog(
     onCreate: (GroupActivityType, String, String, Long?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     var selectedType by remember { mutableStateOf(GroupActivityType.EVENT) }
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
@@ -492,8 +420,16 @@ private fun CreateGroupActivityDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = glass.glassHigh,
-        title = { Text("إضافة نشاط للمجموعة") },
+        containerColor = tokens.surfaceElevated,
+        shape = RoundedCornerShape(WesalDimens.RadiusXl),
+        title = {
+            Text(
+                text = "إضافة نشاط للمجموعة",
+                style = MaterialTheme.typography.titleLarge,
+                color = tokens.inkPrimary,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -504,44 +440,29 @@ private fun CreateGroupActivityDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     GroupActivityType.entries.forEach { t ->
-                        val sel = selectedType == t
-                        Surface(
-                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
-                            color = if (sel) MaterialTheme.colorScheme.primary else glass.glassLow,
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = WesalDimens.TouchMin)
-                                .clip(RoundedCornerShape(WesalDimens.RadiusMd))
-                                .clickable { selectedType = t },
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "${t.badgeEmoji} ${t.labelAr}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                        }
+                        WesalFilterPill(
+                            label = "${t.badgeEmoji} ${t.labelAr}",
+                            selected = selectedType == t,
+                            onClick = { selectedType = t },
+                        )
                     }
                 }
 
-                OutlinedTextField(
+                WesalTextField(
                     value = title,
                     onValueChange = { title = it.take(100) },
-                    label = { Text("العنوان") },
+                    label = "العنوان",
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("group_activity_title_input"),
                 )
 
-                OutlinedTextField(
+                WesalTextField(
                     value = description,
                     onValueChange = { description = it.take(400) },
-                    label = { Text("التفاصيل (اختياري)") },
+                    label = "التفاصيل (اختياري)",
+                    singleLine = false,
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -550,7 +471,8 @@ private fun CreateGroupActivityDialog(
                     Text(
                         text = "توقيت الفعالية",
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
+                        color = tokens.inkPrimary,
+                        fontWeight = FontWeight.SemiBold,
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -558,68 +480,31 @@ private fun CreateGroupActivityDialog(
                     ) {
                         scheduleOptions.forEachIndexed { idx, (label, _) ->
                             val sel = !useCustomEventTime && scheduleOptionIndex == idx
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else glass.glassLow,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (sel) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle,
-                                ),
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = WesalDimens.TouchMin)
-                                    .clip(RoundedCornerShape(WesalDimens.RadiusMd))
-                                    .clickable {
-                                        useCustomEventTime = false
-                                        scheduleOptionIndex = idx
-                                        eventTimeError = null
-                                    },
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
-                            color = if (useCustomEventTime) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else glass.glassLow,
-                            border = BorderStroke(
-                                1.dp,
-                                if (useCustomEventTime) MaterialTheme.colorScheme.primary else glass.glassBorderSubtle,
-                            ),
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = WesalDimens.TouchMin)
-                                .clip(RoundedCornerShape(WesalDimens.RadiusMd))
-                                .clickable {
+                            WesalFilterPill(
+                                label = label,
+                                selected = sel,
+                                onClick = {
+                                    useCustomEventTime = false
+                                    scheduleOptionIndex = idx
                                     eventTimeError = null
-                                    showDatePicker = true
-                                }
-                                .testTag("group_event_custom_datetime_button"),
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = if (useCustomEventTime) previewFmt.format(Date(customEventMillis)) else "📅 تاريخ ووقت مخصص",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (useCustomEventTime) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = if (useCustomEventTime) FontWeight.Bold else FontWeight.Medium,
-                                )
-                            }
+                                },
+                            )
                         }
+                        WesalFilterPill(
+                            label = if (useCustomEventTime) previewFmt.format(Date(customEventMillis)) else "📅 تاريخ ووقت مخصص",
+                            selected = useCustomEventTime,
+                            onClick = {
+                                eventTimeError = null
+                                showDatePicker = true
+                            },
+                            modifier = Modifier.testTag("group_event_custom_datetime_button"),
+                        )
                     }
                     if (!eventTimeError.isNullOrBlank()) {
                         Text(
                             text = eventTimeError.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
+                            color = tokens.statusError,
                         )
                     }
                 }
@@ -647,11 +532,17 @@ private fun CreateGroupActivityDialog(
                 },
                 modifier = Modifier.testTag("create_group_activity_confirm"),
             ) {
-                Text("نشر")
+                Text(
+                    text = "نشر",
+                    color = if (title.isNotBlank()) tokens.accentInk else tokens.inkDisabled,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = onDismiss) {
+                Text("إلغاء", color = tokens.inkSecondary)
+            }
         },
     )
 
@@ -693,3 +584,4 @@ private fun CreateGroupActivityDialog(
         )
     }
 }
+

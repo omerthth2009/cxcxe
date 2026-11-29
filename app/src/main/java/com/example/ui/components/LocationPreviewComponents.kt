@@ -29,13 +29,10 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,7 +58,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
-import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
+import com.example.ui.theme.WesalThemeTokens
 import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.floor
@@ -117,46 +115,49 @@ fun LocationMapPreviewBox(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val tokens = WesalThemeTokens.colors
     val tileInfo = remember(lat, lng, zoom) { computeOsmTileInfo(lat, lng, zoom) }
-    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryColor = tokens.accentSolid
+    val mapBase = tokens.canvasBase
+    val mapMid = tokens.surfaceElevated
+    val roadMinor = tokens.rimHighlight
     var tileLoaded by remember(tileInfo.tileUrl) { mutableStateOf(false) }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF131720))
-            .border(0.8.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)),
+            .clip(RoundedCornerShape(WesalDimens.RadiusMd))
+            .background(mapBase)
+            .border(WesalDimens.HairlineWidth, tokens.borderHairline, RoundedCornerShape(WesalDimens.RadiusMd)),
     ) {
         val boxW = maxWidth
         val boxH = maxHeight
 
-        // Stylized topological grid fallback underneath (visible offline or while OSM tile loads)
+        // Topological grid backdrop visible offline or while OSM tile loads
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.linearGradient(
-                    colors = listOf(Color(0xFF141923), Color(0xFF1A212E), Color(0xFF11151D))
+                    colors = listOf(mapBase, mapMid, mapBase)
                 )
             )
             val stepX = size.width / 8f
             val stepY = size.height / 5f
-            val gridColor = Color.White.copy(alpha = 0.06f)
+            val gridColor = Color.White.copy(alpha = if (tokens.isDark) 0.06f else 0.16f)
             for (i in 1..7) {
                 drawLine(gridColor, Offset(stepX * i, 0f), Offset(stepX * i, size.height), strokeWidth = 1.2f)
             }
             for (j in 1..4) {
                 drawLine(gridColor, Offset(0f, stepY * j), Offset(size.width, stepY * j), strokeWidth = 1.2f)
             }
-            // Diagonal road accent lines
             drawLine(
-                color = primaryColor.copy(alpha = 0.24f),
+                color = primaryColor.copy(alpha = 0.28f),
                 start = Offset(0f, size.height * 0.78f),
                 end = Offset(size.width, size.height * 0.22f),
                 strokeWidth = 6f,
             )
             drawLine(
-                color = Color.White.copy(alpha = 0.09f),
+                color = roadMinor,
                 start = Offset(size.width * 0.22f, 0f),
                 end = Offset(size.width * 0.68f, size.height),
                 strokeWidth = 4f,
@@ -177,7 +178,6 @@ fun LocationMapPreviewBox(
             error = { /* Grid backdrop already rendered cleanly underneath */ },
         )
 
-        // Pin position: match exact coordinate inside loaded OSM tile, or center when showing fallback grid
         val pinX = if (tileLoaded) boxW * tileInfo.pinXFraction else boxW * 0.5f
         val pinY = if (tileLoaded) boxH * tileInfo.pinYFraction else boxH * 0.5f
 
@@ -198,21 +198,21 @@ fun LocationMapPreviewBox(
                     .size(28.dp)
                     .clip(CircleShape)
                     .background(primaryColor)
-                    .border(2.dp, Color.White, CircleShape),
+                    .border(2.dp, tokens.onAccentSolid, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.LocationOn,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = tokens.onAccentSolid,
                     modifier = Modifier.size(18.dp),
                 )
             }
         }
 
         Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = Color.Black.copy(alpha = 0.66f),
+            shape = RoundedCornerShape(WesalDimens.RadiusSm),
+            color = tokens.mediaScrim.copy(alpha = 0.72f),
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(8.dp),
@@ -220,7 +220,7 @@ fun LocationMapPreviewBox(
             Text(
                 text = String.format(Locale.US, "%.5f, %.5f", lat, lng),
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
+                color = tokens.onAccentSolid,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             )
         }
@@ -235,21 +235,27 @@ fun LocationSharePreviewDialog(
     onConfirmSend: (lat: Double, lng: Double, finalLabel: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     var editableLabel by remember(draft.lat, draft.lng, draft.label) {
         mutableStateOf(draft.label)
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = glass.glassHigh,
+        containerColor = tokens.surfaceElevated,
+        shape = RoundedCornerShape(WesalDimens.RadiusXl),
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("معاينة الموقع قبل الإرسال", fontWeight = FontWeight.Bold)
+                Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = tokens.accentInk)
+                Text(
+                    text = "معاينة الموقع قبل الإرسال",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = tokens.inkPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         },
         text = {
@@ -268,17 +274,9 @@ fun LocationSharePreviewDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     draft.accuracyMeters?.takeIf { it > 0f }?.let { acc ->
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                        ) {
-                            Text(
-                                text = "دقة تحديد الموقع: ±${acc.roundToInt()} م",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
-                        }
+                        WesalBadgePill(
+                            text = "دقة تحديد الموقع: ±${acc.roundToInt()} م",
+                        )
                     } ?: Spacer(Modifier.width(1.dp))
 
                     TextButton(
@@ -287,22 +285,30 @@ fun LocationSharePreviewDialog(
                         modifier = Modifier.testTag("refresh_location_preview_button"),
                     ) {
                         if (isRefreshing) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(
+                                color = tokens.accentInk,
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                            )
                             Spacer(Modifier.width(6.dp))
                         } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = tokens.accentInk,
+                                modifier = Modifier.size(16.dp),
+                            )
                             Spacer(Modifier.width(4.dp))
                         }
-                        Text("تحديث")
+                        Text("تحديث", color = tokens.accentInk)
                     }
                 }
 
-                OutlinedTextField(
+                WesalTextField(
                     value = editableLabel,
                     onValueChange = { editableLabel = it.take(140) },
-                    label = { Text("وصف المكان (اختياري)") },
+                    label = "وصف المكان (اختياري)",
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("location_label_input"),
@@ -310,7 +316,9 @@ fun LocationSharePreviewDialog(
             }
         },
         confirmButton = {
-            Button(
+            WesalPrimaryButton(
+                text = "إرسال الموقع",
+                icon = Icons.AutoMirrored.Rounded.Send,
                 onClick = {
                     val cleanLabel = editableLabel.trim().ifBlank {
                         String.format(Locale.US, "%.5f, %.5f", draft.lat, draft.lng)
@@ -318,18 +326,14 @@ fun LocationSharePreviewDialog(
                     onConfirmSend(draft.lat, draft.lng, cleanLabel)
                 },
                 modifier = Modifier.testTag("confirm_share_location_button"),
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("إرسال الموقع")
-            }
+            )
         },
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("cancel_share_location_button"),
             ) {
-                Text("إلغاء")
+                Text("إلغاء", color = tokens.inkSecondary)
             }
         },
     )
@@ -345,12 +349,13 @@ fun LocationDetailPreviewDialog(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val coordsText = remember(lat, lng) { String.format(Locale.US, "%.6f, %.6f", lat, lng) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = glass.glassHigh,
+        containerColor = tokens.surfaceElevated,
+        shape = RoundedCornerShape(WesalDimens.RadiusXl),
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -362,21 +367,23 @@ fun LocationDetailPreviewDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = tokens.accentInk)
                     Text(
                         text = label.ifBlank { "الموقع المشارَك" },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = tokens.inkPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(WesalDimens.TouchMin)
                         .testTag("close_location_detail_button"),
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق")
+                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = tokens.inkSecondary)
                 }
             }
         },
@@ -391,9 +398,9 @@ fun LocationDetailPreviewDialog(
                     modifier = Modifier.testTag("location_detail_map_preview"),
                 )
 
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = glass.glassMedium,
+                WesalPanel(
+                    shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                    containerColor = tokens.surfaceInput,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -407,11 +414,12 @@ fun LocationDetailPreviewDialog(
                             Text(
                                 text = "الإحداثيات",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = tokens.inkMuted,
                             )
                             Text(
                                 text = coordsText,
                                 style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.inkPrimary,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
@@ -421,17 +429,23 @@ fun LocationDetailPreviewDialog(
                                 onShowMessage("تم نسخ الإحداثيات")
                             },
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(WesalDimens.TouchMin)
                                 .testTag("copy_location_coords_button"),
                         ) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = "نسخ الإحداثيات")
+                            Icon(
+                                Icons.Rounded.ContentCopy,
+                                contentDescription = "نسخ الإحداثيات",
+                                tint = tokens.accentInk,
+                            )
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            Button(
+            WesalPrimaryButton(
+                text = "فتح في الخرائط",
+                icon = Icons.AutoMirrored.Rounded.OpenInNew,
                 onClick = {
                     val geoUri = Uri.parse("geo:$lat,$lng?q=$lat,$lng(${Uri.encode(label)})")
                     val opened = runCatching {
@@ -448,16 +462,14 @@ fun LocationDetailPreviewDialog(
                     }
                 },
                 modifier = Modifier.testTag("open_external_maps_button"),
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("فتح في الخرائط")
-            }
+            )
         },
         dismissButton = {
-            OutlinedButton(onClick = onDismiss) {
-                Text("إغلاق")
-            }
+            WesalSecondaryButton(
+                text = "إغلاق",
+                onClick = onDismiss,
+            )
         },
     )
 }
+

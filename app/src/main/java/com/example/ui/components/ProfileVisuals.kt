@@ -437,6 +437,7 @@ fun AvatarFramePreviewCircle(
     frame: AvatarFramePreset,
     size: Dp = 32.dp,
 ) {
+    val tokens = com.example.ui.theme.WesalThemeTokens.colors
     val ringBrush = Brush.linearGradient(
         colors = listOf(Color(frame.startColorLong), Color(frame.endColorLong))
     )
@@ -453,7 +454,7 @@ fun AvatarFramePreviewCircle(
             .clip(CircleShape)
             .background(
                 if (frame == AvatarFramePreset.CLASSIC) {
-                    MaterialTheme.colorScheme.surfaceVariant
+                    tokens.surfaceInput
                 } else {
                     Color(frame.startColorLong).copy(alpha = 0.22f)
                 }
@@ -475,7 +476,7 @@ fun FullscreenAvatarViewerDialog(
     photoUrl: String? = null,
     onDismiss: () -> Unit,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = com.example.ui.theme.WesalThemeTokens.colors
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -484,7 +485,7 @@ fun FullscreenAvatarViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xEE0E1013))
+                .background(tokens.mediaScrim.copy(alpha = 0.94f))
                 .clickable(onClick = onDismiss)
                 .padding(24.dp),
         ) {
@@ -508,14 +509,13 @@ fun FullscreenAvatarViewerDialog(
                     size = 200.dp,
                     photoBase64 = photoBase64,
                     framePreset = frame,
-                    frameGapColor = Color(0xFF15181D),
+                    frameGapColor = tokens.surfaceElevated,
                     photoUrl = photoUrl,
                 )
 
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFF15181D),
-                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
+                WesalPanel(
+                    shape = RoundedCornerShape(com.example.ui.theme.WesalDimens.RadiusLg),
+                    containerColor = tokens.surfaceElevated,
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -529,8 +529,8 @@ fun FullscreenAvatarViewerDialog(
                             Text(
                                 text = displayName,
                                 style = MaterialTheme.typography.titleLarge,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
+                                color = tokens.inkPrimary,
+                                fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center,
                             )
                             WesalProfileBadgeIcon(badge = badge, size = 20.dp)
@@ -539,7 +539,7 @@ fun FullscreenAvatarViewerDialog(
                             Text(
                                 text = "@$username",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = Color(0xFF91A7FF),
+                                color = tokens.accentInk,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
@@ -551,7 +551,7 @@ fun FullscreenAvatarViewerDialog(
                                     frame.takeIf { it != AvatarFramePreset.CLASSIC }?.let { "إطار: ${it.labelAr}" },
                                 ).joinToString(" • "),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.78f),
+                                color = tokens.inkSecondary,
                             )
                         }
                     }
@@ -562,15 +562,15 @@ fun FullscreenAvatarViewerDialog(
                 onClick = onDismiss,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .size(48.dp)
+                    .size(com.example.ui.theme.WesalDimens.TouchMin)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.16f))
+                    .background(tokens.surfaceOverlay.copy(alpha = 0.85f))
                     .testTag("fullscreen_avatar_close_button"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "إغلاق معاينة الصورة",
-                    tint = Color.White,
+                    tint = tokens.inkPrimary,
                 )
             }
         }

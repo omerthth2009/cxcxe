@@ -24,10 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -66,12 +63,16 @@ import com.example.ui.auth.UsernameSetupScreen
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.WesalLottieLoadingIndicator
+import com.example.ui.components.WesalPrimaryButton
+import com.example.ui.components.WesalSecondaryButton
 import com.example.ui.screens.GuestAppShell
 import com.example.ui.screens.MainAppNavHost
 import com.example.ui.theme.AppAccentPalette
 import com.example.ui.theme.BubbleStylePreset
 import com.example.ui.theme.WallpaperPreset
+import com.example.ui.theme.WesalDimens
 import com.example.ui.theme.WesalTheme
+import com.example.ui.theme.WesalThemeTokens
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -339,17 +340,18 @@ private fun AppAuthGate(
 
                 when {
                     firestoreDb == null || authRepo == null -> {
+                        val tokens = WesalThemeTokens.colors
                         AuroraGlassBackground {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(WesalDimens.GroupGap),
                                 ) {
                                     WesalLottieLoadingIndicator(size = 80.dp)
                                     Text(
                                         text = "جارٍ تجهيز حسابك على وصال…",
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = tokens.inkSecondary,
                                     )
                                 }
                             }
@@ -357,17 +359,18 @@ private fun AppAuthGate(
                     }
 
                     effectiveProfile == null && state.isSyncingProfile -> {
+                        val tokens = WesalThemeTokens.colors
                         AuroraGlassBackground {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(WesalDimens.GroupGap),
                                 ) {
                                     WesalLottieLoadingIndicator(size = 80.dp)
                                     Text(
                                         text = "جارٍ تجهيز حسابك على وصال…",
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = tokens.inkSecondary,
                                     )
                                 }
                             }
@@ -392,22 +395,22 @@ private fun AppAuthGate(
                                         subtitle = state.syncError.orEmpty(),
                                         isError = true,
                                     )
-                                    Button(onClick = {
-                                        scope.launch { authManager.retryProfileLink() }
-                                    }) {
-                                        Text("إعادة المحاولة")
-                                    }
-                                    OutlinedButton(onClick = {
-                                        scope.launch {
-                                            authManager.signOut(context) {
-                                                CloudBackupScheduler.cancelAll(context.applicationContext)
-                                                MessageOutboxScheduler.cancelAll(context.applicationContext)
-                                                ScheduledMessageScheduler.cancelAll(context.applicationContext)
+                                    WesalPrimaryButton(
+                                        text = "إعادة المحاولة",
+                                        onClick = { scope.launch { authManager.retryProfileLink() } },
+                                    )
+                                    WesalSecondaryButton(
+                                        text = "تسجيل الخروج",
+                                        onClick = {
+                                            scope.launch {
+                                                authManager.signOut(context) {
+                                                    CloudBackupScheduler.cancelAll(context.applicationContext)
+                                                    MessageOutboxScheduler.cancelAll(context.applicationContext)
+                                                    ScheduledMessageScheduler.cancelAll(context.applicationContext)
+                                                }
                                             }
-                                        }
-                                    }) {
-                                        Text("تسجيل الخروج")
-                                    }
+                                        },
+                                    )
                                 }
                             }
                         }

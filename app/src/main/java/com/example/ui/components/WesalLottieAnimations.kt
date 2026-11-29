@@ -31,14 +31,15 @@ import com.airbnb.lottie.compose.rememberLottieComposition
 import com.airbnb.lottie.compose.rememberLottieDynamicProperties
 import com.airbnb.lottie.compose.rememberLottieDynamicProperty
 import com.example.R
-import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
+import com.example.ui.theme.WesalThemeTokens
 
 @Composable
 fun WesalLottieLoadingIndicator(
     modifier: Modifier = Modifier,
     size: Dp = 56.dp,
-    primaryColor: Color = MaterialTheme.colorScheme.primary,
-    secondaryColor: Color = MaterialTheme.colorScheme.tertiary,
+    primaryColor: Color = WesalThemeTokens.colors.accentSolid,
+    secondaryColor: Color = WesalThemeTokens.colors.accentInk,
 ) {
     val composition by rememberLottieComposition(
         LottieCompositionSpec.RawRes(R.raw.lottie_wesal_loading)
@@ -93,8 +94,8 @@ fun WesalLottieLoadingIndicator(
 fun WesalLottieSuccessBadge(
     modifier: Modifier = Modifier,
     size: Dp = 56.dp,
-    accentColor: Color = LocalWesalColors.current.onlinePulse,
-    checkColor: Color = Color.White,
+    accentColor: Color = WesalThemeTokens.colors.statusSuccess,
+    checkColor: Color = WesalThemeTokens.colors.onAccentSolid,
     triggerKey: Any = Unit,
     onAnimationFinished: (() -> Unit)? = null,
 ) {
@@ -152,8 +153,8 @@ fun WesalLottieSuccessBadge(
 fun WesalLottieChatLoadingBadge(
     modifier: Modifier = Modifier,
     size: Dp = 52.dp,
-    primaryColor: Color = MaterialTheme.colorScheme.primary,
-    dotColor: Color = MaterialTheme.colorScheme.tertiary,
+    primaryColor: Color = WesalThemeTokens.colors.accentSolid,
+    dotColor: Color = WesalThemeTokens.colors.accentInk,
 ) {
     val composition by rememberLottieComposition(
         LottieCompositionSpec.RawRes(R.raw.lottie_wesal_chat_loading)
@@ -219,15 +220,15 @@ fun WesalLottieStatusPill(
     label: String,
     isSuccess: Boolean,
     modifier: Modifier = Modifier,
-    accentColor: Color = if (isSuccess) LocalWesalColors.current.onlinePulse else MaterialTheme.colorScheme.primary,
+    accentColor: Color = if (isSuccess) WesalThemeTokens.colors.statusSuccess else WesalThemeTokens.colors.accentInk,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = glass.glassHigh,
-        tonalElevation = 4.dp,
-        shadowElevation = 6.dp,
-        border = BorderStroke(0.8.dp, accentColor.copy(alpha = 0.34f)),
+        shape = RoundedCornerShape(WesalDimens.RadiusLg),
+        color = tokens.surfaceElevated,
+        tonalElevation = WesalDimens.ElevationNone,
+        shadowElevation = WesalDimens.ElevationMedium,
+        border = BorderStroke(WesalDimens.HairlineWidth, accentColor.copy(alpha = 0.34f)),
         modifier = modifier,
     ) {
         Row(
@@ -249,7 +250,7 @@ fun WesalLottieStatusPill(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = tokens.inkPrimary,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -257,3 +258,4 @@ fun WesalLottieStatusPill(
         }
     }
 }
+

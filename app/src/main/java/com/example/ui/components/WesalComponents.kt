@@ -4,13 +4,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -99,6 +97,8 @@ import com.example.ui.theme.AvatarPalette
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WallpaperPreset
 import com.example.ui.theme.WesalDimens
+import com.example.ui.theme.WesalMotion
+import com.example.ui.theme.WesalThemeTokens
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -109,15 +109,12 @@ import kotlin.math.sin
 
 fun Modifier.wesalPressScale(
     interactionSource: MutableInteractionSource,
-    pressedScale: Float = 0.968f,
+    pressedScale: Float = WesalMotion.PressScaleButton,
 ): Modifier = composed {
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed) pressedScale else 1f,
-        animationSpec = spring(
-            dampingRatio = 0.65f,
-            stiffness = Spring.StiffnessMedium,
-        ),
+        animationSpec = WesalMotion.tactileSpring(),
         label = "wesalPressScale",
     )
     this.graphicsLayer {
@@ -127,8 +124,8 @@ fun Modifier.wesalPressScale(
 }
 
 fun Modifier.wesalInteractiveTilt(
-    maxTiltDegrees: Float = 5f,
-    pressScale: Float = 0.986f,
+    maxTiltDegrees: Float = 4f,
+    pressScale: Float = WesalMotion.PressScaleSubtle,
 ): Modifier = composed {
     var targetRotX by remember { mutableFloatStateOf(0f) }
     var targetRotY by remember { mutableFloatStateOf(0f) }
@@ -136,17 +133,17 @@ fun Modifier.wesalInteractiveTilt(
 
     val animRotX by animateFloatAsState(
         targetValue = targetRotX,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = WesalMotion.snappySpring(),
         label = "tiltRotX",
     )
     val animRotY by animateFloatAsState(
         targetValue = targetRotY,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = WesalMotion.snappySpring(),
         label = "tiltRotY",
     )
     val animScale by animateFloatAsState(
         targetValue = if (isTouched) pressScale else 1f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+        animationSpec = WesalMotion.tactileSpring(),
         label = "tiltScale",
     )
 
@@ -180,106 +177,106 @@ fun Modifier.wesalInteractiveTilt(
 }
 
 @Composable
+fun WesalCanvasBackground(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    AuroraGlassBackground(modifier = modifier, content = content)
+}
+
+@Composable
 fun AuroraGlassBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val tokens = WesalThemeTokens.colors
     val glass = LocalWesalColors.current
-    val baseColor = glass.canvasBase
-    val orb1 = glass.orbViolet
-    val orb2 = glass.orbBlue
-    val orb3 = glass.orbIndigo
-    val isDark = glass.isDark
-    val orbAlpha1 = if (isDark) 0.55f else 0.72f
-    val orbAlpha2 = if (isDark) 0.45f else 0.62f
-    val orbAlpha3 = if (isDark) 0.35f else 0.48f
+    val baseColor = tokens.canvasBase
+    val accentGlow = tokens.accentSolid
+    val secondaryGlow = glass.orbBlue
+    val isDark = tokens.isDark
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .drawWithCache {
-                val r1 = size.maxDimension * 0.62f
-                val r2 = size.maxDimension * 0.58f
-                val r3 = size.maxDimension * 0.48f
-                val b1 = Brush.radialGradient(
-                    colors = listOf(orb1.copy(alpha = orbAlpha1), Color.Transparent),
-                    center = Offset(size.width * 0.88f, size.height * 0.08f),
-                    radius = r1,
+                val topGlow = Brush.radialGradient(
+                    colors = listOf(
+                        accentGlow.copy(alpha = if (isDark) 0.10f else 0.08f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.50f, size.height * -0.05f),
+                    radius = size.maxDimension * 0.65f,
                 )
-                val b2 = Brush.radialGradient(
-                    colors = listOf(orb2.copy(alpha = orbAlpha2), Color.Transparent),
-                    center = Offset(size.width * 0.10f, size.height * 0.78f),
-                    radius = r2,
-                )
-                val b3 = Brush.radialGradient(
-                    colors = listOf(orb3.copy(alpha = orbAlpha3), Color.Transparent),
-                    center = Offset(size.width * 0.52f, size.height * 0.42f),
-                    radius = r3,
+                val lowerDepth = Brush.radialGradient(
+                    colors = listOf(
+                        secondaryGlow.copy(alpha = if (isDark) 0.35f else 0.45f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.15f, size.height * 0.90f),
+                    radius = size.maxDimension * 0.60f,
                 )
                 onDrawBehind {
                     drawRect(baseColor)
-                    drawRect(b1)
-                    drawRect(b2)
-                    drawRect(b3)
+                    drawRect(topGlow)
+                    drawRect(lowerDepth)
                 }
             },
-    ) {
-        WesalMirageAuroraLayer(
-            primaryGlow = orb1.copy(alpha = 0.24f),
-            secondaryGlow = orb2.copy(alpha = 0.22f),
-            tertiaryGlow = orb3.copy(alpha = 0.18f),
-            intensity = if (isDark) 0.28f else 0.20f,
-            modifier = Modifier.matchParentSize(),
-        )
-        content()
-    }
+        content = content,
+    )
 }
 
 @Composable
 fun FrostedGlassSurface(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(WesalDimens.RadiusLg),
-    containerColor: Color = LocalWesalColors.current.glassHigh,
+    containerColor: Color = WesalThemeTokens.colors.surfaceGrouped,
     borderHighlight: Boolean = true,
-    elevation: Dp = 0.dp,
+    elevation: Dp = WesalDimens.ElevationNone,
     enableBackdropBlur: Boolean = false,
     blurRadius: Int = 16,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val tokens = WesalThemeTokens.colors
     val glass = LocalWesalColors.current
     val nativeSafe = isWesalNativeGpuSafe()
     val interactionSource = remember { MutableInteractionSource() }
     val borderBrush = if (borderHighlight) {
         Brush.verticalGradient(
             colors = listOf(
-                glass.glassBorderHighlight.copy(alpha = if (glass.isDark) 0.55f else 0.75f),
-                glass.glassBorderBottom.copy(alpha = if (glass.isDark) 0.35f else 0.45f),
+                tokens.borderHairline,
+                tokens.borderSubtle,
             )
         )
     } else {
-        val subtle = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.34f)
+        val subtle = tokens.borderSubtle.copy(alpha = 0.7f)
         Brush.verticalGradient(colors = listOf(subtle, subtle))
     }
-    val topSheenColor = Color.White.copy(alpha = if (glass.isDark) 0.048f else 0.44f)
+    val topSheenColor = tokens.rimHighlight
     val shadowMod = if (elevation > 0.dp) {
         Modifier.shadow(
             elevation = elevation,
             shape = shape,
             clip = false,
-            ambientColor = glass.glassShadow,
-            spotColor = glass.glassShadow,
+            ambientColor = tokens.shadowAmbient,
+            spotColor = tokens.shadowAmbient,
         )
     } else {
         Modifier
     }
     val pressMod = if (onClick != null) {
-        Modifier.wesalPressScale(interactionSource = interactionSource, pressedScale = 0.985f)
+        Modifier.wesalPressScale(interactionSource = interactionSource, pressedScale = WesalMotion.PressScaleSubtle)
     } else {
         Modifier
     }
-    val resolvedContainerColor = if (enableBackdropBlur && nativeSafe && LocalWesalSky.current != null) {
-        containerColor.copy(alpha = (containerColor.alpha * 0.76f).coerceIn(0.54f, 0.84f))
+    val resolvedContainerColor = if (
+        enableBackdropBlur &&
+        nativeSafe &&
+        LocalWesalSky.current != null &&
+        !LocalWesalInsideSkySource.current
+    ) {
+        containerColor.copy(alpha = (containerColor.alpha * 0.78f).coerceIn(0.62f, 0.88f))
     } else {
         containerColor
     }
@@ -293,7 +290,7 @@ fun FrostedGlassSurface(
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(topSheenColor, Color.Transparent),
-                    endY = (size.height * 0.42f).coerceAtLeast(1f),
+                    endY = (size.height * 0.35f).coerceAtLeast(1f),
                 )
             )
         }
@@ -310,7 +307,7 @@ fun FrostedGlassSurface(
             }
         )
 
-    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+    CompositionLocalProvider(LocalContentColor provides tokens.inkPrimary) {
         Box(modifier = baseMod, content = content)
     }
 }
@@ -318,30 +315,23 @@ fun FrostedGlassSurface(
 @Composable
 fun GlassIconContainer(
     icon: ImageVector,
-    tint: Color = MaterialTheme.colorScheme.primary,
-    backgroundColor: Color = tint.copy(alpha = 0.11f),
+    tint: Color = WesalThemeTokens.colors.accentInk,
+    backgroundColor: Color = tint.copy(alpha = 0.12f),
     containerSize: Dp = 38.dp,
     iconSize: Dp = 20.dp,
     shape: Shape = RoundedCornerShape(WesalDimens.RadiusSm),
     contentDescription: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     Box(
         modifier = modifier
             .size(containerSize)
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        backgroundColor.copy(alpha = (backgroundColor.alpha * 1.35f).coerceAtMost(0.32f)),
-                        backgroundColor,
-                    )
-                )
-            )
+            .background(backgroundColor)
             .border(
                 width = WesalDimens.HairlineWidth,
-                color = tint.copy(alpha = if (glass.isDark) 0.24f else 0.16f),
+                color = tint.copy(alpha = if (tokens.isDark) 0.22f else 0.16f),
                 shape = shape,
             ),
         contentAlignment = Alignment.Center,
@@ -363,72 +353,13 @@ fun GlassGradientButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(WesalDimens.RadiusMd)
-    val primary = MaterialTheme.colorScheme.primary
-    val tertiary = MaterialTheme.colorScheme.tertiary
-    val activeBrush = Brush.linearGradient(colors = listOf(primary, tertiary))
-
-    Button(
-        onClick = onClick,
+    WesalPrimaryButton(
+        text = text,
+        icon = icon,
         enabled = enabled,
-        interactionSource = interactionSource,
-        shape = shape,
-        contentPadding = PaddingValues(0.dp),
-        border = if (enabled) BorderStroke(0.75.dp, Color.White.copy(alpha = 0.24f)) else null,
-        elevation = ButtonDefaults.buttonElevation(
-            defaultElevation = if (enabled) 4.dp else 0.dp,
-            pressedElevation = 1.dp,
-            disabledElevation = 0.dp,
-        ),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (enabled) Color.Transparent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f),
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            disabledContainerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f),
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        ),
-        modifier = modifier
-            .wesalPressScale(interactionSource = interactionSource, pressedScale = 0.962f)
-            .height(48.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .defaultMinSize(minHeight = 48.dp)
-                .then(
-                    if (enabled) {
-                        Modifier
-                            .background(activeBrush)
-                            .drawBehind {
-                                drawRect(
-                                    Brush.verticalGradient(
-                                        colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
-                                        endY = size.height * 0.5f,
-                                    )
-                                )
-                            }
-                    } else {
-                        Modifier
-                    }
-                )
-                .padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(19.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-    }
+        onClick = onClick,
+        modifier = modifier,
+    )
 }
 
 data class DockTabItem(
@@ -446,21 +377,21 @@ fun FloatingGlassBottomDock(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val nativeSafe = isWesalNativeGpuSafe()
     val hasSky = LocalWesalSky.current != null
     val dockContainerColor = if (nativeSafe && hasSky) {
-        glass.canvasSecondary.copy(alpha = if (glass.isDark) 0.68f else 0.74f)
+        tokens.surfaceBase.copy(alpha = if (tokens.isDark) 0.76f else 0.84f)
     } else {
-        glass.canvasSecondary.copy(alpha = if (glass.isDark) 0.96f else 0.97f)
+        tokens.surfaceBase.copy(alpha = if (tokens.isDark) 0.97f else 0.98f)
     }
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .wesalLiquidGlassLens(blurRadius = 20, enabled = nativeSafe && hasSky),
         color = dockContainerColor,
-        shadowElevation = 10.dp,
-        tonalElevation = 2.dp,
+        shadowElevation = WesalDimens.ElevationHigh,
+        tonalElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier
@@ -468,11 +399,8 @@ fun FloatingGlassBottomDock(
                 .drawBehind {
                     drawRect(
                         brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = if (glass.isDark) 0.04f else 0.55f),
-                                Color.Transparent,
-                            ),
-                            endY = 24.dp.toPx(),
+                            colors = listOf(tokens.rimHighlight, Color.Transparent),
+                            endY = 20.dp.toPx(),
                         )
                     )
                 }
@@ -480,7 +408,7 @@ fun FloatingGlassBottomDock(
         ) {
             HorizontalDivider(
                 thickness = WesalDimens.DividerThickness,
-                color = glass.glassBorderHighlight,
+                color = tokens.borderHairline,
             )
             Row(
                 modifier = Modifier
@@ -496,7 +424,7 @@ fun FloatingGlassBottomDock(
                         icon = if (selectedIndex == index) item.selectedIcon else item.unselectedIcon,
                         selected = selectedIndex == index,
                         badgeCount = item.badgeCount,
-                        barBg = glass.canvasSecondary,
+                        barBg = tokens.surfaceBase,
                         onClick = { onSelect(index) },
                         modifier = Modifier
                             .weight(1f)
@@ -516,58 +444,50 @@ fun GlassNavDockItem(
     badgeCount: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    barBg: Color = LocalWesalColors.current.canvasSecondary,
+    barBg: Color = WesalThemeTokens.colors.surfaceBase,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val interactionSource = remember { MutableInteractionSource() }
     val indicatorColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            Color.Transparent
-        },
-        animationSpec = tween(180),
+        targetValue = if (selected) tokens.accentSoft else Color.Transparent,
+        animationSpec = WesalMotion.fastTween(),
         label = "dockIndicatorBg",
     )
     val indicatorBorderColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.primary.copy(alpha = if (glass.isDark) 0.34f else 0.20f)
-        } else {
-            Color.Transparent
-        },
-        animationSpec = tween(180),
+        targetValue = if (selected) tokens.accentInk.copy(alpha = 0.32f) else Color.Transparent,
+        animationSpec = WesalMotion.fastTween(),
         label = "dockIndicatorBorder",
     )
     val indicatorWidth by animateDpAsState(
         targetValue = if (selected) 56.dp else 28.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+        animationSpec = WesalMotion.tactileSpring(),
         label = "dockIndicatorWidth",
     )
     val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.09f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 480f),
+        targetValue = if (selected) 1.07f else 1f,
+        animationSpec = WesalMotion.tactileSpring(),
         label = "dockIconScale",
     )
     val itemLiftY by animateFloatAsState(
-        targetValue = if (selected) -3.5f else 0f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 460f),
+        targetValue = if (selected) -2f else 0f,
+        animationSpec = WesalMotion.tactileSpring(),
         label = "dockLiftY",
     )
     val iconColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = tween(160),
+        targetValue = if (selected) tokens.accentInk else tokens.inkSecondary,
+        animationSpec = WesalMotion.fastTween(),
         label = "dockIconTint",
     )
     val labelColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = tween(160),
+        targetValue = if (selected) tokens.accentInk else tokens.inkMuted,
+        animationSpec = WesalMotion.fastTween(),
         label = "dockLabelTint",
     )
 
     Column(
         modifier = modifier
             .defaultMinSize(minHeight = WesalDimens.TouchMin)
-            .wesalPressScale(interactionSource = interactionSource, pressedScale = 0.92f)
+            .wesalPressScale(interactionSource = interactionSource, pressedScale = WesalMotion.PressScaleCompact)
             .clip(RoundedCornerShape(WesalDimens.RadiusMd))
             .clickable(
                 interactionSource = interactionSource,
@@ -591,14 +511,14 @@ fun GlassNavDockItem(
                     .height(28.dp)
                     .clip(CircleShape)
                     .background(indicatorColor)
-                    .border(0.7.dp, indicatorBorderColor, CircleShape),
+                    .border(WesalDimens.HairlineWidth, indicatorBorderColor, CircleShape),
             )
             BadgedBox(
                 badge = {
                     if (badgeCount > 0) {
                         Badge(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = Color.White,
+                            containerColor = tokens.accentSolid,
+                            contentColor = tokens.onAccentSolid,
                             modifier = Modifier.border(1.5.dp, barBg, CircleShape),
                         ) {
                             Text(
@@ -626,7 +546,7 @@ fun GlassNavDockItem(
         Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+            style = MaterialTheme.typography.labelSmall,
             color = labelColor,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
@@ -650,11 +570,11 @@ fun WesalAvatar(
     frameGapColor: Color? = null,
     photoUrl: String? = null,
 ) {
-    val primaryColor = if (isSavedMessages) MaterialTheme.colorScheme.primary else AvatarPalette[abs(colorIndex) % AvatarPalette.size]
+    val tokens = WesalThemeTokens.colors
+    val primaryColor = if (isSavedMessages) tokens.accentSolid else AvatarPalette[abs(colorIndex) % AvatarPalette.size]
     val secondaryColor = if (isSavedMessages) MaterialTheme.colorScheme.tertiary else AvatarPalette[(abs(colorIndex) + 3) % AvatarPalette.size]
     val initials = rememberInitials(name, isGroup)
-    val glass = LocalWesalColors.current
-    val resolvedGapColor = frameGapColor ?: glass.canvasSecondary
+    val resolvedGapColor = frameGapColor ?: tokens.surfaceBase
     val hasCustomFrame = !isSavedMessages && framePreset != AvatarFramePreset.CLASSIC
     val outerRingWidth = if (hasCustomFrame) (size.value * 0.056f).dp.coerceIn(2.dp, 4.dp) else 0.8.dp
     val innerGapWidth = if (hasCustomFrame) (size.value * 0.028f).dp.coerceIn(1.2.dp, 2.2.dp) else 0.dp
@@ -681,17 +601,17 @@ fun WesalAvatar(
             )
         )
     } else {
-        val rim = MaterialTheme.colorScheme.outlineVariant
+        val rim = tokens.borderHairline
         Brush.linearGradient(colors = listOf(rim, rim))
     }
 
     val avatarShadowMod = if (hasCustomFrame || size >= 52.dp) {
         Modifier.shadow(
-            elevation = if (hasCustomFrame) 6.dp else 3.dp,
+            elevation = if (hasCustomFrame) 4.dp else 2.dp,
             shape = CircleShape,
             clip = false,
-            ambientColor = if (hasCustomFrame) Color(framePreset.startColorLong).copy(alpha = 0.45f) else glass.glassShadow,
-            spotColor = if (hasCustomFrame) Color(framePreset.endColorLong).copy(alpha = 0.45f) else glass.glassShadow,
+            ambientColor = tokens.shadowAmbient,
+            spotColor = tokens.shadowAmbient,
         )
     } else {
         Modifier
@@ -737,13 +657,13 @@ fun WesalAvatar(
                     Icon(
                         imageVector = Icons.Rounded.Group,
                         contentDescription = "مجموعة",
-                        tint = Color.White,
+                        tint = tokens.onAccentSolid,
                         modifier = Modifier.size(size * 0.46f),
                     )
                 } else {
                     Text(
                         text = initials,
-                        color = Color.White,
+                        color = tokens.onAccentSolid,
                         style = when {
                             size >= 72.dp -> MaterialTheme.typography.headlineSmall
                             size >= 52.dp -> MaterialTheme.typography.titleLarge
@@ -757,7 +677,7 @@ fun WesalAvatar(
                 Icon(
                     imageVector = Icons.Rounded.Bookmark,
                     contentDescription = "الرسائل المحفوظة",
-                    tint = Color.White,
+                    tint = tokens.onAccentSolid,
                     modifier = Modifier.size(size * 0.46f),
                 )
             } else if (cleanPhotoUrl != null) {
@@ -778,14 +698,13 @@ fun WesalAvatar(
             } else {
                 fallbackContent()
             }
-            // Subtle glass rim reflection over avatar sphere
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawWithCache {
                         val canvasSize = this@drawWithCache.size
                         val sheen = Brush.radialGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                            colors = listOf(tokens.rimHighlight, Color.Transparent),
                             center = Offset(canvasSize.width * 0.28f, canvasSize.height * 0.22f),
                             radius = canvasSize.maxDimension * 0.65f,
                         )
@@ -797,22 +716,22 @@ fun WesalAvatar(
             )
         }
         if (online && !isSavedMessages) {
-            val dotSize = (size.value * 0.25f).dp.coerceIn(10.dp, 16.dp)
+            val dotSize = (size.value * 0.25f).dp.coerceIn(10.dp, 15.dp)
             val pulseTransition = rememberInfiniteTransition(label = "onlinePulseRing")
             val haloScale by pulseTransition.animateFloat(
                 initialValue = 1f,
-                targetValue = 1.55f,
+                targetValue = 1.48f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+                    animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
                     repeatMode = RepeatMode.Restart,
                 ),
                 label = "haloScale",
             )
             val haloAlpha by pulseTransition.animateFloat(
-                initialValue = 0.48f,
+                initialValue = 0.42f,
                 targetValue = 0f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+                    animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
                     repeatMode = RepeatMode.Restart,
                 ),
                 label = "haloAlpha",
@@ -832,13 +751,13 @@ fun WesalAvatar(
                             alpha = haloAlpha
                         }
                         .clip(CircleShape)
-                        .background(glass.onlinePulse)
+                        .background(tokens.statusSuccess)
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(CircleShape)
-                        .background(glass.onlinePulse)
+                        .background(tokens.statusSuccess)
                         .border(2.dp, resolvedGapColor, CircleShape)
                 )
             }
@@ -864,15 +783,15 @@ fun SegmentedStatusRing(
     size: Dp = 60.dp,
     content: @Composable () -> Unit,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val count = segmentCount.coerceAtLeast(1)
-    val unseenColor = MaterialTheme.colorScheme.primary
+    val unseenColor = tokens.accentInk
     val unseenSecondary = MaterialTheme.colorScheme.tertiary
     val unseenBrush = Brush.sweepGradient(
         colors = listOf(unseenColor, unseenSecondary, unseenColor)
     )
     val seenBrush = Brush.sweepGradient(
-        colors = listOf(glass.statusSeenMuted.copy(alpha = 0.5f), glass.statusSeenMuted.copy(alpha = 0.5f))
+        colors = listOf(tokens.inkMuted.copy(alpha = 0.48f), tokens.inkMuted.copy(alpha = 0.48f))
     )
     val ringRotation = if (hasUnseen) {
         val transition = rememberInfiniteTransition(label = "statusRingShimmer")
@@ -880,7 +799,7 @@ fun SegmentedStatusRing(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 7500, easing = LinearEasing),
+                animation = tween(durationMillis = 8000, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "statusRingRot",
@@ -898,7 +817,7 @@ fun SegmentedStatusRing(
                 .fillMaxSize()
                 .graphicsLayer { rotationZ = ringRotation },
         ) {
-            val strokePx = 2.6.dp.toPx()
+            val strokePx = 2.4.dp.toPx()
             val gapDegrees = if (count == 1) 0f else 10f
             val sweepPerSegment = (360f - count * gapDegrees) / count
             for (i in 0 until count) {
@@ -923,16 +842,17 @@ fun ChatAuroraWallpaper(
     preset: WallpaperPreset = LocalWesalColors.current.wallpaperPreset,
     modifier: Modifier = Modifier,
 ) {
+    val tokens = WesalThemeTokens.colors
     val glass = LocalWesalColors.current
-    val primaryBase = remember(preset, glass.canvasBase, glass.isDark) {
-        if (glass.isDark == preset.isDarkWallpaper) preset.primaryTint else glass.canvasBase
+    val primaryBase = remember(preset, tokens.canvasBase, tokens.isDark) {
+        if (tokens.isDark == preset.isDarkWallpaper) preset.primaryTint else tokens.canvasBase
     }
-    val secondaryBase = remember(preset, glass.canvasSecondary, glass.isDark) {
-        if (glass.isDark == preset.isDarkWallpaper) preset.secondaryTint else glass.canvasSecondary
+    val secondaryBase = remember(preset, tokens.surfaceBase, tokens.isDark) {
+        if (tokens.isDark == preset.isDarkWallpaper) preset.secondaryTint else tokens.surfaceBase
     }
     val accentOrb1 = glass.orbViolet
     val accentOrb2 = glass.orbBlue
-    val glowAlpha = (preset.patternAlpha * 4.5f).coerceIn(0.14f, 0.42f)
+    val glowAlpha = (preset.patternAlpha * 3.8f).coerceIn(0.10f, 0.28f)
 
     Box(
         modifier = modifier
@@ -945,13 +865,13 @@ fun ChatAuroraWallpaper(
                 )
                 val radial1 = Brush.radialGradient(
                     colors = listOf(accentOrb1.copy(alpha = glowAlpha), Color.Transparent),
-                    center = Offset(size.width * 0.85f, size.height * 0.16f),
-                    radius = size.maxDimension * 0.58f,
+                    center = Offset(size.width * 0.85f, size.height * 0.14f),
+                    radius = size.maxDimension * 0.56f,
                 )
                 val radial2 = Brush.radialGradient(
-                    colors = listOf(accentOrb2.copy(alpha = glowAlpha * 0.85f), Color.Transparent),
-                    center = Offset(size.width * 0.15f, size.height * 0.84f),
-                    radius = size.maxDimension * 0.54f,
+                    colors = listOf(accentOrb2.copy(alpha = glowAlpha * 0.8f), Color.Transparent),
+                    center = Offset(size.width * 0.15f, size.height * 0.86f),
+                    radius = size.maxDimension * 0.52f,
                 )
                 onDrawBehind {
                     drawRect(bgGrad)
@@ -959,29 +879,21 @@ fun ChatAuroraWallpaper(
                     drawRect(radial2)
                 }
             },
-    ) {
-        WesalMirageAuroraLayer(
-            primaryGlow = accentOrb1.copy(alpha = glowAlpha),
-            secondaryGlow = accentOrb2.copy(alpha = glowAlpha * 0.9f),
-            tertiaryGlow = MaterialTheme.colorScheme.tertiary.copy(alpha = glowAlpha * 0.72f),
-            intensity = if (glass.isDark) 0.26f else 0.19f,
-            modifier = Modifier.matchParentSize(),
-        )
-    }
+    )
 }
 
 @Composable
 fun AnimatedTypingDots(
-    color: Color = MaterialTheme.colorScheme.primary,
+    color: Color = WesalThemeTokens.colors.accentInk,
     modifier: Modifier = Modifier,
 ) {
     val transition = rememberInfiniteTransition(label = "typingDots")
     val dotOffsets = List(3) { index ->
         transition.animateFloat(
             initialValue = 0f,
-            targetValue = -3.5f,
+            targetValue = -3.2f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 450, delayMillis = index * 130, easing = FastOutSlowInEasing),
+                animation = tween(durationMillis = 460, delayMillis = index * 130, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse,
             ),
             label = "dot$index",
@@ -1066,15 +978,15 @@ fun WaveformBars(
             val isPlayhead = isPlaying && abs(fraction - progress) < (1.6f / bars.size.toFloat())
             val color by animateColorAsState(
                 targetValue = if (isActive) activeColor else inactiveColor,
-                animationSpec = tween(durationMillis = 100),
+                animationSpec = tween(durationMillis = WesalMotion.DurationInstant),
                 label = "waveBarColor",
             )
             val span = (maxBarHeightDp - 3.5f).coerceAtLeast(4f)
             val barHeight = (3.5f + (amp.coerceIn(8L, 100L) / 100f) * span).coerceIn(3.5f, maxBarHeightDp).dp
             val animatedScaleY = if (isPlaying) {
                 val wave = sin(eqPhase + index * 0.72f)
-                val boost = if (isPlayhead) 0.24f else if (isActive) 0.14f else 0.05f
-                (1f + wave * boost).coerceIn(0.72f, 1.28f)
+                val boost = if (isPlayhead) 0.22f else if (isActive) 0.13f else 0.05f
+                (1f + wave * boost).coerceIn(0.74f, 1.24f)
             } else {
                 1f
             }
@@ -1101,7 +1013,8 @@ fun EmptyStatePanel(
     isError: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val accent = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    val tokens = WesalThemeTokens.colors
+    val accent = if (isError) tokens.statusError else tokens.accentInk
 
     Box(
         modifier = modifier
@@ -1118,31 +1031,26 @@ fun EmptyStatePanel(
             verticalArrangement = Arrangement.Center,
         ) {
             Box(
-                modifier = Modifier.size(84.dp),
+                modifier = Modifier.size(80.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 WesalRiveInteractiveEmptyOrb(
                     isError = isError,
-                    size = 84.dp,
+                    size = 80.dp,
                 )
                 Box(
                     modifier = Modifier
                         .size(46.dp)
-                        .shadow(4.dp, CircleShape, clip = false, ambientColor = accent.copy(alpha = 0.22f), spotColor = accent.copy(alpha = 0.22f))
                         .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(accent.copy(alpha = 0.20f), accent.copy(alpha = 0.10f))
-                            )
-                        )
-                        .border(0.8.dp, accent.copy(alpha = 0.28f), CircleShape),
+                        .background(accent.copy(alpha = 0.14f))
+                        .border(WesalDimens.HairlineWidth, accent.copy(alpha = 0.30f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = if (isError) Icons.Rounded.ErrorOutline else icon,
                         contentDescription = null,
                         tint = accent,
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(22.dp),
                     )
                 }
             }
@@ -1150,7 +1058,7 @@ fun EmptyStatePanel(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = tokens.inkPrimary,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
             )
@@ -1158,12 +1066,12 @@ fun EmptyStatePanel(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = tokens.inkSecondary,
                 textAlign = TextAlign.Center,
             )
             if (!actionLabel.isNullOrBlank() && onActionClick != null) {
                 Spacer(modifier = Modifier.height(18.dp))
-                GlassGradientButton(
+                WesalPrimaryButton(
                     text = actionLabel,
                     icon = actionIcon,
                     onClick = onActionClick,
@@ -1178,20 +1086,20 @@ fun GlassSkeletonList(
     count: Int = 5,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val transition = rememberInfiniteTransition(label = "skeletonShimmer")
     val shimmerProgress by transition.animateFloat(
         initialValue = -0.4f,
         targetValue = 1.4f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1250, easing = FastOutSlowInEasing),
+            animation = tween(WesalMotion.DurationShimmer, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "skeletonSweep",
     )
-    val baseColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val dimAlpha = if (glass.isDark) 0.11f else 0.09f
-    val brightAlpha = if (glass.isDark) 0.24f else 0.19f
+    val baseColor = tokens.inkMuted
+    val dimAlpha = if (tokens.isDark) 0.14f else 0.10f
+    val brightAlpha = if (tokens.isDark) 0.28f else 0.20f
     val shimmerBrush = Brush.linearGradient(
         colors = listOf(
             baseColor.copy(alpha = dimAlpha),
@@ -1238,11 +1146,7 @@ fun GlassSkeletonList(
                 }
             }
             if (idx < count - 1) {
-                HorizontalDivider(
-                    thickness = WesalDimens.DividerThickness,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.padding(start = 76.dp, end = 16.dp),
-                )
+                WesalListDivider(startIndent = 76.dp, endIndent = 16.dp)
             }
         }
     }
@@ -1312,7 +1216,7 @@ fun formatFileSize(bytes: Long?): String {
     return if (b < 1024) "$b B" else "${b / 1024} KB"
 }
 
-fun parseHexColor(hex: String, fallback: Color = Color(0xFF5B7CFA)): Color {
+fun parseHexColor(hex: String, fallback: Color = Color(0xFF12866B)): Color {
     return try {
         Color(android.graphics.Color.parseColor(hex))
     } catch (_: Exception) {

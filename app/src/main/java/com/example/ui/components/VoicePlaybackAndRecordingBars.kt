@@ -26,12 +26,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -53,8 +50,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.media.PlaybackState
 import com.example.data.media.RecordedVoiceNote
-import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WesalDimens
+import com.example.ui.theme.WesalMotion
+import com.example.ui.theme.WesalThemeTokens
 
 @Composable
 fun GlassRecordingBar(
@@ -67,7 +65,7 @@ fun GlassRecordingBar(
     maxDurationMs: Long = 120_000L,
     onTogglePauseResume: (() -> Unit)? = null,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val nativeSafe = isWesalNativeGpuSafe()
     val hasSky = LocalWesalSky.current != null
     val sendInteraction = remember { MutableInteractionSource() }
@@ -88,13 +86,10 @@ fun GlassRecordingBar(
             .fillMaxWidth()
             .wesalBackdropBlur(radius = 18, enabled = nativeSafe && hasSky)
             .background(
-                if (nativeSafe && hasSky) glass.canvasSecondary.copy(alpha = 0.78f) else glass.canvasSecondary
+                if (nativeSafe && hasSky) tokens.surfaceBase.copy(alpha = 0.84f) else tokens.surfaceBase
             ),
     ) {
-        HorizontalDivider(
-            thickness = WesalDimens.DividerThickness,
-            color = glass.glassBorderHighlight,
-        )
+        WesalListDivider(startIndent = 0.dp, endIndent = 0.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -111,7 +106,7 @@ fun GlassRecordingBar(
                 Icon(
                     imageVector = Icons.Rounded.Delete,
                     contentDescription = "إلغاء التسجيل",
-                    tint = MaterialTheme.colorScheme.error,
+                    tint = tokens.statusError,
                     modifier = Modifier.size(WesalDimens.IconLg),
                 )
             }
@@ -135,27 +130,27 @@ fun GlassRecordingBar(
                                 .size(7.dp)
                                 .graphicsLayer { alpha = if (isPaused) 0.35f else recDotAlpha }
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.error),
+                                .background(tokens.statusError),
                         )
                         Text(
                             text = formatDurationMillis(durationMs),
                             style = MaterialTheme.typography.titleSmall,
-                            color = if (isPaused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                            fontWeight = FontWeight.Bold,
+                            color = if (isPaused) tokens.inkSecondary else tokens.statusError,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                     Text(
                         text = "/ ${formatDurationMillis(maxDurationMs)}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = tokens.inkMuted,
                     )
                 }
             }
             WaveformBars(
                 amplitudes = amplitudes,
                 progress = (durationMs.toFloat() / maxDurationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f),
-                activeColor = MaterialTheme.colorScheme.primary,
-                inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
+                activeColor = tokens.accentInk,
+                inactiveColor = tokens.inkMuted.copy(alpha = 0.30f),
                 isPlaying = !isPaused,
                 height = 24.dp,
                 maxBarHeightDp = 22f,
@@ -171,7 +166,7 @@ fun GlassRecordingBar(
                     Icon(
                         imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                         contentDescription = if (isPaused) "استئناف التسجيل" else "إيقاف مؤقت للتسجيل",
-                        tint = MaterialTheme.colorScheme.onSurface,
+                        tint = tokens.inkPrimary,
                         modifier = Modifier.size(WesalDimens.IconLg),
                     )
                 }
@@ -186,7 +181,7 @@ fun GlassRecordingBar(
                     Icon(
                         imageVector = Icons.Rounded.Headphones,
                         contentDescription = "معاينة التسجيل قبل الإرسال",
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = tokens.accentInk,
                         modifier = Modifier.size(WesalDimens.IconLg),
                     )
                 }
@@ -194,7 +189,7 @@ fun GlassRecordingBar(
             Box(
                 modifier = Modifier
                     .size(WesalDimens.TouchMin)
-                    .wesalPressScale(sendInteraction, pressedScale = 0.90f)
+                    .wesalPressScale(sendInteraction, pressedScale = WesalMotion.PressScaleButton)
                     .testTag("send_recording_button")
                     .clickable(
                         interactionSource = sendInteraction,
@@ -206,20 +201,22 @@ fun GlassRecordingBar(
                 Box(
                     modifier = Modifier
                         .size(42.dp)
-                        .shadow(4.dp, CircleShape, clip = false, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
-                            )
+                        .shadow(
+                            elevation = WesalDimens.ElevationLow,
+                            shape = CircleShape,
+                            clip = false,
+                            ambientColor = tokens.shadowAmbient,
+                            spotColor = tokens.shadowAmbient,
                         )
-                        .border(0.7.dp, Color.White.copy(alpha = 0.24f), CircleShape),
+                        .clip(CircleShape)
+                        .background(tokens.accentSolid)
+                        .border(WesalDimens.HairlineWidth, tokens.rimHighlight, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Stop,
                         contentDescription = "إرسال التسجيل",
-                        tint = Color.White,
+                        tint = tokens.onAccentSolid,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -237,7 +234,7 @@ fun GlassVoicePreviewBar(
     onDiscard: () -> Unit,
     onSend: () -> Unit,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val nativeSafe = isWesalNativeGpuSafe()
     val hasSky = LocalWesalSky.current != null
     val sendInteraction = remember { MutableInteractionSource() }
@@ -246,13 +243,10 @@ fun GlassVoicePreviewBar(
             .fillMaxWidth()
             .wesalBackdropBlur(radius = 18, enabled = nativeSafe && hasSky)
             .background(
-                if (nativeSafe && hasSky) glass.canvasSecondary.copy(alpha = 0.78f) else glass.canvasSecondary
+                if (nativeSafe && hasSky) tokens.surfaceBase.copy(alpha = 0.84f) else tokens.surfaceBase
             ),
     ) {
-        HorizontalDivider(
-            thickness = WesalDimens.DividerThickness,
-            color = glass.glassBorderHighlight,
-        )
+        WesalListDivider(startIndent = 0.dp, endIndent = 0.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -269,7 +263,7 @@ fun GlassVoicePreviewBar(
                 Icon(
                     imageVector = Icons.Rounded.Delete,
                     contentDescription = "حذف المعاينة",
-                    tint = MaterialTheme.colorScheme.error,
+                    tint = tokens.statusError,
                     modifier = Modifier.size(WesalDimens.IconLg),
                 )
             }
@@ -282,7 +276,7 @@ fun GlassVoicePreviewBar(
                 Icon(
                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (isPlaying) "إيقاف المعاينة" else "استماع للمعاينة",
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = tokens.accentInk,
                     modifier = Modifier.size(24.dp),
                 )
             }
@@ -290,8 +284,8 @@ fun GlassVoicePreviewBar(
                 WaveformBars(
                     amplitudes = recording.waveform,
                     progress = progress,
-                    activeColor = MaterialTheme.colorScheme.primary,
-                    inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
+                    activeColor = tokens.accentInk,
+                    inactiveColor = tokens.inkMuted.copy(alpha = 0.30f),
                     isPlaying = isPlaying,
                     height = 22.dp,
                     maxBarHeightDp = 20f,
@@ -309,14 +303,14 @@ fun GlassVoicePreviewBar(
                     Text(
                         text = "معاينة • ${formatDurationMillis(recording.durationMs)}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = tokens.inkSecondary,
                     )
                 }
             }
             Box(
                 modifier = Modifier
                     .size(WesalDimens.TouchMin)
-                    .wesalPressScale(sendInteraction, pressedScale = 0.90f)
+                    .wesalPressScale(sendInteraction, pressedScale = WesalMotion.PressScaleButton)
                     .testTag("send_voice_preview_button")
                     .clickable(
                         interactionSource = sendInteraction,
@@ -328,20 +322,22 @@ fun GlassVoicePreviewBar(
                 Box(
                     modifier = Modifier
                         .size(42.dp)
-                        .shadow(4.dp, CircleShape, clip = false, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
-                            )
+                        .shadow(
+                            elevation = WesalDimens.ElevationLow,
+                            shape = CircleShape,
+                            clip = false,
+                            ambientColor = tokens.shadowAmbient,
+                            spotColor = tokens.shadowAmbient,
                         )
-                        .border(0.7.dp, Color.White.copy(alpha = 0.24f), CircleShape),
+                        .clip(CircleShape)
+                        .background(tokens.accentSolid)
+                        .border(WesalDimens.HairlineWidth, tokens.rimHighlight, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Send,
                         contentDescription = "إرسال الرسالة الصوتية",
-                        tint = Color.White,
+                        tint = tokens.onAccentSolid,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -359,12 +355,12 @@ fun MiniVoicePlayerBanner(
     onOpenChat: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val nativeSafe = isWesalNativeGpuSafe()
     val hasSky = LocalWesalSky.current != null
     val animProgress by animateFloatAsState(
         targetValue = playbackState.progress.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 120),
+        animationSpec = tween(durationMillis = WesalMotion.DurationInstant),
         label = "miniPlayerProgress",
     )
 
@@ -373,7 +369,7 @@ fun MiniVoicePlayerBanner(
             .fillMaxWidth()
             .wesalLiquidGlassLens(blurRadius = 18, enabled = nativeSafe && hasSky)
             .background(
-                if (nativeSafe && hasSky) glass.canvasSecondary.copy(alpha = 0.74f) else glass.canvasSecondary
+                if (nativeSafe && hasSky) tokens.surfaceBase.copy(alpha = 0.84f) else tokens.surfaceBase
             )
             .then(if (onOpenChat != null) Modifier.clickable(onClick = onOpenChat) else Modifier),
     ) {
@@ -388,7 +384,7 @@ fun MiniVoicePlayerBanner(
                 Icon(
                     imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (playbackState.isPlaying) "إيقاف مؤقت" else "تشغيل",
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = tokens.accentInk,
                 )
             }
             WesalRiveVoicePulse(
@@ -401,6 +397,7 @@ fun MiniVoicePlayerBanner(
                 Text(
                     text = playbackState.title.ifBlank { "رسالة صوتية" },
                     style = MaterialTheme.typography.labelLarge,
+                    color = tokens.inkPrimary,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -408,26 +405,26 @@ fun MiniVoicePlayerBanner(
                 Text(
                     text = "${formatDurationMillis(playbackState.positionMs)} / ${formatDurationMillis(playbackState.durationMs)}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = tokens.inkSecondary,
                 )
             }
             Box(
                 modifier = Modifier
                     .defaultMinSize(minWidth = WesalDimens.TouchMin, minHeight = WesalDimens.TouchMin)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(WesalDimens.RadiusSm))
                     .clickable(onClick = onCycleSpeed),
                 contentAlignment = Alignment.Center,
             ) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = glass.surfaceTierInner,
-                    modifier = Modifier.border(WesalDimens.HairlineWidth, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)),
+                    shape = RoundedCornerShape(WesalDimens.RadiusXs),
+                    color = tokens.surfaceInput,
+                    modifier = Modifier.border(WesalDimens.HairlineWidth, tokens.borderHairline, RoundedCornerShape(WesalDimens.RadiusXs)),
                 ) {
                     Text(
                         text = playbackState.speedLabel(),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
+                        color = tokens.accentInk,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
@@ -436,7 +433,7 @@ fun MiniVoicePlayerBanner(
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "إغلاق المشغل",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = tokens.inkSecondary,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -445,7 +442,7 @@ fun MiniVoicePlayerBanner(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(2.5.dp)
-                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                .background(tokens.borderSubtle),
         ) {
             Box(
                 modifier = Modifier
@@ -453,11 +450,10 @@ fun MiniVoicePlayerBanner(
                     .height(2.5.dp)
                     .background(
                         Brush.horizontalGradient(
-                            colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+                            colors = listOf(tokens.accentSolid, tokens.accentInk)
                         )
                     ),
             )
         }
     }
 }
-

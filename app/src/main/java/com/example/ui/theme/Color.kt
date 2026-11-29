@@ -2,63 +2,82 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Charcoal Dark Neutral Surface Tokens
-val CharcoalCanvasBase = Color(0xFF0E1013)         // Primary canvas void
-val CharcoalCanvasSecondary = Color(0xFF15181D)    // Header / dock / grouped container
-val CharcoalSurfaceTier = Color(0xFF1C2026)        // Recessed inputs & chips
-val CharcoalSurfaceElevated = Color(0xFF20252D)    // Sheets & dialogs
+// -----------------------------------------------------------------------------
+// Wesal Unified Color Palette — Obsidian Slate & Emerald-Jade Luxury System
+// -----------------------------------------------------------------------------
 
-val IndigoAccentPrimary = Color(0xFF5B7CFA)        // Restrained Slate Indigo (Dark)
-val IndigoAccentBright = Color(0xFF748FFC)
-val SlateSecondary = Color(0xFF8C9BB2)
-val SlateTertiary = Color(0xFF64748B)
+// Dark Surface Ladder (Layered Obsidian Slate)
+val ObsidianCanvasVoid = Color(0xFF0A0C0F)       // Deepest app canvas & scrim base
+val ObsidianCanvasBase = Color(0xFF0E1116)       // Primary screen background
+val ObsidianSurfaceBase = Color(0xFF14181F)      // Header / navigation dock / base containers
+val ObsidianSurfaceGrouped = Color(0xFF171C24)   // Grouped panels & list sections
+val ObsidianSurfaceElevated = Color(0xFF1D232D)  // Bottom sheets, dialogs, popovers
+val ObsidianSurfaceOverlay = Color(0xFF232A36)   // Pressed/active elevated controls
+val ObsidianSurfaceInput = Color(0xFF12161C)     // Recessed text inputs & search pills
 
-val CharcoalBorderHairline = Color(0xFF262B33)     // Subtle neutral divider / rim
-val CharcoalBorderSubtle = Color(0xFF20242C)
-val CharcoalShadowAmbient = Color(0x33000000)
+// Dark Hairlines & Lighting
+val ObsidianBorderHairline = Color(0xFF262D38)
+val ObsidianBorderSubtle = Color(0xFF1D232C)
+val ObsidianShadowAmbient = Color(0x4D000000)
 
-val CharcoalInkPrimary = Color(0xFFF2F4F7)
-val CharcoalInkSecondary = Color(0xFF9AA3B2)
-val CharcoalInkTertiary = Color(0xFF6B7280)
+// Dark Ink Hierarchy (High-contrast neutral silver/alabaster — never muddy gray)
+val ObsidianInkPrimary = Color(0xFFF3F5F8)       // Headings, display names, message body
+val ObsidianInkSecondary = Color(0xFFA7B1BF)     // Subtitles, message previews, descriptions
+val ObsidianInkMuted = Color(0xFF758090)         // Timestamps, captions, metadata counters
+val ObsidianInkDisabled = Color(0xFF4C5563)      // Disabled labels & controls
 
-// Porcelain Light Neutral Surface Tokens
-val LightCanvasBase = Color(0xFFF7F8FA)
-val LightCanvasSecondary = Color(0xFFFFFFFF)
-val LightSurfaceTier = Color(0xFFEEF1F5)
+// Signature Restrained Accent (Emerald-Jade)
+val EmeraldJadeSolid = Color(0xFF12866B)         // Primary buttons, active FAB, unread pill (high contrast w/ white)
+val EmeraldJadeInk = Color(0xFF34D3AE)           // Active nav text, @handles, focused borders, interactive icons
+val EmeraldJadeBright = Color(0xFF26B896)        // Subtle gradient end / shimmer accent
+val EmeraldJadeSoft = Color(0xFF142B26)          // Selected chip & tonal container fill
+val EmeraldJadeOnSoft = Color(0xFFA7F3E0)        // Ink inside tonal container
 
-val LightAccentPrimary = Color(0xFF3B5BDB)         // Crisp Cobalt Indigo (Light)
-val LightBorderHairline = Color(0xFFE2E6EC)
-val LightBorderSubtle = Color(0xFFE8ECF1)
-val LightShadowAmbient = Color(0x140F172A)
+// Light Surface Ladder (Warm Alabaster — only when light preset is selected)
+val AlabasterCanvasBase = Color(0xFFF6F7F9)
+val AlabasterSurfaceBase = Color(0xFFFFFFFF)
+val AlabasterSurfaceGrouped = Color(0xFFFFFFFF)
+val AlabasterSurfaceElevated = Color(0xFFFDFDFE)
+val AlabasterSurfaceInput = Color(0xFFEEF1F5)
 
-val LightInkPrimary = Color(0xFF111418)
-val LightInkSecondary = Color(0xFF5A6473)
-val LightInkTertiary = Color(0xFF86909F)
+val AlabasterBorderHairline = Color(0xFFE1E6EE)
+val AlabasterBorderSubtle = Color(0xFFEAEFF5)
+val AlabasterShadowAmbient = Color(0x140F172A)
+
+val AlabasterInkPrimary = Color(0xFF11151C)
+val AlabasterInkSecondary = Color(0xFF525D6D)
+val AlabasterInkMuted = Color(0xFF7B8696)
+val AlabasterInkDisabled = Color(0xFFA7B0BD)
+
+val AlabasterAccentSolid = Color(0xFF0E7C62)
+val AlabasterAccentInk = Color(0xFF0C6E57)
 
 // Message Bubble Tokens
-val SentBubbleContent = Color(0xFFFFFFFF)
-val SentBubbleSubtext = Color(0xFFDCE4FF)
+val SentBubbleContent = Color(0xFFF7FFFC)
+val SentBubbleSubtext = Color(0xFFCCEBE2)
 
-// Semantic Status & Accents
-val ReadCheckTint = Color(0xFF91A7FF)
+// Semantic State Colors (Consistent across every screen)
 val SemanticSuccess = Color(0xFF2EA043)
-val SemanticWarning = Color(0xFFD97706)
+val SemanticWarning = Color(0xFFD98A2B)
 val SemanticError = Color(0xFFE5484D)
-val StatusSeenMuted = Color(0xFF6B7280)
-val ReactionChipBgDark = Color(0xFF1C2026)
+val SemanticInfo = Color(0xFF38BDF8)
+val ReadCheckTint = Color(0xFF7CE8CE)
+val StatusSeenMuted = Color(0xFF758090)
+val ReactionChipBgDark = Color(0xFF1D232D)
+val MediaScrimDark = Color(0xD6080A0D)
 
-// Balanced muted-modern avatar hues (used when user has no photo)
+// Harmonized muted avatar hues (restrained editorial tones when user has no photo)
 val AvatarPalette = listOf(
-    Color(0xFF3B5BDB),
-    Color(0xFF4C6EF5),
-    Color(0xFF0B7285),
-    Color(0xFF1971C2),
-    Color(0xFF5F3DC4),
-    Color(0xFF2B8A3E),
-    Color(0xFFAE3EC9),
-    Color(0xFFC2255C),
-    Color(0xFFD9480F),
-    Color(0xFF0C8599),
-    Color(0xFF364FC7),
-    Color(0xFF495057),
+    Color(0xFF147D64),
+    Color(0xFF1D6FA3),
+    Color(0xFF2B6CB0),
+    Color(0xFF0E7490),
+    Color(0xFF2F855A),
+    Color(0xFF475569),
+    Color(0xFF9C6615),
+    Color(0xFF9B3B5A),
+    Color(0xFF5A529B),
+    Color(0xFF0F766E),
+    Color(0xFF334155),
+    Color(0xFF6B4F3B),
 )

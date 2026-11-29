@@ -181,10 +181,10 @@ import com.example.ui.components.WesalLottieStatusPill
 import com.example.ui.components.WesalOverflowMenuButton
 import com.example.ui.components.WesalRiveConnectivityIndicator
 import com.example.ui.components.WesalSkyProvider
+import com.example.ui.components.WesalSkySourceContainer
 import com.example.ui.components.ZoomableFullscreenImageDialog
 import com.example.ui.components.formatDateSeparator
 import com.example.ui.components.formatLastSeen
-import com.example.ui.components.wesalSkySource
 import com.example.ui.theme.AppAccentPalette
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WallpaperPreset
@@ -1123,10 +1123,9 @@ fun ChatRoomScreen(
                 .navigationBarsPadding(),
             contentAlignment = Alignment.TopCenter,
         ) {
-            ChatAuroraWallpaper(
-                preset = effectiveWallpaper,
-                modifier = Modifier.wesalSkySource(),
-            )
+            WesalSkySourceContainer(modifier = Modifier.fillMaxSize()) {
+                ChatAuroraWallpaper(preset = effectiveWallpaper)
+            }
 
             Column(
                 modifier = Modifier
@@ -1188,9 +1187,7 @@ fun ChatRoomScreen(
                             } else {
                                 LazyColumn(
                                     state = listState,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .wesalSkySource(),
+                                    modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {

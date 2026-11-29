@@ -1,10 +1,6 @@
 package com.example.ui.components
 
-import android.net.Uri
-import android.widget.VideoView
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
@@ -31,9 +27,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -45,16 +38,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,18 +56,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import coil.compose.SubcomposeAsyncImage
-import coil.request.ImageRequest
 import com.example.data.media.ChatMediaManager
 import com.example.data.media.MediaCompressor
 import com.example.data.model.Message
 import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
+import com.example.ui.theme.WesalMotion
+import com.example.ui.theme.WesalThemeTokens
 import kotlin.math.roundToInt
 
 @Composable
@@ -91,6 +76,7 @@ fun PollMessageContent(
     onVote: (Int) -> Unit,
     onClosePoll: () -> Unit,
 ) {
+    val tokens = WesalThemeTokens.colors
     val glass = LocalWesalColors.current
     val question = message.pollQuestion?.takeIf { it.isNotBlank() } ?: message.text
     val options = message.pollOptions
@@ -98,8 +84,8 @@ fun PollMessageContent(
     val totalVoters = message.totalPollVoters()
     val hasVoted = myChoices.isNotEmpty() || message.pollClosed
 
-    val titleColor = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface
-    val subColor = if (isMine) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val titleColor = if (isMine) glass.sentBubbleText else tokens.inkPrimary
+    val subColor = if (isMine) glass.sentBubbleSubtext else tokens.inkSecondary
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -131,7 +117,7 @@ fun PollMessageContent(
             text = question,
             style = MaterialTheme.typography.titleMedium,
             color = titleColor,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
         )
 
         options.forEachIndexed { idx, opt ->
@@ -139,30 +125,33 @@ fun PollMessageContent(
             val pct = if (totalVoters > 0) (votes.toFloat() / totalVoters.toFloat()).coerceIn(0f, 1f) else 0f
             val animatedPct by animateFloatAsState(
                 targetValue = if (hasVoted) pct else 0f,
-                animationSpec = spring(stiffness = Spring.StiffnessLow),
+                animationSpec = WesalMotion.gentleSpring(),
                 label = "pollPct$idx",
             )
             val isSelected = idx in myChoices
             val optionInteraction = remember(idx) { MutableInteractionSource() }
 
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                shadowElevation = if (isSelected) 2.dp else 0.dp,
-                color = if (isMine) Color.White.copy(alpha = if (isSelected) 0.24f else 0.12f)
-                else glass.glassHigh.copy(alpha = if (isSelected) 0.96f else 0.72f),
+                shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                shadowElevation = if (isSelected) WesalDimens.ElevationLow else WesalDimens.ElevationNone,
+                color = if (isMine) {
+                    Color.White.copy(alpha = if (isSelected) 0.22f else 0.10f)
+                } else {
+                    if (isSelected) tokens.accentSoft else tokens.surfaceInput
+                },
                 border = BorderStroke(
-                    width = if (isSelected) 1.5.dp else 0.8.dp,
+                    width = if (isSelected) 1.4.dp else WesalDimens.HairlineWidth,
                     color = when {
-                        isSelected && isMine -> Color.White
-                        isSelected -> MaterialTheme.colorScheme.primary
-                        isMine -> Color.White.copy(alpha = 0.26f)
-                        else -> glass.glassBorderSubtle
+                        isSelected && isMine -> glass.sentBubbleText
+                        isSelected -> tokens.accentInk
+                        isMine -> Color.White.copy(alpha = 0.24f)
+                        else -> tokens.borderHairline
                     },
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .wesalPressScale(optionInteraction, pressedScale = 0.978f)
-                    .clip(RoundedCornerShape(14.dp))
+                    .wesalPressScale(optionInteraction, pressedScale = WesalMotion.PressScaleSubtle)
+                    .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                     .clickable(
                         enabled = !message.pollClosed,
                         interactionSource = optionInteraction,
@@ -171,17 +160,14 @@ fun PollMessageContent(
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     if (hasVoted && animatedPct > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                        ) {
+                        Box(modifier = Modifier.matchParentSize()) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth(animatedPct)
                                     .matchParentSize()
                                     .background(
-                                        if (isMine) Color.White.copy(alpha = 0.22f)
-                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                        if (isMine) Color.White.copy(alpha = 0.20f)
+                                        else tokens.accentSolid.copy(alpha = 0.16f)
                                     )
                             )
                         }
@@ -204,7 +190,7 @@ fun PollMessageContent(
                             text = opt,
                             style = MaterialTheme.typography.bodyMedium,
                             color = titleColor,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                             modifier = Modifier.weight(1f),
                         )
                         if (hasVoted) {
@@ -212,7 +198,7 @@ fun PollMessageContent(
                                 text = "${(pct * 100).roundToInt()}%",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = titleColor,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }
@@ -235,9 +221,9 @@ fun PollMessageContent(
                     text = "إغلاق التصويت",
                     style = MaterialTheme.typography.labelSmall,
                     color = titleColor,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(WesalDimens.RadiusSm))
                         .clickable(onClick = onClosePoll)
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
@@ -252,12 +238,13 @@ fun VideoMessageContent(
     isMine: Boolean,
     onPlayClick: () -> Unit,
 ) {
-    val context = LocalContext.current
+    val tokens = WesalThemeTokens.colors
+    val glass = LocalWesalColors.current
     val thumbUrl = message.thumbnailUrl?.takeIf { it.isNotBlank() }
     val thumbBmp = remember(thumbUrl, message.thumbnailBase64) {
         if (thumbUrl == null) MediaCompressor.decodeBase64ToBitmap(message.thumbnailBase64) else null
     }
-    val textColor = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface
+    val textColor = if (isMine) glass.sentBubbleText else tokens.inkPrimary
     val ratio = message.resolvedAspectRatio(defaultRatio = 16f / 10f)
 
     val thumbInteraction = remember(message.id) { MutableInteractionSource() }
@@ -265,10 +252,10 @@ fun VideoMessageContent(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .wesalPressScale(thumbInteraction, pressedScale = 0.978f)
+                .wesalPressScale(thumbInteraction, pressedScale = WesalMotion.PressScaleSubtle)
                 .aspectRatio(ratio)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF131720))
+                .clip(RoundedCornerShape(WesalDimens.RadiusMd))
+                .background(tokens.canvasVoid)
                 .clickable(
                     interactionSource = thumbInteraction,
                     indication = LocalIndication.current,
@@ -287,14 +274,18 @@ fun VideoMessageContent(
                         modifier = Modifier.fillMaxSize(),
                         loading = {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = Color.White.copy(alpha = 0.7f), strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+                                CircularProgressIndicator(
+                                    color = tokens.onAccentSolid.copy(alpha = 0.8f),
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(26.dp),
+                                )
                             }
                         },
                         error = {
                             Icon(
                                 imageVector = Icons.Rounded.Videocam,
                                 contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.65f),
+                                tint = tokens.inkSecondary,
                                 modifier = Modifier.size(48.dp),
                             )
                         },
@@ -312,7 +303,7 @@ fun VideoMessageContent(
                     Icon(
                         imageVector = Icons.Rounded.Videocam,
                         contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.65f),
+                        tint = tokens.inkSecondary,
                         modifier = Modifier.size(48.dp),
                     )
                 }
@@ -325,36 +316,38 @@ fun VideoMessageContent(
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.56f))
+                            listOf(Color.Transparent, tokens.mediaScrim.copy(alpha = 0.65f))
                         )
                     )
             )
 
             Box(
                 modifier = Modifier
-                    .size(58.dp)
-                    .shadow(6.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.45f))
+                    .size(56.dp)
+                    .shadow(
+                        elevation = WesalDimens.ElevationMedium,
+                        shape = CircleShape,
+                        clip = false,
+                        ambientColor = tokens.shadowAmbient,
+                        spotColor = tokens.shadowAmbient,
+                    )
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.38f))
-                    .border(1.2.dp, Color.White.copy(alpha = 0.52f), CircleShape),
+                    .background(tokens.mediaScrim.copy(alpha = 0.45f))
+                    .border(1.dp, tokens.onAccentSolid.copy(alpha = 0.55f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(Color.White, Color.White.copy(alpha = 0.88f))
-                            )
-                        ),
+                        .background(tokens.onAccentSolid),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = "تشغيل الفيديو",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(30.dp),
+                        tint = tokens.accentSolid,
+                        modifier = Modifier.size(28.dp),
                     )
                 }
             }
@@ -367,14 +360,14 @@ fun VideoMessageContent(
             ) {
                 if ((message.durationMs ?: 0L) > 0L) {
                     Surface(
-                        color = Color.Black.copy(alpha = 0.66f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.18f)),
+                        color = tokens.mediaScrim.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(WesalDimens.RadiusSm),
+                        border = BorderStroke(WesalDimens.HairlineWidth, tokens.onAccentSolid.copy(alpha = 0.16f)),
                     ) {
                         Text(
                             text = ChatMediaManager.formatDurationLabel(message.durationMs ?: 0L),
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
+                            color = tokens.onAccentSolid,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
@@ -382,14 +375,14 @@ fun VideoMessageContent(
                 }
                 if ((message.fileSizeBytes ?: 0L) > 0L) {
                     Surface(
-                        color = Color.Black.copy(alpha = 0.66f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.18f)),
+                        color = tokens.mediaScrim.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(WesalDimens.RadiusSm),
+                        border = BorderStroke(WesalDimens.HairlineWidth, tokens.onAccentSolid.copy(alpha = 0.16f)),
                     ) {
                         Text(
                             text = ChatMediaManager.formatReadableSize(message.fileSizeBytes ?: 0L),
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
+                            color = tokens.onAccentSolid,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
@@ -440,7 +433,7 @@ fun CreatePollBottomSheet(
     onDismiss: () -> Unit,
     onCreatePoll: (question: String, options: List<String>, anonymous: Boolean, multiChoice: Boolean) -> Unit,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var question by remember { mutableStateOf("") }
     val options = remember { mutableStateListOf("", "") }
@@ -452,14 +445,15 @@ fun CreatePollBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = glass.glassHigh,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = tokens.surfaceElevated,
+        contentColor = tokens.inkPrimary,
+        shape = RoundedCornerShape(topStart = WesalDimens.RadiusXl, topEnd = WesalDimens.RadiusXl),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = WesalDimens.SheetPadding, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -469,43 +463,55 @@ fun CreatePollBottomSheet(
                 Icon(
                     imageVector = Icons.Rounded.Poll,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = tokens.accentInk,
                     modifier = Modifier.size(22.dp),
                 )
-                Text("استطلاع رأي جديد", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "استطلاع رأي جديد",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = tokens.inkPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
 
-            OutlinedTextField(
+            WesalTextField(
                 value = question,
                 onValueChange = { question = it.take(240) },
-                label = { Text("سؤال الاستطلاع") },
-                placeholder = { Text("مثال: ما أنسب موعد لاجتماعنا القادم؟") },
+                label = "سؤال الاستطلاع",
+                placeholder = "مثال: ما أنسب موعد لاجتماعنا القادم؟",
+                singleLine = false,
                 maxLines = 3,
-                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Text("الخيارات (${validOptions.size}/8)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            Text(
+                text = "الخيارات (${validOptions.size}/8)",
+                style = MaterialTheme.typography.labelLarge,
+                color = tokens.inkPrimary,
+                fontWeight = FontWeight.SemiBold,
+            )
 
             options.forEachIndexed { idx, value ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedTextField(
+                    WesalTextField(
                         value = value,
                         onValueChange = { options[idx] = it.take(80) },
-                        label = { Text("خيار ${idx + 1}") },
+                        label = "خيار ${idx + 1}",
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f),
                     )
                     if (options.size > 2) {
-                        IconButton(onClick = { options.removeAt(idx) }, modifier = Modifier.size(44.dp)) {
+                        IconButton(
+                            onClick = { options.removeAt(idx) },
+                            modifier = Modifier.size(WesalDimens.TouchMin),
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.RemoveCircleOutline,
                                 contentDescription = "حذف خيار",
-                                tint = MaterialTheme.colorScheme.error,
+                                tint = tokens.statusError,
                             )
                         }
                     }
@@ -513,49 +519,67 @@ fun CreatePollBottomSheet(
             }
 
             if (options.size < 8) {
-                OutlinedButton(
+                WesalSecondaryButton(
+                    text = "إضافة خيار جديد",
+                    icon = Icons.Rounded.Add,
                     onClick = { options.add("") },
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("إضافة خيار جديد")
-                }
+                )
             }
 
-            FrostedGlassSurface(
-                shape = RoundedCornerShape(18.dp),
-                containerColor = glass.glassMedium,
-                elevation = 1.dp,
+            WesalPanel(
+                shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                containerColor = tokens.surfaceGrouped,
             ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("تصويت مجهول الهوية", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text("عدم إظهار أسماء المصوّتين", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = "تصويت مجهول الهوية",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = tokens.inkPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "عدم إظهار أسماء المصوّتين",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.inkSecondary,
+                            )
                         }
                         Switch(checked = anonymous, onCheckedChange = { anonymous = it })
                     }
+                    WesalListDivider(startIndent = 0.dp, endIndent = 0.dp)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("السماح بعدة خيارات", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text("يمكن للعضو اختيار أكثر من إجابة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = "السماح بعدة خيارات",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = tokens.inkPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "يمكن للعضو اختيار أكثر من إجابة",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.inkSecondary,
+                            )
                         }
                         Switch(checked = multiChoice, onCheckedChange = { multiChoice = it })
                     }
                 }
             }
 
-            GlassGradientButton(
+            WesalPrimaryButton(
                 text = "نشر الاستطلاع",
                 icon = Icons.Rounded.Poll,
                 enabled = question.isNotBlank() && validOptions.size >= 2,
@@ -569,3 +593,4 @@ fun CreatePollBottomSheet(
         }
     }
 }
+

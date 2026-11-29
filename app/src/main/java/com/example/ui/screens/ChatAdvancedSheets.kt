@@ -84,8 +84,8 @@ import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.formatTimeShort
 import com.example.ui.theme.AppAccentPalette
-import com.example.ui.theme.CharcoalInkPrimary
-import com.example.ui.theme.LightInkPrimary
+import com.example.ui.theme.ObsidianInkPrimary
+import com.example.ui.theme.AlabasterInkPrimary
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WallpaperPreset
 import com.example.ui.theme.WesalDimens
@@ -709,7 +709,7 @@ fun ChatCustomizationAndDisappearSheet(
                             Text(
                                 text = preset.displayName,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (preset.isDarkWallpaper) CharcoalInkPrimary else LightInkPrimary,
+                                color = if (preset.isDarkWallpaper) ObsidianInkPrimary else AlabasterInkPrimary,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                             )

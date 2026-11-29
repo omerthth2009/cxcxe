@@ -154,8 +154,8 @@ import com.example.ui.components.SupabaseStorageAsyncImage
 import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatDurationMillis
-import com.example.ui.theme.CharcoalCanvasBase
-import com.example.ui.theme.CharcoalSurfaceElevated
+import com.example.ui.theme.ObsidianCanvasBase
+import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.StatusViewModel
@@ -271,7 +271,7 @@ fun StoryStudioDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(CharcoalCanvasBase)
+                .background(ObsidianCanvasBase)
                 .systemBarsPadding()
                 .imePadding(),
         ) {
@@ -711,7 +711,7 @@ fun StoryStudioDialog(
                 ) {
                     FrostedGlassSurface(
                         shape = RoundedCornerShape(WesalDimens.RadiusLg),
-                        containerColor = CharcoalSurfaceElevated,
+                        containerColor = ObsidianSurfaceElevated,
                     ) {
                         Column(
                             modifier = Modifier

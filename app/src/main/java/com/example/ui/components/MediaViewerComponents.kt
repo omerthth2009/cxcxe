@@ -91,7 +91,8 @@ import com.example.data.media.MediaAttachmentKind
 import com.example.data.media.MediaCompressor
 import com.example.data.media.StagedChatMedia
 import com.example.data.model.Message
-import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
+import com.example.ui.theme.WesalThemeTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -106,13 +107,13 @@ fun MediaAttachmentPreviewBar(
     onClearAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     if (attachments.isEmpty() && !isPreparingMedia) return
 
-    FrostedGlassSurface(
-        shape = RoundedCornerShape(22.dp),
-        containerColor = glass.glassHigh,
-        elevation = 6.dp,
+    WesalPanel(
+        shape = RoundedCornerShape(WesalDimens.RadiusLg),
+        containerColor = tokens.surfaceElevated,
+        elevation = WesalDimens.ElevationMedium,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -142,22 +143,11 @@ fun MediaAttachmentPreviewBar(
                             "المرفقات المحددة (${attachments.size})"
                         },
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
+                        color = tokens.accentInk,
+                        fontWeight = FontWeight.SemiBold,
                     )
                     if (ephemeralEnabled) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(10.dp),
-                        ) {
-                            Text(
-                                text = "عرض لمرة واحدة",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
+                        WesalBadgePill(text = "عرض لمرة واحدة")
                     }
                     if (isPreparingMedia && attachments.isNotEmpty()) {
                         CircularProgressIndicator(
@@ -176,7 +166,7 @@ fun MediaAttachmentPreviewBar(
                         Text(
                             text = "إلغاء الكل",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.error,
+                            color = tokens.statusError,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -195,9 +185,9 @@ fun MediaAttachmentPreviewBar(
                             modifier = Modifier
                                 .width(92.dp)
                                 .height(106.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF15181D))
-                                .border(0.8.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(WesalDimens.RadiusMd))
+                                .background(tokens.canvasVoid)
+                                .border(WesalDimens.HairlineWidth, tokens.borderHairline, RoundedCornerShape(WesalDimens.RadiusMd))
                                 .testTag("staged_media_card_$index"),
                         ) {
                             SubcomposeAsyncImage(
@@ -217,13 +207,13 @@ fun MediaAttachmentPreviewBar(
                                         .align(Alignment.Center)
                                         .size(30.dp)
                                         .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.62f)),
+                                        .background(tokens.mediaScrim.copy(alpha = 0.72f)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.PlayArrow,
                                         contentDescription = "فيديو",
-                                        tint = Color.White,
+                                        tint = tokens.onAccentSolid,
                                         modifier = Modifier.size(19.dp),
                                     )
                                 }
@@ -233,28 +223,28 @@ fun MediaAttachmentPreviewBar(
                                 onClick = { onRemoveItem(item.localId) },
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .size(48.dp)
+                                    .size(WesalDimens.TouchMin)
                                     .testTag("remove_staged_media_$index"),
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .size(24.dp)
                                         .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.68f)),
+                                        .background(tokens.mediaScrim.copy(alpha = 0.76f)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
                                         contentDescription = "إزالة المرفق",
-                                        tint = Color.White,
+                                        tint = tokens.onAccentSolid,
                                         modifier = Modifier.size(15.dp),
                                     )
                                 }
                             }
 
                             Surface(
-                                color = Color.Black.copy(alpha = 0.68f),
-                                shape = RoundedCornerShape(8.dp),
+                                color = tokens.mediaScrim.copy(alpha = 0.76f),
+                                shape = RoundedCornerShape(WesalDimens.RadiusXs),
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
                                     .padding(6.dp),
@@ -270,7 +260,7 @@ fun MediaAttachmentPreviewBar(
                                 Text(
                                     text = badge,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
+                                    color = tokens.onAccentSolid,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -351,6 +341,7 @@ fun ZoomableFullscreenImageDialog(
         }
     }
 
+    val tokens = WesalThemeTokens.colors
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -358,7 +349,7 @@ fun ZoomableFullscreenImageDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0E1013))
+                .background(tokens.mediaScrim)
                 .systemBarsPadding(),
         ) {
             Box(
@@ -796,6 +787,7 @@ fun Media3VideoPlayerDialog(
         }
     }
 
+    val tokens = WesalThemeTokens.colors
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -803,7 +795,7 @@ fun Media3VideoPlayerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF070B12))
+                .background(tokens.mediaScrim)
                 .systemBarsPadding(),
         ) {
             AndroidView(
@@ -1022,8 +1014,8 @@ fun Media3VideoPlayerDialog(
                         },
                         valueRange = 0f..effectiveMax,
                         colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            thumbColor = tokens.accentInk,
+                            activeTrackColor = tokens.accentSolid,
                             inactiveTrackColor = Color.White.copy(alpha = 0.35f),
                         ),
                         modifier = Modifier

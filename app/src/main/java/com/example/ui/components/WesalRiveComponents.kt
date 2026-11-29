@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.content.Context
+import android.util.Log
+import android.view.View
 import androidx.annotation.RawRes
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -18,23 +21,51 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.rive.runtime.kotlin.RiveAnimationView
 import app.rive.runtime.kotlin.core.Alignment as RiveAlignment
 import app.rive.runtime.kotlin.core.Fit
+import app.rive.runtime.kotlin.core.RendererType
+import app.rive.runtime.kotlin.core.Rive
 import com.example.R
+import com.example.ui.theme.WesalThemeTokens
+
+private object WesalRiveRuntime {
+    private const val TAG = "WesalRiveRuntime"
+
+    @Volatile
+    private var initResult: Boolean? = null
+
+    fun ensureInitialized(context: Context): Boolean {
+        initResult?.let { return it }
+        synchronized(this) {
+            initResult?.let { return it }
+            val renderer = if (isWesalEmulatorDevice()) RendererType.Canvas else RendererType.Rive
+            val ok = runCatching {
+                Rive.init(context.applicationContext, defaultRenderer = renderer)
+                true
+            }.onFailure { err ->
+                Log.e(TAG, "Rive native initialization failed; using Compose Canvas fallback", err)
+            }.getOrDefault(false)
+            initResult = ok
+            return ok
+        }
+    }
+}
 
 /**
  * Low-level Rive state-machine host backed by [RiveAnimationView] on Android devices
- * and a synchronized Jetpack Compose Canvas fallback under Robolectric/Preview.
+ * and a synchronized Jetpack Compose Canvas fallback under Robolectric/Preview or when Rive fails.
  */
 @Composable
 fun WesalRiveStateView(
@@ -48,7 +79,13 @@ fun WesalRiveStateView(
     fallback: @Composable () -> Unit,
 ) {
     val nativeSafe = isWesalNativeGpuSafe()
-    if (!nativeSafe) {
+    val context = LocalContext.current
+    val runtimeReady = remember(context, nativeSafe) {
+        nativeSafe && WesalRiveRuntime.ensureInitialized(context)
+    }
+    var riveFailed by remember(resId, stateMachineName) { mutableStateOf(false) }
+
+    if (!runtimeReady || riveFailed) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             fallback()
         }
@@ -59,30 +96,38 @@ fun WesalRiveStateView(
 
     AndroidView(
         modifier = modifier,
-        factory = { context ->
-            RiveAnimationView(context).apply {
-                if (contentDescription != null) {
-                    this.contentDescription = contentDescription
+        factory = { viewContext ->
+            runCatching {
+                RiveAnimationView(viewContext).apply {
+                    if (contentDescription != null) {
+                        this.contentDescription = contentDescription
+                    }
+                    setRiveResource(
+                        resId = resId,
+                        stateMachineName = stateMachineName,
+                        autoplay = true,
+                        fit = Fit.CONTAIN,
+                        alignment = RiveAlignment.CENTER,
+                    )
                 }
-                setRiveResource(
-                    resId = resId,
-                    stateMachineName = stateMachineName,
-                    autoplay = true,
-                    fit = Fit.CONTAIN,
-                    alignment = RiveAlignment.CENTER,
-                )
+            }.getOrElse { err ->
+                Log.e("WesalRiveStateView", "Failed to load Rive resource $resId ($stateMachineName); falling back", err)
+                riveFailed = true
+                View(viewContext)
             }
         },
         update = { view ->
+            val riveView = view as? RiveAnimationView ?: return@AndroidView
+            if (riveFailed) return@AndroidView
             boolInputs.forEach { (name, value) ->
-                runCatching { view.setBooleanState(stateMachineName, name, value) }
+                runCatching { riveView.setBooleanState(stateMachineName, name, value) }
             }
             numberInputs.forEach { (name, value) ->
-                runCatching { view.setNumberState(stateMachineName, name, value) }
+                runCatching { riveView.setNumberState(stateMachineName, name, value) }
             }
             if (triggerCounter != null && triggerCounter.second > lastFiredCount) {
                 lastFiredCount = triggerCounter.second
-                runCatching { view.fireState(stateMachineName, triggerCounter.first) }
+                runCatching { riveView.fireState(stateMachineName, triggerCounter.first) }
             }
         },
     )
@@ -98,7 +143,8 @@ fun WesalRiveConnectivityIndicator(
     size: Dp = 24.dp,
     modifier: Modifier = Modifier,
 ) {
-    val accent = if (isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+    val tokens = WesalThemeTokens.colors
+    val accent = if (isOnline) tokens.statusSuccess else tokens.statusError
     WesalRiveStateView(
         resId = R.raw.rive_wesal_connectivity,
         stateMachineName = "ConnectivitySM",
@@ -129,10 +175,11 @@ fun WesalRiveVoicePulse(
     size: Dp = 28.dp,
     modifier: Modifier = Modifier,
 ) {
+    val tokens = WesalThemeTokens.colors
     val color = when {
-        isRecording -> MaterialTheme.colorScheme.error
-        isPlaying -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.secondary
+        isRecording -> tokens.statusError
+        isPlaying -> tokens.accentInk
+        else -> tokens.inkSecondary
     }
     WesalRiveStateView(
         resId = R.raw.rive_wesal_voice_pulse,
@@ -166,7 +213,7 @@ fun WesalRiveSendStateIndicator(
     size: Dp = 26.dp,
     modifier: Modifier = Modifier,
 ) {
-    val primary = MaterialTheme.colorScheme.primary
+    val primary = WesalThemeTokens.colors.accentInk
     WesalRiveStateView(
         resId = R.raw.rive_wesal_send_feedback,
         stateMachineName = "SendFeedbackSM",
@@ -194,8 +241,9 @@ fun WesalRiveInteractiveEmptyOrb(
     modifier: Modifier = Modifier,
 ) {
     var tapCount by remember { mutableIntStateOf(0) }
-    val primary = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-    val secondary = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.tertiary
+    val tokens = WesalThemeTokens.colors
+    val primary = if (isError) tokens.statusError else tokens.accentInk
+    val secondary = if (isError) tokens.statusError.copy(alpha = 0.35f) else tokens.accentSolid.copy(alpha = 0.55f)
 
     LaunchedEffect(isError) {
         if (isError) tapCount++

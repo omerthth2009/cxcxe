@@ -28,20 +28,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AlternateEmail
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PersonOutline
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,11 +50,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -74,13 +65,18 @@ import com.example.data.auth.AuthenticationManager
 import com.example.data.auth.GoogleSignInOutcome
 import com.example.data.model.CachedAuthSession
 import com.example.ui.components.AuroraGlassBackground
-import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.WesalCrystalScene3D
+import com.example.ui.components.WesalListDivider
 import com.example.ui.components.WesalLottieLoadingIndicator
 import com.example.ui.components.WesalLottieSuccessBadge
+import com.example.ui.components.WesalPanel
+import com.example.ui.components.WesalSecondaryButton
+import com.example.ui.components.WesalStatusBanner
+import com.example.ui.components.WesalBannerTone
 import com.example.ui.components.wesalInteractiveTilt
-import com.example.ui.components.wesalMirageLiquidMetal
-import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.WesalDimens
+import com.example.ui.theme.WesalMotion
+import com.example.ui.theme.WesalThemeTokens
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -230,7 +226,7 @@ fun AuthScreen(
         }
     }
 
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
 
     AuroraGlassBackground {
         Box(
@@ -261,19 +257,18 @@ fun AuthScreen(
                             .size(104.dp)
                             .wesalInteractiveTilt(maxTiltDegrees = 6f, pressScale = 0.96f)
                             .shadow(
-                                elevation = 12.dp,
+                                elevation = WesalDimens.ElevationHigh,
                                 shape = CircleShape,
                                 clip = false,
-                                ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                                spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                ambientColor = tokens.shadowAmbient,
+                                spotColor = tokens.shadowAmbient,
                             )
                             .clip(CircleShape)
-                            .wesalMirageLiquidMetal()
-                            .background(glass.glassHigh.copy(alpha = 0.78f))
+                            .background(tokens.surfaceGrouped)
                             .border(
-                                1.2.dp,
+                                WesalDimens.HairlineFocusedWidth,
                                 Brush.verticalGradient(
-                                    listOf(glass.glassBorderHighlight, glass.glassBorderBottom)
+                                    listOf(tokens.rimHighlight, tokens.borderHairline)
                                 ),
                                 CircleShape,
                             ),
@@ -288,14 +283,14 @@ fun AuthScreen(
                     Text(
                         text = stringResource(id = R.string.app_name),
                         style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.onBackground,
+                        color = tokens.inkPrimary,
                         fontWeight = FontWeight.ExtraBold,
                     )
 
                     Text(
                         text = stringResource(id = R.string.app_tagline),
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = tokens.inkSecondary,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 8.dp),
                     )
@@ -309,37 +304,37 @@ fun AuthScreen(
                         Text(
                             text = "مراسلة فورية",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = tokens.inkSecondary,
                         )
                         Text(
                             text = "•",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.outline,
+                            color = tokens.inkMuted,
                         )
                         Text(
                             text = "رسائل صوتية نقية",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = tokens.inkSecondary,
                         )
                         Text(
                             text = "•",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.outline,
+                            color = tokens.inkMuted,
                         )
                         Text(
                             text = "معرّف @username",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = tokens.accentInk,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
 
                 // Elevated Sign-In Surface
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(18.dp),
-                    containerColor = glass.glassHigh,
-                    elevation = 8.dp,
+                WesalPanel(
+                    shape = RoundedCornerShape(WesalDimens.RadiusXl),
+                    containerColor = tokens.surfaceGrouped,
+                    elevation = WesalDimens.ElevationMedium,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -351,20 +346,20 @@ fun AuthScreen(
                                 text = "ابدأ التواصل على وصال",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = tokens.inkPrimary,
                             )
                             Text(
                                 text = "سجّل الدخول بحساب Google لمزامنة محادثاتك وجهات اتصالك",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = tokens.inkSecondary,
                             )
                         }
 
                         if (cachedSessionHint != null) {
                             Surface(
-                                color = glass.surfaceTierInner,
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                                color = tokens.surfaceInput,
+                                shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                                border = BorderStroke(WesalDimens.HairlineWidth, tokens.accentInk.copy(alpha = 0.28f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("cached_session_hint"),
@@ -377,7 +372,7 @@ fun AuthScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.PersonOutline,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = tokens.accentInk,
                                         modifier = Modifier.size(18.dp),
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
@@ -385,7 +380,7 @@ fun AuthScreen(
                                             text = "الحساب المحفوظ: ${cachedSessionHint.displayName.ifBlank { "مستخدم وصال" }}",
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                            color = tokens.inkPrimary,
                                         )
                                         val sub = buildString {
                                             if (cachedSessionHint.username.isNotBlank()) append("@${cachedSessionHint.username}")
@@ -398,7 +393,7 @@ fun AuthScreen(
                                             Text(
                                                 text = sub,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = tokens.inkSecondary,
                                             )
                                         }
                                     }
@@ -406,10 +401,14 @@ fun AuthScreen(
                             }
                         }
 
-                        AnimatedVisibility(visible = isAutoChecking && !isLoading && !showSignInSuccess) {
+                        AnimatedVisibility(
+                            visible = isAutoChecking && !isLoading && !showSignInSuccess,
+                            enter = WesalMotion.bannerEnter,
+                            exit = WesalMotion.bannerExit,
+                        ) {
                             Surface(
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                                shape = RoundedCornerShape(14.dp),
+                                color = tokens.accentSoft,
+                                shape = RoundedCornerShape(WesalDimens.RadiusMd),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("auto_sign_in_banner"),
@@ -423,18 +422,22 @@ fun AuthScreen(
                                     Text(
                                         text = "جارٍ التحقق من جلسة Google المحفوظة…",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = tokens.onAccentSoft,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                 }
                             }
                         }
 
-                        AnimatedVisibility(visible = showSignInSuccess) {
+                        AnimatedVisibility(
+                            visible = showSignInSuccess,
+                            enter = WesalMotion.bannerEnter,
+                            exit = WesalMotion.bannerExit,
+                        ) {
                             Surface(
-                                color = glass.onlinePulse.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(0.8.dp, glass.onlinePulse.copy(alpha = 0.36f)),
+                                color = tokens.statusSuccess.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                                border = BorderStroke(WesalDimens.HairlineWidth, tokens.statusSuccess.copy(alpha = 0.36f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("auth_success_banner"),
@@ -446,32 +449,23 @@ fun AuthScreen(
                                 ) {
                                     WesalLottieSuccessBadge(
                                         size = 34.dp,
-                                        accentColor = glass.onlinePulse,
+                                        accentColor = tokens.statusSuccess,
                                     )
                                     Text(
                                         text = "تم تسجيل الدخول بنجاح • مرحباً بك في وصال",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = glass.onlinePulse,
+                                        color = tokens.statusSuccess,
                                         fontWeight = FontWeight.Bold,
                                     )
                                 }
                             }
                         }
 
-                        AnimatedVisibility(visible = errorMessage != null) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = errorMessage.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.padding(14.dp),
-                                )
-                            }
-                        }
+                        WesalStatusBanner(
+                            visible = errorMessage != null,
+                            message = errorMessage.orEmpty(),
+                            tone = WesalBannerTone.ERROR,
+                        )
 
                         Button(
                             onClick = {
@@ -523,22 +517,24 @@ fun AuthScreen(
                                 }
                             },
                             enabled = !isLoading && !showSignInSuccess,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(WesalDimens.RadiusMd),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                containerColor = tokens.accentSolid,
+                                contentColor = tokens.onAccentSolid,
+                                disabledContainerColor = tokens.surfaceOverlay,
+                                disabledContentColor = tokens.inkDisabled,
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(54.dp)
+                                .defaultMinSize(minHeight = WesalDimens.ButtonHeightLg)
                                 .testTag("google_sign_in_button"),
                         ) {
                             if (isLoading) {
                                 WesalLottieLoadingIndicator(
                                     size = 26.dp,
-                                    primaryColor = MaterialTheme.colorScheme.onPrimary,
-                                    secondaryColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f),
+                                    primaryColor = tokens.onAccentSolid,
+                                    secondaryColor = tokens.onAccentSolid.copy(alpha = 0.72f),
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
@@ -548,7 +544,7 @@ fun AuthScreen(
                             } else if (showSignInSuccess) {
                                 WesalLottieSuccessBadge(
                                     size = 26.dp,
-                                    accentColor = glass.onlinePulse,
+                                    accentColor = tokens.statusSuccess,
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
@@ -559,7 +555,7 @@ fun AuthScreen(
                             } else {
                                 Surface(
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
+                                    color = tokens.onAccentSolid.copy(alpha = 0.18f),
                                     modifier = Modifier.size(28.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -584,49 +580,37 @@ fun AuthScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            HorizontalDivider(
+                            WesalListDivider(
                                 modifier = Modifier.weight(1f),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                startIndent = 0.dp,
+                                endIndent = 0.dp,
                             )
                             Text(
                                 text = "أو",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = tokens.inkMuted,
                             )
-                            HorizontalDivider(
+                            WesalListDivider(
                                 modifier = Modifier.weight(1f),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                startIndent = 0.dp,
+                                endIndent = 0.dp,
                             )
                         }
 
-                        OutlinedButton(
-                            onClick = onGuestSignIn,
+                        WesalSecondaryButton(
+                            text = stringResource(id = R.string.continue_as_guest),
+                            icon = Icons.Rounded.PersonOutline,
                             enabled = !isLoading,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, glass.glassBorderSubtle),
+                            onClick = onGuestSignIn,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
                                 .testTag("guest_sign_in_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PersonOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(id = R.string.continue_as_guest),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
+                        )
 
                         Text(
                             text = "وضع الضيف محلي للتجربة فقط دون مزامنة سحابية أو بحث عبر @username.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = tokens.inkMuted,
                             textAlign = TextAlign.Center,
                             modifier = Modifier
                                 .fillMaxWidth()

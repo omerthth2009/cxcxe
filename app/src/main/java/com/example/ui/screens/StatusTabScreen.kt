@@ -67,20 +67,16 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -120,6 +116,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.ui.components.FrostedGlassSurface
 import com.example.R
 import com.example.data.media.MediaCompressor
 import com.example.data.model.AuthorStatusGroup
@@ -130,24 +127,31 @@ import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
 import com.example.data.model.StoryPrivacy
 import com.example.data.model.UiState
-import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.EmptyStatePanel
-import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.FullscreenVideoPlayerDialog
 import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.QuickReactionEmojis
 import com.example.ui.components.SegmentedStatusRing
 import com.example.ui.components.SupabaseStorageAsyncImage
 import com.example.ui.components.TopBarOverflowAction
+import com.example.ui.components.WesalAlertDialog
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalFilterPill
+import com.example.ui.components.WesalListDivider
+import com.example.ui.components.WesalPanel
+import com.example.ui.components.WesalPrimaryButton
+import com.example.ui.components.WesalSecondaryButton
+import com.example.ui.components.WesalSectionHeader
 import com.example.ui.components.WesalSectionTopBar
+import com.example.ui.components.WesalTextField
 import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatTimeShort
 import com.example.ui.components.wesalPressScale
-import com.example.ui.components.wesalSkySource
-import com.example.ui.theme.CharcoalCanvasBase
-import com.example.ui.theme.LocalWesalColors
+import com.example.ui.theme.ObsidianCanvasVoid
+import com.example.ui.theme.ObsidianInkPrimary
+import com.example.ui.theme.ObsidianSurfaceInput
 import com.example.ui.theme.WesalDimens
+import com.example.ui.theme.WesalThemeTokens
 import com.example.ui.viewmodel.StatusViewModel
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.delay
@@ -179,7 +183,7 @@ fun StatusTabScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
 
     val statusesState by viewModel.statusesState.collectAsStateWithLifecycle()
     val profile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
@@ -232,32 +236,21 @@ fun StatusTabScreen(
 
         LazyRow(
             modifier = Modifier
-                .widthIn(max = 720.dp)
+                .widthIn(max = WesalDimens.MaxContentWidth)
                 .fillMaxWidth()
                 .testTag("updates_filter_row"),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            contentPadding = PaddingValues(horizontal = WesalDimens.ScreenHorizontal, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(UpdatesFilter.entries) { filter ->
                 val selected = selectedUpdatesFilter == filter
-                FilterChip(
+                WesalFilterPill(
+                    label = filter.label,
                     selected = selected,
                     onClick = {
                         selectedUpdatesFilter = filter
                         if (filter == UpdatesFilter.MUTED) showMutedSection = true
                     },
-                    label = {
-                        Text(
-                            text = filter.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        )
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
                     modifier = Modifier.testTag("updates_filter_${filter.name.lowercase()}"),
                 )
             }
@@ -325,8 +318,7 @@ fun StatusTabScreen(
                     modifier = Modifier
                         .fillMaxHeight()
                         .widthIn(max = 720.dp)
-                        .fillMaxWidth()
-                        .wesalSkySource(),
+                        .fillMaxWidth(),
                     contentPadding = PaddingValues(
                         start = 0.dp,
                         end = 0.dp,
@@ -337,21 +329,18 @@ fun StatusTabScreen(
                 ) {
                     // Section header: الحالة
                     item {
-                        Text(
-                            text = "الحالة",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 18.dp),
+                        WesalSectionHeader(
+                            title = "الحالة",
+                            modifier = Modifier.padding(horizontal = WesalDimens.ScreenHorizontal),
                         )
                     }
 
-                    // WhatsApp 2026 Horizontal Circular Avatar Stories Strip (NO rectangular cards!)
+                    // Horizontal Circular Avatar Stories Strip
                     item {
                         val myName = profile?.displayName ?: "حالتي"
                         LazyRow(
                             modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = WesalDimens.ScreenHorizontal, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             // 1. My Status Circular Avatar with integrated + badge
@@ -361,7 +350,7 @@ fun StatusTabScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier
                                         .width(76.dp)
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .clip(RoundedCornerShape(WesalDimens.RadiusLg))
                                         .clickable {
                                             if (myGroup != null) {
                                                 activeViewerPool = listOf(myGroup)
@@ -392,15 +381,15 @@ fun StatusTabScreen(
                                                 .align(Alignment.BottomEnd)
                                                 .size(24.dp)
                                                 .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primary)
-                                                .border(2.dp, glass.canvasBase, CircleShape)
+                                                .background(tokens.accentSolid)
+                                                .border(2.dp, tokens.canvasBase, CircleShape)
                                                 .clickable { showCreatePickerSheet = true },
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Add,
                                                 contentDescription = "إضافة حالة",
-                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                tint = tokens.onAccentSolid,
                                                 modifier = Modifier.size(15.dp),
                                             )
                                         }
@@ -410,7 +399,7 @@ fun StatusTabScreen(
                                         text = "حالتي",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        color = tokens.inkPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -424,7 +413,7 @@ fun StatusTabScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier
                                         .width(76.dp)
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .clip(RoundedCornerShape(WesalDimens.RadiusLg))
                                         .clickable {
                                             activeViewerPool = orderedOthers
                                             activeViewerGroupIndex = idx
@@ -448,7 +437,7 @@ fun StatusTabScreen(
                                         text = group.authorName,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = if (group.hasUnseen) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (group.hasUnseen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (group.hasUnseen) tokens.inkPrimary else tokens.inkSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -460,17 +449,14 @@ fun StatusTabScreen(
                     // Active My Status Summary Row or Inviting "Share Your Moment" Card
                     if (myGroup != null) {
                         item {
-                            FrostedGlassSurface(
-                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
-                                containerColor = glass.glassHigh,
-                                elevation = 0.dp,
+                            WesalPanel(
                                 onClick = {
                                     activeViewerPool = listOf(myGroup)
                                     activeViewerGroupIndex = 0
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
+                                    .padding(horizontal = WesalDimens.ScreenHorizontal)
                                     .testTag("my_status_manage_row"),
                             ) {
                                 Row(
@@ -491,24 +477,25 @@ fun StatusTabScreen(
                                         Text(
                                             text = "حالاتي النشطة (${myGroup.statuses.size})",
                                             style = MaterialTheme.typography.titleSmall,
+                                            color = tokens.inkPrimary,
                                             fontWeight = FontWeight.Bold,
                                         )
                                         Text(
                                             text = "انقر للمشاهدة أو افتح القائمة لإدارة القصص",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = tokens.inkSecondary,
                                         )
                                     }
                                     IconButton(
                                         onClick = { showMyStoriesManageSheet = true },
                                         modifier = Modifier
-                                            .size(48.dp)
+                                            .size(WesalDimens.TouchMin)
                                             .testTag("my_status_overflow_button"),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.MoreVert,
                                             contentDescription = "إدارة حالاتي",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = tokens.inkSecondary,
                                         )
                                     }
                                 }
@@ -516,17 +503,17 @@ fun StatusTabScreen(
                         }
                     } else if (selectedUpdatesFilter == UpdatesFilter.ALL) {
                         item(key = "share_moment_banner") {
-                            Surface(
-                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                            WesalPanel(
+                                containerColor = tokens.accentSoft,
+                                borderColor = tokens.accentInk.copy(alpha = 0.25f),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp),
+                                    .padding(horizontal = WesalDimens.ScreenHorizontal),
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        .padding(horizontal = WesalDimens.CardPadding, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
@@ -535,27 +522,27 @@ fun StatusTabScreen(
                                             text = "شارك لحظتك اليوم",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                            color = tokens.onAccentSoft,
                                         )
                                         Text(
                                             text = "شارك صورة أو فيديو أو حالة نصية تختفي تلقائياً بعد ٢٤ ساعة",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = tokens.inkSecondary,
                                         )
                                     }
                                     Surface(
                                         shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = tokens.accentSolid,
                                         onClick = { showCreatePickerSheet = true },
                                         modifier = Modifier
-                                            .size(48.dp)
+                                            .size(WesalDimens.TouchMin)
                                             .testTag("share_text_moment_button"),
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Add,
                                                 contentDescription = "إضافة حالة",
-                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                tint = tokens.onAccentSolid,
                                                 modifier = Modifier.size(22.dp),
                                             )
                                         }
@@ -569,16 +556,13 @@ fun StatusTabScreen(
                     if (orderedOthers.isNotEmpty() && (selectedUpdatesFilter == UpdatesFilter.ALL || selectedUpdatesFilter == UpdatesFilter.UNSEEN)) {
                         item(key = "visual_story_preview_deck") {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    text = if (selectedUpdatesFilter == UpdatesFilter.UNSEEN) "تحديثات غير مشاهدة" else "أحدث الحالات",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 18.dp),
+                                WesalSectionHeader(
+                                    title = if (selectedUpdatesFilter == UpdatesFilter.UNSEEN) "تحديثات غير مشاهدة" else "أحدث الحالات",
+                                    modifier = Modifier.padding(horizontal = WesalDimens.ScreenHorizontal),
                                 )
                                 LazyRow(
                                     modifier = Modifier.fillMaxWidth(),
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    contentPadding = PaddingValues(horizontal = WesalDimens.ScreenHorizontal),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     itemsIndexed(orderedOthers, key = { _, g -> "card_${g.authorId}" }) { idx, group ->
@@ -644,13 +628,12 @@ fun StatusTabScreen(
                     // Collapsible Muted Updates Section
                     if (mutedOthers.isNotEmpty() && (selectedUpdatesFilter == UpdatesFilter.ALL || selectedUpdatesFilter == UpdatesFilter.MUTED)) {
                         item {
-                            FrostedGlassSurface(
-                                shape = RoundedCornerShape(16.dp),
-                                containerColor = glass.glassMedium,
+                            WesalPanel(
+                                containerColor = tokens.surfaceBase,
                                 onClick = { showMutedSection = !showMutedSection },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp),
+                                    .padding(horizontal = WesalDimens.ScreenHorizontal),
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -662,7 +645,7 @@ fun StatusTabScreen(
                                     Text(
                                         text = "التحديثات المكتومة (${mutedOthers.size})",
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = tokens.inkSecondary,
                                         fontWeight = FontWeight.Bold,
                                     )
                                     val mutedArrowRotation by animateFloatAsState(
@@ -673,7 +656,7 @@ fun StatusTabScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.ExpandMore,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = tokens.inkSecondary,
                                         modifier = Modifier.graphicsLayer { rotationZ = mutedArrowRotation },
                                     )
                                 }
@@ -681,7 +664,7 @@ fun StatusTabScreen(
                         }
                         if (showMutedSection || selectedUpdatesFilter == UpdatesFilter.MUTED) {
                             itemsIndexed(mutedOthers, key = { _, g -> "muted_${g.authorId}" }) { idx, group ->
-                                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                Box(modifier = Modifier.padding(horizontal = WesalDimens.ScreenHorizontal)) {
                                     GlassStatusGroupRow(
                                         group = group,
                                         onClick = {
@@ -694,69 +677,70 @@ fun StatusTabScreen(
                         }
                     }
 
-                    // Channels Updates Section (WhatsApp 2026 Updates Tab)
+                    // Channels Updates Section
                     item {
-                        HorizontalDivider(
-                            color = glass.glassBorderSubtle.copy(alpha = 0.25f),
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        WesalListDivider(
+                            startIndent = WesalDimens.ScreenHorizontal,
+                            endIndent = WesalDimens.ScreenHorizontal,
+                            modifier = Modifier.padding(vertical = 4.dp),
                         )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "القنوات",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
-                            TextButton(onClick = onOpenCommunities) {
-                                Text("استكشاف", fontWeight = FontWeight.Bold)
-                            }
-                        }
+                        WesalSectionHeader(
+                            title = "القنوات",
+                            trailing = {
+                                TextButton(onClick = onOpenCommunities) {
+                                    Text(
+                                        text = "استكشاف",
+                                        color = tokens.accentInk,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            },
+                            modifier = Modifier.padding(horizontal = WesalDimens.ScreenHorizontal),
+                        )
                     }
 
                     if (followedChannels.isEmpty()) {
                         item {
-                            FrostedGlassSurface(
-                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
-                                containerColor = glass.glassMedium,
-                                elevation = 0.dp,
+                            WesalPanel(
+                                containerColor = tokens.surfaceBase,
                                 onClick = onOpenCommunities,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp),
+                                    .padding(horizontal = WesalDimens.ScreenHorizontal),
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .defaultMinSize(minHeight = WesalDimens.TouchMin)
-                                        .padding(14.dp),
+                                        .padding(WesalDimens.CardPadding),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     Surface(
                                         shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        color = tokens.accentSoft,
                                         modifier = Modifier.size(46.dp),
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Campaign,
                                                 contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                tint = tokens.onAccentSoft,
                                                 modifier = Modifier.size(22.dp),
                                             )
                                         }
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("تابع القنوات والمجتمعات", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                         Text(
-                                            "تصفّح أحدث المنشورات من القنوات العامة في تبويب المجتمعات",
+                                            text = "تابع القنوات والمجتمعات",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = tokens.inkPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = "تصفّح أحدث المنشورات من القنوات العامة في تبويب المجتمعات",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = tokens.inkSecondary,
                                         )
                                     }
                                 }
@@ -764,13 +748,10 @@ fun StatusTabScreen(
                         }
                     } else {
                         item(key = "followed_channels_group") {
-                            FrostedGlassSurface(
-                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
-                                containerColor = glass.glassHigh,
-                                elevation = 0.dp,
+                            WesalPanel(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp),
+                                    .padding(horizontal = WesalDimens.ScreenHorizontal),
                             ) {
                                 Column {
                                     followedChannels.forEachIndexed { cIdx, channel ->
@@ -784,14 +765,14 @@ fun StatusTabScreen(
                                         ) {
                                             Surface(
                                                 shape = CircleShape,
-                                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                                color = tokens.accentSoft,
                                                 modifier = Modifier.size(46.dp),
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.Campaign,
                                                         contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        tint = tokens.onAccentSoft,
                                                         modifier = Modifier.size(22.dp),
                                                     )
                                                 }
@@ -801,6 +782,7 @@ fun StatusTabScreen(
                                                 Text(
                                                     text = channel.title,
                                                     style = MaterialTheme.typography.titleMedium,
+                                                    color = tokens.inkPrimary,
                                                     fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
@@ -808,7 +790,7 @@ fun StatusTabScreen(
                                                 Text(
                                                     text = channel.lastMessageText.ifBlank { "${channel.effectiveMemberCount()} مشترك" },
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    color = tokens.inkSecondary,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
@@ -817,15 +799,11 @@ fun StatusTabScreen(
                                             Text(
                                                 text = formatChatListTime(channel.lastMessageAt ?: channel.createdAt),
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = tokens.inkMuted,
                                             )
                                         }
                                         if (cIdx < followedChannels.lastIndex) {
-                                            HorizontalDivider(
-                                                thickness = WesalDimens.DividerThickness,
-                                                color = glass.glassBorderSubtle.copy(alpha = 0.45f),
-                                                modifier = Modifier.padding(start = 72.dp, end = 14.dp),
-                                            )
+                                            WesalListDivider(startIndent = 72.dp, endIndent = 14.dp)
                                         }
                                     }
                                 }
@@ -845,17 +823,18 @@ fun StatusTabScreen(
 
         ModalBottomSheet(
             onDismissRequest = { if (!isPublishing) showTextStatusComposer = false },
-            containerColor = glass.glassHigh,
+            containerColor = tokens.surfaceElevated,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = WesalDimens.SheetPadding, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
                     text = "إنشاء حالة نصية",
                     style = MaterialTheme.typography.titleLarge,
+                    color = tokens.inkPrimary,
                     fontWeight = FontWeight.Bold,
                 )
                 Surface(
@@ -882,13 +861,13 @@ fun StatusTabScreen(
                         )
                     }
                 }
-                OutlinedTextField(
+                WesalTextField(
                     value = statusText,
                     onValueChange = { statusText = it.take(300) },
-                    label = { Text("نص الحالة") },
-                    placeholder = { Text("اكتب حالتك هنا (حتى ٣٠٠ حرف)…") },
+                    label = "نص الحالة",
+                    placeholder = "اكتب حالتك هنا (حتى ٣٠٠ حرف)…",
                     maxLines = 4,
-                    supportingText = { Text("${statusText.length} / 300") },
+                    supportingText = { Text("${statusText.length} / 300", color = tokens.inkMuted) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("text_status_input"),
@@ -902,8 +881,8 @@ fun StatusTabScreen(
                                 .clip(CircleShape)
                                 .background(Brush.linearGradient(statusPresetGradientColors(preset)))
                                 .border(
-                                    width = if (active) 2.5.dp else 1.dp,
-                                    color = if (active) Color.White else glass.glassBorderSubtle,
+                                    width = if (active) 2.5.dp else WesalDimens.HairlineWidth,
+                                    color = if (active) Color.White else tokens.borderHairline,
                                     shape = CircleShape,
                                 )
                                 .clickable { selectedPreset = preset },
@@ -912,14 +891,14 @@ fun StatusTabScreen(
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(listOf(StoryPrivacy.CONTACTS, StoryPrivacy.EVERYONE)) { mode ->
-                        FilterChip(
+                        WesalFilterPill(
+                            label = mode.labelAr,
                             selected = selectedPrivacy == mode,
                             onClick = { selectedPrivacy = mode },
-                            label = { Text(mode.labelAr) },
                         )
                     }
                 }
-                GlassGradientButton(
+                WesalPrimaryButton(
                     text = if (isPublishing) "جارٍ النشر…" else "نشر الحالة",
                     icon = Icons.AutoMirrored.Rounded.Send,
                     enabled = statusText.isNotBlank() && !isPublishing,
@@ -944,30 +923,31 @@ fun StatusTabScreen(
     if (showCreatePickerSheet) {
         ModalBottomSheet(
             onDismissRequest = { showCreatePickerSheet = false },
-            containerColor = glass.glassHigh,
+            containerColor = tokens.surfaceElevated,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    .padding(horizontal = WesalDimens.SheetPadding, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
                     text = "إضافة تحديث جديد",
                     style = MaterialTheme.typography.titleLarge,
+                    color = tokens.inkPrimary,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
                     text = "اكتب حالة نصية، أو التقط صورة أو مقطع فيديو، أو اختر من معرض جهازك.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = tokens.inkSecondary,
                 )
 
                 CreationOptionRow(
                     icon = Icons.Rounded.TextFields,
                     title = "حالة نصية",
                     subtitle = "كتابة نص بخلفية متدرجة وألوان مخصصة",
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = tokens.accentInk,
                     onClick = {
                         showCreatePickerSheet = false
                         showTextStatusComposer = true
@@ -978,6 +958,7 @@ fun StatusTabScreen(
                     icon = Icons.Rounded.CameraAlt,
                     title = "التقاط صورة",
                     subtitle = "فتح الكاميرا مع دعم الفلاش والقص والتعليق",
+                    tint = tokens.accentInk,
                     onClick = {
                         showCreatePickerSheet = false
                         studioEntry = StoryStudioEntry.CAMERA_PHOTO
@@ -988,7 +969,7 @@ fun StatusTabScreen(
                     icon = Icons.Rounded.Videocam,
                     title = "تسجيل فيديو",
                     subtitle = "تسجيل مقطع فيديو مباشر وقص المدة المثالية",
-                    tint = MaterialTheme.colorScheme.secondary,
+                    tint = tokens.accentInk,
                     onClick = {
                         showCreatePickerSheet = false
                         studioEntry = StoryStudioEntry.CAMERA_VIDEO
@@ -999,7 +980,7 @@ fun StatusTabScreen(
                     icon = Icons.Rounded.PhotoLibrary,
                     title = "اختيار صورة أو فيديو من المعرض",
                     subtitle = "استيراد سريع عبر منتقي الوسائط",
-                    tint = MaterialTheme.colorScheme.tertiary,
+                    tint = tokens.accentInk,
                     onClick = {
                         showCreatePickerSheet = false
                         studioEntry = StoryStudioEntry.GALLERY
@@ -1011,17 +992,17 @@ fun StatusTabScreen(
         }
     }
 
-    // My Status Management Sheet (3-dot menu per story, ZERO inline trash icon!)
+    // My Status Management Sheet (3-dot menu per story)
     if (showMyStoriesManageSheet) {
         val myGroup = (statusesState as? UiState.Success)?.data?.firstOrNull { it.authorId == viewModel.currentUserId }
         ModalBottomSheet(
             onDismissRequest = { showMyStoriesManageSheet = false },
-            containerColor = glass.glassHigh,
+            containerColor = tokens.surfaceElevated,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = WesalDimens.SheetPadding, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
@@ -1029,49 +1010,49 @@ fun StatusTabScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("إدارة حالاتي", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("إدارة حالاتي", style = MaterialTheme.typography.titleLarge, color = tokens.inkPrimary, fontWeight = FontWeight.Bold)
                     TextButton(onClick = {
                         showMyStoriesManageSheet = false
                         showCreatePickerSheet = true
                     }) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = tokens.accentInk, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("إضافة جديدة")
+                        Text("إضافة جديدة", color = tokens.accentInk)
                     }
                 }
 
                 if (myGroup == null || myGroup.statuses.isEmpty()) {
-                    Text("لا توجد حالات نشطة حالياً.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("لا توجد حالات نشطة حالياً.", style = MaterialTheme.typography.bodyMedium, color = tokens.inkSecondary, modifier = Modifier.padding(vertical = 12.dp))
                 } else {
                     myGroup.statuses.forEach { st ->
                         var menuOpen by remember(st.id) { mutableStateOf(false) }
-                        FrostedGlassSurface(
-                            shape = RoundedCornerShape(18.dp),
-                            containerColor = glass.glassMedium,
+                        WesalPanel(
+                            containerColor = tokens.surfaceBase,
                             onClick = {
                                 showMyStoriesManageSheet = false
                                 activeViewerPool = listOf(myGroup)
                                 activeViewerGroupIndex = 0
                             },
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
+                                    .padding(WesalDimens.CardPaddingCompact),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .size(50.dp)
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                                         .background(
                                             if (st.resolvedType() == StatusType.TEXT) {
                                                 Brush.linearGradient(statusPresetGradientColors(StatusBackgroundPreset.fromId(st.backgroundPreset)))
                                             } else {
                                                 Brush.linearGradient(
                                                     listOf(
-                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                                        tokens.accentSoft,
+                                                        tokens.accentSoft,
                                                     )
                                                 )
                                             }
@@ -1108,6 +1089,7 @@ fun StatusTabScreen(
                                             StatusType.IMAGE -> "قصة صورة"
                                         },
                                         style = MaterialTheme.typography.titleSmall,
+                                        color = tokens.inkPrimary,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1115,25 +1097,25 @@ fun StatusTabScreen(
                                     Text(
                                         text = "${formatTimeShort(st.createdAt)} • ${(st.viewerIds.size - 1).coerceAtLeast(0)} مشاهدة",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = tokens.inkSecondary,
                                     )
                                 }
 
                                 Box {
                                     IconButton(
                                         onClick = { menuOpen = true },
-                                        modifier = Modifier.size(48.dp),
+                                        modifier = Modifier.size(WesalDimens.TouchMin),
                                     ) {
-                                        Icon(Icons.Rounded.MoreVert, contentDescription = "خيارات")
+                                        Icon(Icons.Rounded.MoreVert, contentDescription = "خيارات", tint = tokens.inkSecondary)
                                     }
                                     DropdownMenu(
                                         expanded = menuOpen,
                                         onDismissRequest = { menuOpen = false },
-                                        containerColor = glass.glassHigh,
+                                        containerColor = tokens.surfaceElevated,
                                     ) {
                                         DropdownMenuItem(
-                                            text = { Text("عرض القصة") },
-                                            leadingIcon = { Icon(Icons.Rounded.Visibility, contentDescription = null) },
+                                            text = { Text("عرض القصة", color = tokens.inkPrimary) },
+                                            leadingIcon = { Icon(Icons.Rounded.Visibility, contentDescription = null, tint = tokens.accentInk) },
                                             onClick = {
                                                 menuOpen = false
                                                 showMyStoriesManageSheet = false
@@ -1142,8 +1124,8 @@ fun StatusTabScreen(
                                             },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("مشاركة") },
-                                            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                                            text = { Text("مشاركة", color = tokens.inkPrimary) },
+                                            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, tint = tokens.accentInk) },
                                             onClick = {
                                                 menuOpen = false
                                                 if (st.resolvedType() == StatusType.TEXT) {
@@ -1158,8 +1140,8 @@ fun StatusTabScreen(
                                         )
                                         if (st.resolvedType() != StatusType.TEXT) {
                                             DropdownMenuItem(
-                                                text = { Text("حفظ في الجهاز") },
-                                                leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                                text = { Text("حفظ في الجهاز", color = tokens.inkPrimary) },
+                                                leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null, tint = tokens.accentInk) },
                                                 onClick = {
                                                     menuOpen = false
                                                     scope.launch {
@@ -1171,8 +1153,8 @@ fun StatusTabScreen(
                                             )
                                         }
                                         DropdownMenuItem(
-                                            text = { Text("أرشفة") },
-                                            leadingIcon = { Icon(Icons.Rounded.Archive, contentDescription = null) },
+                                            text = { Text("أرشفة", color = tokens.inkPrimary) },
+                                            leadingIcon = { Icon(Icons.Rounded.Archive, contentDescription = null, tint = tokens.accentInk) },
                                             onClick = {
                                                 menuOpen = false
                                                 viewModel.updateStoryMetadata(
@@ -1186,8 +1168,8 @@ fun StatusTabScreen(
                                             },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("حذف", color = MaterialTheme.colorScheme.error) },
-                                            leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                            text = { Text("حذف", color = tokens.statusError) },
+                                            leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = tokens.statusError) },
                                             onClick = {
                                                 menuOpen = false
                                                 deleteConfirmStatus = st
@@ -1206,23 +1188,24 @@ fun StatusTabScreen(
 
     val confirmDel = deleteConfirmStatus
     if (confirmDel != null) {
-        AlertDialog(
+        WesalAlertDialog(
             onDismissRequest = { deleteConfirmStatus = null },
-            containerColor = glass.glassHigh,
-            title = { Text("حذف الحالة؟") },
-            text = { Text("سيتم حذف هذه القصة ولا يمكن التراجع عن ذلك.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.deleteStatus(confirmDel.id)
-                        deleteConfirmStatus = null
-                    },
-                ) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+            title = "حذف الحالة؟",
+            confirmText = "حذف",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.deleteStatus(confirmDel.id)
+                deleteConfirmStatus = null
             },
-            dismissButton = {
-                TextButton(onClick = { deleteConfirmStatus = null }) { Text("إلغاء") }
-            },
-        )
+            dismissText = "إلغاء",
+            onDismissClick = { deleteConfirmStatus = null },
+        ) {
+            Text(
+                text = "سيتم حذف هذه القصة ولا يمكن التراجع عن ذلك.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.inkSecondary,
+            )
+        }
     }
 
     val activeEntry = studioEntry
@@ -1315,14 +1298,13 @@ private fun CreationOptionRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,
-    tint: Color = MaterialTheme.colorScheme.primary,
+    tint: Color = WesalThemeTokens.colors.accentInk,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    FrostedGlassSurface(
-        shape = RoundedCornerShape(WesalDimens.RadiusLg),
-        containerColor = LocalWesalColors.current.glassMedium,
-        elevation = 0.dp,
+    val tokens = WesalThemeTokens.colors
+    WesalPanel(
+        containerColor = tokens.surfaceBase,
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -1330,27 +1312,27 @@ private fun CreationOptionRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = WesalDimens.TouchMin)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(WesalDimens.CardPaddingCompact),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Surface(
                 shape = CircleShape,
-                color = tint.copy(alpha = 0.14f),
+                color = tokens.accentSoft,
                 modifier = Modifier.size(42.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = tint,
+                        tint = tokens.onAccentSoft,
                         modifier = Modifier.size(21.dp),
                     )
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(title, style = MaterialTheme.typography.titleMedium, color = tokens.inkPrimary, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = tokens.inkSecondary)
             }
         }
     }
@@ -1361,7 +1343,7 @@ private fun VisualStoryPreviewCard(
     group: AuthorStatusGroup,
     onClick: () -> Unit,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val latest = group.statuses.lastOrNull()
     val isTextStatus = latest?.resolvedType() == StatusType.TEXT
     val isVideo = latest?.resolvedType() == StatusType.VIDEO
@@ -1375,15 +1357,15 @@ private fun VisualStoryPreviewCard(
     val cardInteraction = remember(group.authorId) { MutableInteractionSource() }
     val borderBrush = if (group.hasUnseen) {
         Brush.linearGradient(
-            colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+            colors = listOf(tokens.accentSolid, tokens.accentInk)
         )
     } else {
-        Brush.linearGradient(colors = listOf(glass.glassBorderSubtle, glass.glassBorderSubtle))
+        Brush.linearGradient(colors = listOf(tokens.borderHairline, tokens.borderHairline))
     }
 
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = glass.glassHigh,
+        color = tokens.surfaceGrouped,
         tonalElevation = 2.dp,
         shadowElevation = if (group.hasUnseen) 5.dp else 2.5.dp,
         interactionSource = cardInteraction,
@@ -1393,7 +1375,7 @@ private fun VisualStoryPreviewCard(
             .height(192.dp)
             .wesalPressScale(cardInteraction, pressedScale = 0.962f)
             .border(
-                width = if (group.hasUnseen) 1.75.dp else 0.8.dp,
+                width = if (group.hasUnseen) 1.75.dp else WesalDimens.HairlineWidth,
                 brush = borderBrush,
                 shape = RoundedCornerShape(22.dp),
             ),
@@ -1440,8 +1422,8 @@ private fun VisualStoryPreviewCard(
                         .background(
                             Brush.linearGradient(
                                 listOf(
-                                    glass.sentBubbleStart.copy(alpha = 0.8f),
-                                    glass.sentBubbleEnd.copy(alpha = 0.9f),
+                                    tokens.accentSoft,
+                                    tokens.accentSolid,
                                 )
                             )
                         ),
@@ -1541,11 +1523,10 @@ private fun GlassStatusGroupRow(
     group: AuthorStatusGroup,
     onClick: () -> Unit,
 ) {
+    val tokens = WesalThemeTokens.colors
     val latest = group.statuses.lastOrNull()
-    FrostedGlassSurface(
-        shape = RoundedCornerShape(WesalDimens.RadiusLg),
-        containerColor = LocalWesalColors.current.glassHigh,
-        elevation = 0.dp,
+    WesalPanel(
+        containerColor = tokens.surfaceBase,
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -1573,12 +1554,13 @@ private fun GlassStatusGroupRow(
                 Text(
                     text = group.authorName,
                     style = MaterialTheme.typography.titleMedium,
+                    color = tokens.inkPrimary,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     text = "${formatTimeShort(latest?.createdAt)} • ${group.statuses.size} تحديث",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = tokens.inkSecondary,
                 )
             }
             Icon(
@@ -1588,7 +1570,7 @@ private fun GlassStatusGroupRow(
                     else -> Icons.Rounded.CameraAlt
                 },
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = tokens.inkSecondary,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -1615,6 +1597,7 @@ fun StatusStoryViewerDialog(
     onOpenAuthorProfile: (String) -> Unit = {},
     directoryMap: Map<String, DirectoryUser> = emptyMap(),
 ) {
+    val tokens = WesalThemeTokens.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val layoutDirection = LocalLayoutDirection.current
@@ -1676,7 +1659,7 @@ fun StatusStoryViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(CharcoalCanvasBase)
+                .background(ObsidianCanvasVoid)
                 .systemBarsPadding()
                 .imePadding()
                 .onSizeChanged { containerWidthPx = it.width.coerceAtLeast(1) }
@@ -1863,14 +1846,12 @@ fun StatusStoryViewerDialog(
                                             color = Color.White,
                                             style = MaterialTheme.typography.bodyMedium,
                                         )
-                                        OutlinedButton(
+                                        WesalSecondaryButton(
+                                            text = "إعادة المحاولة",
+                                            icon = Icons.Rounded.Refresh,
                                             onClick = { videoRetryCounter++ },
                                             modifier = Modifier.testTag("story_video_retry_button"),
-                                        ) {
-                                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White)
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("إعادة المحاولة", color = Color.White)
-                                        }
+                                        )
                                     }
                                 }
                             }
@@ -2163,23 +2144,24 @@ fun StatusStoryViewerDialog(
     }
 
     if (showDeleteConfirm) {
-        AlertDialog(
+        WesalAlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            containerColor = LocalWesalColors.current.glassHigh,
-            title = { Text("حذف الحالة؟") },
-            text = { Text("سيتم حذف هذه القصة نهائياً.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        onDelete(currentStatus.id)
-                    },
-                ) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+            title = "حذف الحالة؟",
+            confirmText = "حذف",
+            isDestructive = true,
+            onConfirm = {
+                showDeleteConfirm = false
+                onDelete(currentStatus.id)
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text("إلغاء") }
-            },
-        )
+            dismissText = "إلغاء",
+            onDismissClick = { showDeleteConfirm = false },
+        ) {
+            Text(
+                text = "سيتم حذف هذه القصة نهائياً.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.inkSecondary,
+            )
+        }
     }
 
     if (showViewersSheet) {
@@ -2191,21 +2173,21 @@ fun StatusStoryViewerDialog(
             currentStatus.reactions.values.groupingBy { it }.eachCount()
                 .entries.sortedByDescending { it.value }
         }
-        val glass = LocalWesalColors.current
 
         ModalBottomSheet(
             onDismissRequest = { showViewersSheet = false },
-            containerColor = glass.glassHigh,
+            containerColor = tokens.surfaceElevated,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = WesalDimens.SheetPadding, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
                     text = "تحليلات القصة",
                     style = MaterialTheme.typography.titleLarge,
+                    color = tokens.inkPrimary,
                     fontWeight = FontWeight.Bold,
                 )
 
@@ -2214,48 +2196,48 @@ fun StatusStoryViewerDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = glass.surfaceTierInner,
+                        shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                        color = tokens.surfaceBase,
                         modifier = Modifier
                             .weight(1f)
-                            .border(1.dp, glass.glassBorderSubtle, RoundedCornerShape(16.dp)),
+                            .border(WesalDimens.HairlineWidth, tokens.borderHairline, RoundedCornerShape(WesalDimens.RadiusMd)),
                     ) {
                         Column(
                             modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text("$totalViews", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            Text("المشاهدات", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$totalViews", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = tokens.accentInk)
+                            Text("المشاهدات", style = MaterialTheme.typography.labelMedium, color = tokens.inkSecondary)
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = glass.surfaceTierInner,
+                        shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                        color = tokens.surfaceBase,
                         modifier = Modifier
                             .weight(1f)
-                            .border(1.dp, glass.glassBorderSubtle, RoundedCornerShape(16.dp)),
+                            .border(WesalDimens.HairlineWidth, tokens.borderHairline, RoundedCornerShape(WesalDimens.RadiusMd)),
                     ) {
                         Column(
                             modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text("$totalReactions", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
-                            Text("التفاعلات", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$totalReactions", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = tokens.accentInk)
+                            Text("التفاعلات", style = MaterialTheme.typography.labelMedium, color = tokens.inkSecondary)
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = glass.surfaceTierInner,
+                        shape = RoundedCornerShape(WesalDimens.RadiusMd),
+                        color = tokens.surfaceBase,
                         modifier = Modifier
                             .weight(1f)
-                            .border(1.dp, glass.glassBorderSubtle, RoundedCornerShape(16.dp)),
+                            .border(WesalDimens.HairlineWidth, tokens.borderHairline, RoundedCornerShape(WesalDimens.RadiusMd)),
                     ) {
                         Column(
                             modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text("$engagementPercent%", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
-                            Text("نسبة التفاعل", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$engagementPercent%", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = tokens.accentInk)
+                            Text("نسبة التفاعل", style = MaterialTheme.typography.labelMedium, color = tokens.inkSecondary)
                         }
                     }
                 }
@@ -2264,12 +2246,13 @@ fun StatusStoryViewerDialog(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(reactionCounts) { (emoji, count) ->
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = glass.surfaceTierInner,
+                                shape = RoundedCornerShape(WesalDimens.RadiusSm),
+                                color = tokens.surfaceBase,
                             ) {
                                 Text(
                                     text = "$emoji $count",
                                     style = MaterialTheme.typography.labelLarge,
+                                    color = tokens.inkPrimary,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 )
@@ -2278,12 +2261,12 @@ fun StatusStoryViewerDialog(
                     }
                 }
 
-                Text("المشاهدون (${viewerList.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("المشاهدون (${viewerList.size})", style = MaterialTheme.typography.titleMedium, color = tokens.inkPrimary, fontWeight = FontWeight.Bold)
                 if (viewerList.isEmpty()) {
                     Text(
                         text = "لم يشاهد أحد هذه القصة بعد.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = tokens.inkSecondary,
                         modifier = Modifier.padding(vertical = 10.dp),
                     )
                 } else {
@@ -2293,7 +2276,7 @@ fun StatusStoryViewerDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(WesalDimens.RadiusSm))
                                 .clickable {
                                     showViewersSheet = false
                                     onDismiss()
@@ -2309,7 +2292,7 @@ fun StatusStoryViewerDialog(
                                 photoBase64 = dir?.visiblePhotoBase64(),
                             )
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text(dir?.displayName ?: uid.take(10), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            Text(dir?.displayName ?: uid.take(10), style = MaterialTheme.typography.titleSmall, color = tokens.inkPrimary, modifier = Modifier.weight(1f))
                             if (!reaction.isNullOrBlank()) {
                                 Text(reaction, fontSize = 20.sp)
                             }
@@ -2324,48 +2307,41 @@ fun StatusStoryViewerDialog(
     if (showEditDialog) {
         var capInput by remember(currentStatus.id) { mutableStateOf(currentStatus.caption.orEmpty()) }
         var privInput by remember(currentStatus.id) { mutableStateOf(currentStatus.resolvedPrivacy()) }
-        AlertDialog(
+        WesalAlertDialog(
             onDismissRequest = { showEditDialog = false },
-            containerColor = LocalWesalColors.current.glassHigh,
-            title = { Text("تعديل القصة") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = capInput,
-                        onValueChange = { capInput = it.take(240) },
-                        label = { Text("التعليق") },
+            title = "تعديل القصة",
+            confirmText = "حفظ",
+            onConfirm = {
+                onUpdateStoryCaptionAndPrivacy(currentStatus, capInput.trim(), privInput)
+                showEditDialog = false
+            },
+            dismissText = "إلغاء",
+            onDismissClick = { showEditDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                WesalTextField(
+                    value = capInput,
+                    onValueChange = { capInput = it.take(240) },
+                    label = "التعليق",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                StoryPrivacy.entries.forEach { mode ->
+                    val sel = privInput == mode
+                    WesalPanel(
+                        containerColor = if (sel) tokens.accentSoft else tokens.surfaceBase,
+                        onClick = { privInput = mode },
                         modifier = Modifier.fillMaxWidth(),
-                    )
-                    StoryPrivacy.entries.forEach { mode ->
-                        val sel = privInput == mode
-                        FrostedGlassSurface(
-                            shape = RoundedCornerShape(12.dp),
-                            containerColor = if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else LocalWesalColors.current.glassLow,
-                            onClick = { privInput = mode },
-                        ) {
-                            Text(
-                                text = mode.labelAr,
-                                color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                            )
-                        }
+                    ) {
+                        Text(
+                            text = mode.labelAr,
+                            color = if (sel) tokens.onAccentSoft else tokens.inkPrimary,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.padding(12.dp),
+                        )
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onUpdateStoryCaptionAndPrivacy(currentStatus, capInput.trim(), privInput)
-                        showEditDialog = false
-                    },
-                ) { Text("حفظ") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEditDialog = false }) { Text("إلغاء") }
-            },
-        )
+            }
+        }
     }
 }
 

@@ -92,8 +92,8 @@ import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.WesalAvatar
 import com.example.ui.components.formatDurationSeconds
-import com.example.ui.theme.CharcoalCanvasBase
-import com.example.ui.theme.CharcoalSurfaceElevated
+import com.example.ui.theme.ObsidianCanvasBase
+import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.ActiveCallViewModel
@@ -276,7 +276,7 @@ fun ActiveCallScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(CharcoalCanvasBase),
+                .background(ObsidianCanvasBase),
             contentAlignment = Alignment.Center,
         ) {
             when {
@@ -318,7 +318,7 @@ fun ActiveCallScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(CharcoalCanvasBase)
+                            .background(ObsidianCanvasBase)
                             .padding(top = 84.dp, bottom = 128.dp, start = 12.dp, end = 12.dp),
                     ) {
                         if (activeOtherParticipants.isEmpty()) {
@@ -347,7 +347,7 @@ fun ActiveCallScreen(
                                             .fillMaxWidth()
                                             .aspectRatio(0.78f)
                                             .clip(RoundedCornerShape(WesalDimens.RadiusLg))
-                                            .background(CharcoalSurfaceElevated)
+                                            .background(ObsidianSurfaceElevated)
                                             .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(WesalDimens.RadiusLg)),
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -419,7 +419,7 @@ fun ActiveCallScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(CharcoalCanvasBase),
+                            .background(ObsidianCanvasBase),
                     ) {
                         Box(
                             modifier = Modifier
@@ -463,7 +463,7 @@ fun ActiveCallScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(CharcoalCanvasBase),
+                            .background(ObsidianCanvasBase),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (eglCtx != null && remoteVideoTrack != null && !isGroupCall) {

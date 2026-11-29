@@ -1,8 +1,6 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -31,15 +29,11 @@ import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,8 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -68,15 +61,19 @@ import com.example.data.model.ChatType
 import com.example.data.model.DirectoryUser
 import com.example.data.model.UiState
 import com.example.ui.components.EmptyStatePanel
-import com.example.ui.components.FrostedGlassSurface
-import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.TopBarOverflowAction
+import com.example.ui.components.WesalAlertDialog
 import com.example.ui.components.WesalAvatar
+import com.example.ui.components.WesalListDivider
+import com.example.ui.components.WesalPanel
+import com.example.ui.components.WesalPrimaryButton
+import com.example.ui.components.WesalSecondaryButton
+import com.example.ui.components.WesalSectionHeader
 import com.example.ui.components.WesalSectionTopBar
+import com.example.ui.components.WesalTextField
 import com.example.ui.components.formatChatListTime
-import com.example.ui.components.wesalSkySource
-import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WesalDimens
+import com.example.ui.theme.WesalThemeTokens
 import com.example.ui.viewmodel.HomeViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,7 +88,7 @@ fun CommunitiesTabScreen(
     toggleSearchTrigger: Int = 0,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalWesalColors.current
+    val tokens = WesalThemeTokens.colors
     val allChats by viewModel.allChats.collectAsStateWithLifecycle()
     val publicChannelsState by viewModel.publicChannels.collectAsStateWithLifecycle()
     val directoryState by viewModel.directoryUsers.collectAsStateWithLifecycle()
@@ -170,24 +167,18 @@ fun CommunitiesTabScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .widthIn(max = 720.dp)
-                    .fillMaxWidth()
-                    .wesalSkySource(),
+                    .widthIn(max = WesalDimens.MaxWideContentWidth)
+                    .fillMaxWidth(),
                 contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
+                    start = WesalDimens.ScreenHorizontal,
+                    end = WesalDimens.ScreenHorizontal,
                     top = 12.dp,
                     bottom = bottomPadding + 92.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Compact Quick Actions
                 item {
-                    FrostedGlassSurface(
-                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
-                        containerColor = glass.glassHigh,
-                        elevation = 0.dp,
-                    ) {
+                    WesalPanel(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -215,38 +206,24 @@ fun CommunitiesTabScreen(
                                         .testTag("community_explore_channels_button"),
                                 )
                             }
-                            OutlinedButton(
+                            WesalSecondaryButton(
+                                text = "الانضمام برمز دعوة",
+                                icon = Icons.Rounded.Link,
                                 onClick = { showJoinInviteDialog = true },
-                                shape = RoundedCornerShape(WesalDimens.RadiusMd),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(WesalDimens.TouchMin),
-                            ) {
-                                Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("الانضمام برمز دعوة", fontWeight = FontWeight.SemiBold)
-                            }
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }
 
-                // My Groups Section
                 item {
-                    Text(
-                        text = "مجموعاتي (${myGroups.size})",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                    )
+                    WesalSectionHeader(title = "مجموعاتي (${myGroups.size})")
                 }
                 if (myGroups.isEmpty()) {
                     item {
-                        FrostedGlassSurface(
-                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
-                            containerColor = glass.glassMedium,
-                            elevation = 2.dp,
+                        WesalPanel(
                             onClick = { showCreateGroupSheet = true },
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
                                 modifier = Modifier
@@ -258,70 +235,60 @@ fun CommunitiesTabScreen(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    color = tokens.accentSoft,
                                     modifier = Modifier.size(44.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Rounded.Group,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            tint = tokens.accentInk,
                                             modifier = Modifier.size(22.dp),
                                         )
                                     }
                                 }
                                 Column {
-                                    Text("لا توجد مجموعات بعد", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text("انقر لإنشاء مجموعة مع أصدقائك أو فريقك", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = "لا توجد مجموعات بعد",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = tokens.inkPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = "انقر لإنشاء مجموعة مع أصدقائك أو فريقك",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.inkSecondary,
+                                    )
                                 }
                             }
                         }
                     }
                 } else {
                     item(key = "my_groups_grouped") {
-                        FrostedGlassSurface(
-                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
-                            containerColor = glass.glassHigh,
-                            elevation = 3.dp,
-                        ) {
-                            Column {
-                                myGroups.forEachIndexed { idx, group ->
-                                    CommunityChatRow(
-                                        chat = group,
-                                        currentUserId = viewModel.currentUserId,
-                                        isChannel = false,
-                                        onClick = { onOpenChat(group.id) },
-                                    )
-                                    if (idx < myGroups.lastIndex) {
-                                        HorizontalDivider(
-                                            thickness = WesalDimens.DividerThickness,
-                                            color = glass.glassBorderSubtle.copy(alpha = 0.5f),
-                                            modifier = Modifier.padding(start = 74.dp, end = 14.dp),
-                                        )
-                                    }
+                        WesalPanel(modifier = Modifier.fillMaxWidth()) {
+                            myGroups.forEachIndexed { idx, group ->
+                                CommunityChatRow(
+                                    chat = group,
+                                    currentUserId = viewModel.currentUserId,
+                                    isChannel = false,
+                                    onClick = { onOpenChat(group.id) },
+                                )
+                                if (idx < myGroups.lastIndex) {
+                                    WesalListDivider(startIndent = 74.dp, endIndent = 14.dp)
                                 }
                             }
                         }
                     }
                 }
 
-                // My Subscribed Channels
                 item {
-                    Text(
-                        text = "قنواتي (${myChannels.size})",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                    )
+                    WesalSectionHeader(title = "قنواتي (${myChannels.size})")
                 }
                 if (myChannels.isEmpty()) {
                     item {
-                        FrostedGlassSurface(
-                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
-                            containerColor = glass.glassMedium,
-                            elevation = 2.dp,
+                        WesalPanel(
                             onClick = { showChannelsExplorer = true },
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
                                 modifier = Modifier
@@ -333,119 +300,110 @@ fun CommunitiesTabScreen(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    color = tokens.accentSoft,
                                     modifier = Modifier.size(44.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Rounded.Campaign,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            tint = tokens.accentInk,
                                             modifier = Modifier.size(22.dp),
                                         )
                                     }
                                 }
                                 Column {
-                                    Text("لم تشترك في قنوات بعد", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text("استكشف القنوات العامة أو أنشئ قناتك الإخبارية", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = "لم تشترك في قنوات بعد",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = tokens.inkPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = "استكشف القنوات العامة أو أنشئ قناتك الإخبارية",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.inkSecondary,
+                                    )
                                 }
                             }
                         }
                     }
                 } else {
                     item(key = "my_channels_grouped") {
-                        FrostedGlassSurface(
-                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
-                            containerColor = glass.glassHigh,
-                            elevation = 3.dp,
-                        ) {
-                            Column {
-                                myChannels.forEachIndexed { idx, ch ->
-                                    CommunityChatRow(
-                                        chat = ch,
-                                        currentUserId = viewModel.currentUserId,
-                                        isChannel = true,
-                                        onClick = { onOpenChat(ch.id) },
-                                    )
-                                    if (idx < myChannels.lastIndex) {
-                                        HorizontalDivider(
-                                            thickness = WesalDimens.DividerThickness,
-                                            color = glass.glassBorderSubtle.copy(alpha = 0.5f),
-                                            modifier = Modifier.padding(start = 74.dp, end = 14.dp),
-                                        )
-                                    }
+                        WesalPanel(modifier = Modifier.fillMaxWidth()) {
+                            myChannels.forEachIndexed { idx, ch ->
+                                CommunityChatRow(
+                                    chat = ch,
+                                    currentUserId = viewModel.currentUserId,
+                                    isChannel = true,
+                                    onClick = { onOpenChat(ch.id) },
+                                )
+                                if (idx < myChannels.lastIndex) {
+                                    WesalListDivider(startIndent = 74.dp, endIndent = 14.dp)
                                 }
                             }
                         }
                     }
                 }
 
-                // Discover Public Channels
                 if (discoverChannels.isNotEmpty()) {
                     item {
-                        Text(
-                            text = "قنوات مقترحة للانضمام",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                        )
+                        WesalSectionHeader(title = "قنوات مقترحة للانضمام")
                     }
                     item(key = "discover_channels_grouped") {
-                        FrostedGlassSurface(
-                            shape = RoundedCornerShape(WesalDimens.RadiusLg),
-                            containerColor = glass.glassHigh,
-                            elevation = 3.dp,
-                        ) {
-                            Column {
-                                discoverChannels.forEachIndexed { idx, channel ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
-                                            .clickable { viewModel.subscribeToChannel(channel, onOpenChat) }
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                        WesalPanel(modifier = Modifier.fillMaxWidth()) {
+                            discoverChannels.forEachIndexed { idx, channel ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                        .clickable { viewModel.subscribeToChannel(channel, onOpenChat) }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = tokens.accentSoft,
+                                        modifier = Modifier.size(46.dp),
                                     ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.secondaryContainer,
-                                            modifier = Modifier.size(46.dp),
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Campaign,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                    modifier = Modifier.size(22.dp),
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(channel.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                            Text(
-                                                text = "${channel.effectiveMemberCount()} مشترك" + (channel.description?.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Campaign,
+                                                contentDescription = null,
+                                                tint = tokens.accentInk,
+                                                modifier = Modifier.size(22.dp),
                                             )
                                         }
-                                        TextButton(
-                                            onClick = { viewModel.subscribeToChannel(channel, onOpenChat) },
-                                            modifier = Modifier.defaultMinSize(minHeight = WesalDimens.TouchMin),
-                                        ) {
-                                            Text("انضمام", fontWeight = FontWeight.Bold)
-                                        }
                                     }
-                                    if (idx < discoverChannels.lastIndex) {
-                                        HorizontalDivider(
-                                            thickness = WesalDimens.DividerThickness,
-                                            color = glass.glassBorderSubtle.copy(alpha = 0.5f),
-                                            modifier = Modifier.padding(start = 72.dp, end = 14.dp),
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = channel.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = tokens.inkPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = "${channel.effectiveMemberCount()} مشترك" + (channel.description?.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = tokens.inkSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
+                                    TextButton(
+                                        onClick = { viewModel.subscribeToChannel(channel, onOpenChat) },
+                                        modifier = Modifier.defaultMinSize(minHeight = WesalDimens.TouchMin),
+                                    ) {
+                                        Text(
+                                            text = "انضمام",
+                                            color = tokens.accentInk,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                                if (idx < discoverChannels.lastIndex) {
+                                    WesalListDivider(startIndent = 72.dp, endIndent = 14.dp)
                                 }
                             }
                         }
@@ -458,7 +416,7 @@ fun CommunitiesTabScreen(
     if (showCreateGroupSheet) {
         ModalBottomSheet(
             onDismissRequest = { showCreateGroupSheet = false },
-            containerColor = glass.glassHigh,
+            containerColor = tokens.surfaceElevated,
         ) {
             var groupTitle by remember { mutableStateOf("") }
             val selectedPeers = remember { mutableStateListOf<DirectoryUser>() }
@@ -467,16 +425,20 @@ fun CommunitiesTabScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    .padding(horizontal = WesalDimens.SheetPadding, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("إنشاء مجموعة جديدة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                OutlinedTextField(
+                Text(
+                    text = "إنشاء مجموعة جديدة",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = tokens.inkPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                WesalTextField(
                     value = groupTitle,
                     onValueChange = { groupTitle = it.take(60) },
-                    label = { Text("اسم المجموعة") },
+                    label = "اسم المجموعة",
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (contacts.isEmpty()) {
@@ -492,7 +454,7 @@ fun CommunitiesTabScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(WesalDimens.RadiusMd))
                                     .clickable {
                                         if (checked) selectedPeers.removeAll { it.uid == peer.uid }
                                         else selectedPeers.add(peer)
@@ -507,7 +469,12 @@ fun CommunitiesTabScreen(
                                     photoBase64 = peer.visiblePhotoBase64(),
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
-                                Text(peer.displayName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                Text(
+                                    text = peer.displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = tokens.inkPrimary,
+                                    modifier = Modifier.weight(1f),
+                                )
                                 Checkbox(
                                     checked = checked,
                                     onCheckedChange = { add ->
@@ -516,10 +483,10 @@ fun CommunitiesTabScreen(
                                     },
                                 )
                             }
-                            HorizontalDivider(color = glass.glassBorderSubtle.copy(alpha = 0.2f))
+                            WesalListDivider(startIndent = 0.dp, endIndent = 0.dp)
                         }
                     }
-                    GlassGradientButton(
+                    WesalPrimaryButton(
                         text = "إنشاء المجموعة (${selectedPeers.size} أعضاء)",
                         icon = Icons.Rounded.CheckCircle,
                         enabled = groupTitle.isNotBlank() && selectedPeers.isNotEmpty(),
@@ -541,34 +508,25 @@ fun CommunitiesTabScreen(
 
     if (showJoinInviteDialog) {
         var inviteCode by remember { mutableStateOf("") }
-        AlertDialog(
+        WesalAlertDialog(
             onDismissRequest = { showJoinInviteDialog = false },
-            containerColor = glass.glassHigh,
-            title = { Text("الانضمام برمز الدعوة") },
-            text = {
-                OutlinedTextField(
-                    value = inviteCode,
-                    onValueChange = { inviteCode = it.take(40) },
-                    label = { Text("أدخل رمز الدعوة") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            title = "الانضمام برمز الدعوة",
+            confirmText = "انضمام",
+            confirmEnabled = inviteCode.isNotBlank(),
+            onConfirm = {
+                val code = inviteCode.trim()
+                showJoinInviteDialog = false
+                viewModel.joinByInviteCode(code, onOpenChat)
             },
-            confirmButton = {
-                TextButton(
-                    enabled = inviteCode.isNotBlank(),
-                    onClick = {
-                        val code = inviteCode.trim()
-                        showJoinInviteDialog = false
-                        viewModel.joinByInviteCode(code, onOpenChat)
-                    },
-                ) { Text("انضمام") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showJoinInviteDialog = false }) { Text("إلغاء") }
-            },
-        )
+        ) {
+            WesalTextField(
+                value = inviteCode,
+                onValueChange = { inviteCode = it.take(40) },
+                label = "أدخل رمز الدعوة",
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 
     if (showChannelsExplorer) {
@@ -588,16 +546,15 @@ fun CommunitiesTabScreen(
 
 @Composable
 private fun CommunityQuickButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalWesalColors.current
-    FrostedGlassSurface(
+    val tokens = WesalThemeTokens.colors
+    WesalPanel(
         shape = RoundedCornerShape(WesalDimens.RadiusMd),
-        containerColor = glass.surfaceTierInner,
-        elevation = 0.dp,
+        containerColor = tokens.surfaceInput,
         onClick = onClick,
         modifier = modifier.defaultMinSize(minHeight = WesalDimens.TouchMin),
     ) {
@@ -611,14 +568,14 @@ private fun CommunityQuickButton(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = tokens.accentInk,
                 modifier = Modifier.size(18.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = tokens.inkPrimary,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -634,6 +591,7 @@ private fun CommunityChatRow(
     isChannel: Boolean,
     onClick: () -> Unit,
 ) {
+    val tokens = WesalThemeTokens.colors
     val title = chat.displayTitle(currentUserId)
     Row(
         modifier = Modifier
@@ -646,20 +604,20 @@ private fun CommunityChatRow(
         if (isChannel) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.size(48.dp),
+                color = tokens.accentSoft,
+                modifier = Modifier.size(WesalDimens.AvatarRow),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.Campaign,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        tint = tokens.accentInk,
                         modifier = Modifier.size(22.dp),
                     )
                 }
             }
         } else {
-            WesalAvatar(name = title, size = 48.dp, isGroup = true)
+            WesalAvatar(name = title, size = WesalDimens.AvatarRow, isGroup = true)
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -671,6 +629,7 @@ private fun CommunityChatRow(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
+                    color = tokens.inkPrimary,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -680,7 +639,7 @@ private fun CommunityChatRow(
                 Text(
                     text = formatChatListTime(chat.lastMessageAt ?: chat.createdAt),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = tokens.inkMuted,
                 )
             }
             Spacer(modifier = Modifier.height(2.dp))
@@ -689,7 +648,7 @@ private fun CommunityChatRow(
                     if (isChannel) "${chat.effectiveMemberCount()} مشترك" else "${chat.participantIds.size} أعضاء"
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = tokens.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

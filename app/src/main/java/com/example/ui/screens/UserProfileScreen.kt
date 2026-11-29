@@ -103,10 +103,9 @@ import com.example.ui.components.WesalCrystalScene3D
 import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalRiveConnectivityIndicator
 import com.example.ui.components.WesalSkyProvider
+import com.example.ui.components.WesalSkySourceContainer
 import com.example.ui.components.WesalSubScreenTopBar
 import com.example.ui.components.wesalInteractiveTilt
-import com.example.ui.components.wesalMirageLiquidMetal
-import com.example.ui.components.wesalSkySource
 import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.UserProfileSaveState
@@ -182,29 +181,30 @@ fun UserProfileContent(
     val glass = LocalWesalColors.current
     val context = LocalContext.current
 
-    AuroraGlassBackground {
-        WesalSkyProvider(modifier = Modifier.fillMaxSize()) {
-            Scaffold(
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                containerColor = Color.Transparent,
-                contentColor = MaterialTheme.colorScheme.onBackground,
-                topBar = {
-                    WesalSubScreenTopBar(
-                        title = "الملف الشخصي",
-                        onBack = onBack,
-                    )
-                },
-            ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .wesalSkySource()
-                        .padding(top = innerPadding.calculateTopPadding())
-                        .navigationBarsPadding()
-                        .imePadding(),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
+    WesalSkyProvider(modifier = Modifier.fillMaxSize()) {
+        WesalSkySourceContainer(modifier = Modifier.fillMaxSize()) {
+            AuroraGlassBackground {}
+        }
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            topBar = {
+                WesalSubScreenTopBar(
+                    title = "الملف الشخصي",
+                    onBack = onBack,
+                )
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = innerPadding.calculateTopPadding())
+                    .navigationBarsPadding()
+                    .imePadding(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
                 when (profileState) {
                     is UiState.Loading -> {
                         Box(
@@ -366,7 +366,6 @@ fun UserProfileContent(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .wesalInteractiveTilt(maxTiltDegrees = 4f, pressScale = 0.992f)
-                                        .wesalMirageLiquidMetal()
                                         .testTag("user_profile_hero_card"),
                                 ) {
                                     val avatarSize = WesalDimens.AvatarProfile
@@ -1041,7 +1040,6 @@ fun UserProfileContent(
                     }
                 }
             }
-        }
         }
     }
 }
