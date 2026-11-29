@@ -49,8 +49,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -85,14 +87,23 @@ fun WesalHeaderContainer(
     } else {
         tokens.surfaceBase.copy(alpha = if (tokens.isDark) 0.97f else 0.98f)
     }
-    Surface(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .wesalBackdropBlur(radius = 18, enabled = nativeSafe && hasSky),
-        color = headerColor,
-        shadowElevation = WesalDimens.ElevationLow,
-        tonalElevation = 0.dp,
+            .shadow(
+                elevation = WesalDimens.ElevationLow,
+                shape = RectangleShape,
+                clip = false,
+                ambientColor = tokens.shadowAmbient,
+                spotColor = tokens.shadowAmbient,
+            ),
     ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .wesalBackdropBlur(radius = 18, enabled = nativeSafe && hasSky)
+                .background(headerColor),
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()

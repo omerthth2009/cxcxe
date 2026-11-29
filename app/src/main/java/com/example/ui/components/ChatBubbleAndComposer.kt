@@ -1683,7 +1683,6 @@ fun MessageContextOverlay(
                         elevation = WesalDimens.ElevationHigh,
                         enableBackdropBlur = true,
                         blurRadius = 22,
-                        modifier = Modifier.wesalLiquidGlassLens(blurRadius = 22),
                     ) {
                         Column(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -1699,13 +1698,17 @@ fun MessageContextOverlay(
                                         modifier = Modifier
                                             .size(40.dp)
                                             .clip(CircleShape)
-                                            .wesalMirageLiquidMetal(enabled = selected)
-                                            .background(
-                                                if (selected) tokens.accentSoft else Color.Transparent
-                                            )
                                             .clickable { onReact(emoji) },
                                         contentAlignment = Alignment.Center,
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .matchParentSize()
+                                                .wesalMirageLiquidMetal(enabled = selected)
+                                                .background(
+                                                    if (selected) tokens.accentSoft else Color.Transparent
+                                                ),
+                                        )
                                         Text(text = emoji, fontSize = 22.sp)
                                     }
                                 }

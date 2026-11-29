@@ -799,15 +799,17 @@ fun ChatScreenContent(
                     val nativeSafe = isWesalNativeGpuSafe()
                     val isSending = sendState is ChatSendState.Sending
                     val canSend = draftText.isNotBlank() && !isSending
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .wesalBackdropBlur(radius = 18, enabled = nativeSafe)
-                            .background(
-                                if (nativeSafe) glass.canvasSecondary.copy(alpha = 0.76f) else glass.canvasSecondary
-                            ),
-                    ) {
-                        androidx.compose.material3.HorizontalDivider(
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .wesalBackdropBlur(radius = 18, enabled = nativeSafe)
+                                .background(
+                                    if (nativeSafe) glass.canvasSecondary.copy(alpha = 0.76f) else glass.canvasSecondary
+                                ),
+                        )
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            androidx.compose.material3.HorizontalDivider(
                             thickness = 0.6.dp,
                             color = glass.glassBorderSubtle,
                         )
@@ -907,6 +909,7 @@ fun ChatScreenContent(
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }

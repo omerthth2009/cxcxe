@@ -70,6 +70,7 @@ private object WesalScene3DCapabilities {
                     Log.w(TAG, "EGL ES3 pbuffer probe failed; using Compose 3D fallback")
                     return@runCatching false
                 }
+                context.assets.open("models/wesal_crystal.glb").close()
                 // Trigger SceneView/Filament native initialization cleanly under guard before rememberEngine().
                 Class.forName("io.github.sceneview.SceneFactoriesKt")
                 true
@@ -130,7 +131,9 @@ private object WesalScene3DCapabilities {
             val renderer = GLES20.glGetString(GLES20.GL_RENDERER).orEmpty()
             val isEmulatedOrSoftware = renderer.contains("Emulator", ignoreCase = true) ||
                 renderer.contains("SwiftShader", ignoreCase = true) ||
-                renderer.contains("llvmpipe", ignoreCase = true)
+                renderer.contains("llvmpipe", ignoreCase = true) ||
+                renderer.contains("goldfish", ignoreCase = true) ||
+                renderer.contains("ranchu", ignoreCase = true)
             !isEmulatedOrSoftware
         } finally {
             runCatching {

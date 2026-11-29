@@ -1018,7 +1018,7 @@ fun MainAppNavHost(
 }
 
 @Composable
-private fun HomeTabsShell(
+internal fun HomeTabsShell(
     homeViewModel: HomeViewModel,
     statusViewModel: StatusViewModel,
     callsViewModel: CallsViewModel,
@@ -1131,9 +1131,11 @@ private fun HomeTabsShell(
             }
 
             WesalSkySourceContainer(modifier = Modifier.fillMaxSize()) {
-                AuroraGlassBackground {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        if (useRail) {
+                AuroraGlassBackground {}
+            }
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (useRail) {
                             Row(modifier = Modifier.fillMaxHeight()) {
                                 NavigationRail(
                                     containerColor = tokens.surfaceBase,
@@ -1400,8 +1402,6 @@ private fun HomeTabsShell(
                             }
                         }
                     }
-                }
-            }
                 }
             }
 

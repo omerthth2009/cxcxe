@@ -364,16 +364,21 @@ fun MiniVoicePlayerBanner(
         label = "miniPlayerProgress",
     )
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .wesalLiquidGlassLens(blurRadius = 18, enabled = nativeSafe && hasSky)
-            .background(
-                if (nativeSafe && hasSky) tokens.surfaceBase.copy(alpha = 0.84f) else tokens.surfaceBase
-            )
             .then(if (onOpenChat != null) Modifier.clickable(onClick = onOpenChat) else Modifier),
     ) {
-        Row(
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .wesalLiquidGlassLens(blurRadius = 18, enabled = nativeSafe && hasSky)
+                .background(
+                    if (nativeSafe && hasSky) tokens.surfaceBase.copy(alpha = 0.84f) else tokens.surfaceBase
+                ),
+        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 2.dp),
@@ -454,6 +459,7 @@ fun MiniVoicePlayerBanner(
                         )
                     ),
             )
+        }
         }
     }
 }

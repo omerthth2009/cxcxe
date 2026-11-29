@@ -27,7 +27,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.toSize
 import io.androidpoet.mirage.MeshGradient
@@ -64,6 +63,7 @@ private object WesalShaderCapabilities {
 
     fun canUseAgslShaders(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        if (isWesalEmulatorDevice()) return false
         agslSupported?.let { return it }
         synchronized(this) {
             agslSupported?.let { return it }
@@ -207,28 +207,35 @@ fun Modifier.wesalLiquidGlassLens(
     val insideSkySource = LocalWesalInsideSkySource.current
     if (!enabled || !nativeSafe || skyState == null || insideSkySource) return this
 
+    val agslSafe = remember { WesalShaderCapabilities.canUseAgslShaders() }
     var lensCenter by remember { mutableStateOf(Offset.Zero) }
     var lensSize by remember { mutableStateOf(Size.Zero) }
 
-    val base = this
-        .onGloballyPositioned { coords ->
+    val positioned = if (agslSafe) {
+        this.onGloballyPositioned { coords ->
             val size = coords.size.toSize()
-            if (size.width > 0f && size.height > 0f) {
-                val pos = coords.positionInRoot()
-                lensSize = size
-                lensCenter = Offset(pos.x + size.width * 0.5f, pos.y + size.height * 0.5f)
+            if (size.width > 1f && size.height > 1f) {
+                val localCenter = Offset(size.width * 0.5f, size.height * 0.5f)
+                if (lensSize != size || lensCenter != localCenter) {
+                    lensSize = size
+                    lensCenter = localCenter
+                }
             }
         }
-        .cloudy(sky = skyState, radius = blurRadius)
+    } else {
+        this
+    }
 
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && lensSize.width > 1f && lensSize.height > 1f) {
-        base.liquidGlass(
+    val withGlass = if (agslSafe && lensSize.width > 1f && lensSize.height > 1f) {
+        positioned.liquidGlass(
             lensCenter = lensCenter,
             lensSize = lensSize,
         )
     } else {
-        base
+        positioned
     }
+
+    return withGlass.cloudy(sky = skyState, radius = blurRadius)
 }
 
 /**

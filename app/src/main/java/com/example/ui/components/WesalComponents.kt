@@ -70,6 +70,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -280,20 +281,10 @@ fun FrostedGlassSurface(
     } else {
         containerColor
     }
-    val baseMod = modifier
+    val outerMod = modifier
         .then(pressMod)
         .then(shadowMod)
         .clip(shape)
-        .wesalBackdropBlur(radius = blurRadius, enabled = enableBackdropBlur)
-        .background(resolvedContainerColor)
-        .drawBehind {
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(topSheenColor, Color.Transparent),
-                    endY = (size.height * 0.35f).coerceAtLeast(1f),
-                )
-            )
-        }
         .border(BorderStroke(WesalDimens.HairlineWidth, borderBrush), shape)
         .then(
             if (onClick != null) {
@@ -308,7 +299,23 @@ fun FrostedGlassSurface(
         )
 
     CompositionLocalProvider(LocalContentColor provides tokens.inkPrimary) {
-        Box(modifier = baseMod, content = content)
+        Box(modifier = outerMod) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .wesalBackdropBlur(radius = blurRadius, enabled = enableBackdropBlur)
+                    .background(resolvedContainerColor)
+                    .drawBehind {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(topSheenColor, Color.Transparent),
+                                endY = (size.height * 0.35f).coerceAtLeast(1f),
+                            )
+                        )
+                    },
+            )
+            content()
+        }
     }
 }
 
@@ -385,14 +392,23 @@ fun FloatingGlassBottomDock(
     } else {
         tokens.surfaceBase.copy(alpha = if (tokens.isDark) 0.97f else 0.98f)
     }
-    Surface(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .wesalLiquidGlassLens(blurRadius = 20, enabled = nativeSafe && hasSky),
-        color = dockContainerColor,
-        shadowElevation = WesalDimens.ElevationHigh,
-        tonalElevation = 0.dp,
+            .shadow(
+                elevation = WesalDimens.ElevationHigh,
+                shape = RectangleShape,
+                clip = false,
+                ambientColor = tokens.shadowAmbient,
+                spotColor = tokens.shadowAmbient,
+            ),
     ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .wesalLiquidGlassLens(blurRadius = 20, enabled = nativeSafe && hasSky)
+                .background(dockContainerColor),
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
