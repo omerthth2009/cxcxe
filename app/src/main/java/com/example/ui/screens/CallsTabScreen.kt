@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -455,7 +456,7 @@ fun CallsTabScreen(
                             (it.normalizedUsername?.contains(qClean, ignoreCase = true) == true) ||
                             (it.searchUsername?.contains(qClean, ignoreCase = true) == true)
                     }
-                    LazyColumn(modifier = Modifier.height(320.dp)) {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
                         items(filtered, key = { it.uid }) { peer ->
                             Row(
                                 modifier = Modifier

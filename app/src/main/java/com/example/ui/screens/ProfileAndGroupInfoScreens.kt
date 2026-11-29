@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -38,8 +40,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -98,6 +102,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -267,8 +272,11 @@ fun ContactProfileScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            val coverBitmap = remember(peer?.profileCoverBase64) {
-                                MediaCompressor.decodeBase64ToBitmap(peer?.profileCoverBase64)
+                            val coverBitmap by produceState(
+                                initialValue = MediaCompressor.getCachedBitmap(peer?.profileCoverBase64),
+                                peer?.profileCoverBase64,
+                            ) {
+                                value = MediaCompressor.decodeBase64ToBitmapAsync(peer?.profileCoverBase64)
                             }
                             val peerBadge = remember(peer?.profileBadge) {
                                 ProfileBadgePreset.fromRaw(peer?.profileBadge)
@@ -280,9 +288,10 @@ fun ContactProfileScreen(
                             val currentPeer = peer
                             val hasActiveStories = activeStories != null && activeStories.statuses.isNotEmpty()
 
-                            if (coverBitmap != null) {
+                            val readyCoverBitmap = coverBitmap
+                            if (readyCoverBitmap != null) {
                                 Image(
-                                    bitmap = coverBitmap.asImageBitmap(),
+                                    bitmap = readyCoverBitmap.asImageBitmap(),
                                     contentDescription = "صورة غلاف الملف",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
@@ -1371,6 +1380,8 @@ fun GroupInfoScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
                     .padding(horizontal = 20.dp, vertical = 10.dp),
             ) {
                 Text("إضافة عضو للمجموعة", style = MaterialTheme.typography.titleLarge)
@@ -1382,7 +1393,7 @@ fun GroupInfoScreen(
                         subtitle = "لا توجد جهات اتصال إضافية حالياً.",
                     )
                 } else {
-                    LazyColumn(modifier = Modifier.height(300.dp)) {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
                         items(candidates, key = { it.uid }) { candidate ->
                             Row(
                                 modifier = Modifier
@@ -1721,8 +1732,12 @@ private fun SharedContentSection(
                                             ?: msg.mediaUrl?.takeIf { it.isNotBlank() }
                                         val remoteThumbPath = msg.thumbnailStoragePath?.takeIf { it.isNotBlank() }
                                             ?: msg.storagePath?.takeIf { it.isNotBlank() }
-                                        val bmp = remember(msg.mediaBase64, remoteThumb, remoteThumbPath) {
-                                            if (remoteThumb == null && remoteThumbPath == null) MediaCompressor.decodeBase64ToBitmap(msg.mediaBase64) else null
+                                        val inlinePhotoB64 = if (remoteThumb == null && remoteThumbPath == null) msg.mediaBase64 else null
+                                        val bmp by produceState(
+                                            initialValue = MediaCompressor.getCachedBitmap(inlinePhotoB64),
+                                            inlinePhotoB64,
+                                        ) {
+                                            value = MediaCompressor.decodeBase64ToBitmapAsync(inlinePhotoB64)
                                         }
                                         Box(
                                             modifier = Modifier
@@ -1733,6 +1748,7 @@ private fun SharedContentSection(
                                                 .clickable { onOpenImage(msg) },
                                             contentAlignment = Alignment.Center,
                                         ) {
+                                            val readyBmp = bmp
                                             if (remoteThumb != null || remoteThumbPath != null) {
                                                 SupabaseStorageAsyncImage(
                                                     mediaUrl = remoteThumb,
@@ -1741,9 +1757,9 @@ private fun SharedContentSection(
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),
                                                 )
-                                            } else if (bmp != null) {
+                                            } else if (readyBmp != null) {
                                                 Image(
-                                                    bitmap = bmp.asImageBitmap(),
+                                                    bitmap = readyBmp.asImageBitmap(),
                                                     contentDescription = "صورة مشتركة",
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),
@@ -1771,21 +1787,25 @@ private fun SharedContentSection(
                                     rowMsgs.forEach { vid ->
                                         val remoteThumb = vid.thumbnailUrl?.takeIf { it.isNotBlank() }
                                         val remoteThumbPath = vid.thumbnailStoragePath?.takeIf { it.isNotBlank() }
-                                        val thumb = remember(vid.thumbnailBase64) {
-                                            MediaCompressor.decodeBase64ToBitmap(vid.thumbnailBase64)
+                                        val thumb by produceState(
+                                            initialValue = MediaCompressor.getCachedBitmap(vid.thumbnailBase64),
+                                            vid.thumbnailBase64,
+                                        ) {
+                                            value = MediaCompressor.decodeBase64ToBitmapAsync(vid.thumbnailBase64)
                                         }
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(120.dp)
+                                                .aspectRatio(1.25f)
                                                 .clip(RoundedCornerShape(14.dp))
                                                 .background(Color(0xFF1E293B))
                                                 .clickable { onOpenVideo(vid) },
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            if (thumb != null) {
+                                            val readyThumb = thumb
+                                            if (readyThumb != null) {
                                                 Image(
-                                                    bitmap = thumb.asImageBitmap(),
+                                                    bitmap = readyThumb.asImageBitmap(),
                                                     contentDescription = "فيديو مشترك",
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),

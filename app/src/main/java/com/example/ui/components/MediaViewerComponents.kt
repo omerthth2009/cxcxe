@@ -292,9 +292,14 @@ fun ZoomableFullscreenImageDialog(
     var resolvedModel by remember(message.id) { mutableStateOf<Any?>(null) }
     var resolveFailed by remember(message.id) { mutableStateOf(false) }
 
-    val legacyBitmap = remember(message.id, message.mediaBase64) {
-        if (message.mediaUrl.isNullOrBlank() && !message.mediaBase64.isNullOrBlank()) {
-            MediaCompressor.decodeBase64ToBitmap(message.mediaBase64)
+    val legacyBitmap by androidx.compose.runtime.produceState(
+        initialValue = if (message.mediaUrl.isNullOrBlank()) MediaCompressor.getCachedBitmap(message.mediaBase64) else null,
+        key1 = message.id,
+        key2 = message.mediaBase64,
+        key3 = message.mediaUrl,
+    ) {
+        value = if (message.mediaUrl.isNullOrBlank() && !message.mediaBase64.isNullOrBlank()) {
+            MediaCompressor.decodeBase64ToBitmapAsync(message.mediaBase64)
         } else {
             null
         }
@@ -346,6 +351,10 @@ fun ZoomableFullscreenImageDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalWesalSky provides null,
+            LocalWesalInsideSkySource provides false,
+        ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -470,12 +479,15 @@ fun ZoomableFullscreenImageDialog(
                         )
                     }
                     legacyBitmap != null -> {
-                        Image(
-                            bitmap = legacyBitmap.asImageBitmap(),
-                            contentDescription = "عرض الصورة",
-                            contentScale = ContentScale.Fit,
-                            modifier = transformModifier,
-                        )
+                        val readyLegacyBitmap = legacyBitmap
+                        if (readyLegacyBitmap != null) {
+                            Image(
+                                bitmap = readyLegacyBitmap.asImageBitmap(),
+                                contentDescription = "عرض الصورة",
+                                contentScale = ContentScale.Fit,
+                                modifier = transformModifier,
+                            )
+                        }
                     }
                     resolveFailed -> {
                         Column(
@@ -630,6 +642,7 @@ fun ZoomableFullscreenImageDialog(
                     )
                 }
             }
+        }
         }
     }
 }

@@ -28,15 +28,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -64,10 +69,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -77,7 +83,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -128,53 +133,8 @@ fun Modifier.wesalInteractiveTilt(
     maxTiltDegrees: Float = 4f,
     pressScale: Float = WesalMotion.PressScaleSubtle,
 ): Modifier = composed {
-    var targetRotX by remember { mutableFloatStateOf(0f) }
-    var targetRotY by remember { mutableFloatStateOf(0f) }
-    var isTouched by remember { mutableStateOf(false) }
-
-    val animRotX by animateFloatAsState(
-        targetValue = targetRotX,
-        animationSpec = WesalMotion.snappySpring(),
-        label = "tiltRotX",
-    )
-    val animRotY by animateFloatAsState(
-        targetValue = targetRotY,
-        animationSpec = WesalMotion.snappySpring(),
-        label = "tiltRotY",
-    )
-    val animScale by animateFloatAsState(
-        targetValue = if (isTouched) pressScale else 1f,
-        animationSpec = WesalMotion.tactileSpring(),
-        label = "tiltScale",
-    )
-
-    this
-        .pointerInput(maxTiltDegrees) {
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val active = event.changes.firstOrNull { it.pressed }
-                    if (active != null && size.width > 0 && size.height > 0) {
-                        val nx = ((active.position.x / size.width.toFloat()) * 2f - 1f).coerceIn(-1f, 1f)
-                        val ny = ((active.position.y / size.height.toFloat()) * 2f - 1f).coerceIn(-1f, 1f)
-                        isTouched = true
-                        targetRotX = -ny * maxTiltDegrees
-                        targetRotY = nx * maxTiltDegrees
-                    } else {
-                        isTouched = false
-                        targetRotX = 0f
-                        targetRotY = 0f
-                    }
-                }
-            }
-        }
-        .graphicsLayer {
-            rotationX = animRotX
-            rotationY = animRotY
-            scaleX = animScale
-            scaleY = animScale
-            cameraDistance = 14f * density
-        }
+    val interactionSource = remember { MutableInteractionSource() }
+    this.wesalPressScale(interactionSource = interactionSource, pressedScale = pressScale)
 }
 
 @Composable
@@ -240,19 +200,19 @@ fun FrostedGlassSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val tokens = WesalThemeTokens.colors
-    val glass = LocalWesalColors.current
-    val nativeSafe = isWesalNativeGpuSafe()
     val interactionSource = remember { MutableInteractionSource() }
-    val borderBrush = if (borderHighlight) {
-        Brush.verticalGradient(
-            colors = listOf(
-                tokens.borderHairline,
-                tokens.borderSubtle,
+    val borderBrush = remember(borderHighlight, tokens.borderHairline, tokens.borderSubtle) {
+        if (borderHighlight) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    tokens.borderHairline,
+                    tokens.borderSubtle,
+                )
             )
-        )
-    } else {
-        val subtle = tokens.borderSubtle.copy(alpha = 0.7f)
-        Brush.verticalGradient(colors = listOf(subtle, subtle))
+        } else {
+            val subtle = tokens.borderSubtle.copy(alpha = 0.7f)
+            Brush.verticalGradient(colors = listOf(subtle, subtle))
+        }
     }
     val topSheenColor = tokens.rimHighlight
     val shadowMod = if (elevation > 0.dp) {
@@ -270,16 +230,6 @@ fun FrostedGlassSurface(
         Modifier.wesalPressScale(interactionSource = interactionSource, pressedScale = WesalMotion.PressScaleSubtle)
     } else {
         Modifier
-    }
-    val resolvedContainerColor = if (
-        enableBackdropBlur &&
-        nativeSafe &&
-        LocalWesalSky.current != null &&
-        !LocalWesalInsideSkySource.current
-    ) {
-        containerColor.copy(alpha = (containerColor.alpha * 0.78f).coerceIn(0.62f, 0.88f))
-    } else {
-        containerColor
     }
     val outerMod = modifier
         .then(pressMod)
@@ -303,15 +253,15 @@ fun FrostedGlassSurface(
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .wesalBackdropBlur(radius = blurRadius, enabled = enableBackdropBlur)
-                    .background(resolvedContainerColor)
-                    .drawBehind {
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(topSheenColor, Color.Transparent),
-                                endY = (size.height * 0.35f).coerceAtLeast(1f),
-                            )
+                    .background(containerColor)
+                    .drawWithCache {
+                        val sheenBrush = Brush.verticalGradient(
+                            colors = listOf(topSheenColor, Color.Transparent),
+                            endY = (size.height * 0.35f).coerceAtLeast(1f),
                         )
+                        onDrawBehind {
+                            drawRect(sheenBrush)
+                        }
                     },
             )
             content()
@@ -385,13 +335,8 @@ fun FloatingGlassBottomDock(
     modifier: Modifier = Modifier,
 ) {
     val tokens = WesalThemeTokens.colors
-    val nativeSafe = isWesalNativeGpuSafe()
-    val hasSky = LocalWesalSky.current != null
-    val dockContainerColor = if (nativeSafe && hasSky) {
-        tokens.surfaceBase.copy(alpha = if (tokens.isDark) 0.76f else 0.84f)
-    } else {
-        tokens.surfaceBase.copy(alpha = if (tokens.isDark) 0.97f else 0.98f)
-    }
+    val dockContainerColor = tokens.surfaceBase.copy(alpha = if (tokens.isDark) 0.96f else 0.97f)
+    val rimHighlight = tokens.rimHighlight
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -406,21 +351,22 @@ fun FloatingGlassBottomDock(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .wesalLiquidGlassLens(blurRadius = 20, enabled = nativeSafe && hasSky)
                 .background(dockContainerColor),
         )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .drawBehind {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(tokens.rimHighlight, Color.Transparent),
-                            endY = 20.dp.toPx(),
-                        )
+                .drawWithCache {
+                    val sheen = Brush.verticalGradient(
+                        colors = listOf(rimHighlight, Color.Transparent),
+                        endY = 20.dp.toPx(),
                     )
+                    onDrawBehind {
+                        drawRect(sheen)
+                    }
                 }
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         ) {
             HorizontalDivider(
                 thickness = WesalDimens.DividerThickness,
@@ -429,8 +375,8 @@ fun FloatingGlassBottomDock(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(WesalDimens.BottomBarHeight)
-                    .padding(horizontal = 6.dp),
+                    .defaultMinSize(minHeight = WesalDimens.BottomBarHeight)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -606,19 +552,27 @@ fun WesalAvatar(
         }
     }
 
-    val frameBrush = if (hasCustomFrame) {
-        Brush.sweepGradient(
-            colors = listOf(
-                Color(framePreset.startColorLong),
-                Color(framePreset.endColorLong),
-                Color(framePreset.startColorLong).copy(alpha = 0.88f),
-                Color(framePreset.endColorLong),
-                Color(framePreset.startColorLong),
+    val frameBrush = remember(hasCustomFrame, framePreset, tokens.borderHairline) {
+        if (hasCustomFrame) {
+            Brush.sweepGradient(
+                colors = listOf(
+                    Color(framePreset.startColorLong),
+                    Color(framePreset.endColorLong),
+                    Color(framePreset.startColorLong).copy(alpha = 0.88f),
+                    Color(framePreset.endColorLong),
+                    Color(framePreset.startColorLong),
+                )
             )
+        } else {
+            val rim = tokens.borderHairline
+            Brush.linearGradient(colors = listOf(rim, rim))
+        }
+    }
+
+    val avatarBgBrush = remember(primaryColor, secondaryColor) {
+        Brush.linearGradient(
+            colors = listOf(primaryColor, secondaryColor.copy(alpha = 0.92f))
         )
-    } else {
-        val rim = tokens.borderHairline
-        Brush.linearGradient(colors = listOf(rim, rim))
     }
 
     val avatarShadowMod = if (hasCustomFrame || size >= 52.dp) {
@@ -652,11 +606,7 @@ fun WesalAvatar(
                     }
                 )
                 .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(primaryColor, secondaryColor.copy(alpha = 0.92f))
-                    )
-                ),
+                .background(avatarBgBrush),
             contentAlignment = Alignment.Center,
         ) {
             val bmp = avatarBitmap
@@ -732,51 +682,15 @@ fun WesalAvatar(
             )
         }
         if (online && !isSavedMessages) {
-            val dotSize = (size.value * 0.25f).dp.coerceIn(10.dp, 15.dp)
-            val pulseTransition = rememberInfiniteTransition(label = "onlinePulseRing")
-            val haloScale by pulseTransition.animateFloat(
-                initialValue = 1f,
-                targetValue = 1.48f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Restart,
-                ),
-                label = "haloScale",
-            )
-            val haloAlpha by pulseTransition.animateFloat(
-                initialValue = 0.42f,
-                targetValue = 0f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Restart,
-                ),
-                label = "haloAlpha",
-            )
+            val dotSize = (size.value * 0.25f).dp.coerceIn(10.dp, 14.dp)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size(dotSize),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = haloScale
-                            scaleY = haloScale
-                            alpha = haloAlpha
-                        }
-                        .clip(CircleShape)
-                        .background(tokens.statusSuccess)
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                        .background(tokens.statusSuccess)
-                        .border(2.dp, resolvedGapColor, CircleShape)
-                )
-            }
+                    .size(dotSize)
+                    .clip(CircleShape)
+                    .background(tokens.statusSuccess)
+                    .border(2.dp, resolvedGapColor, CircleShape)
+            )
         }
     }
 }
@@ -803,25 +717,16 @@ fun SegmentedStatusRing(
     val count = segmentCount.coerceAtLeast(1)
     val unseenColor = tokens.accentInk
     val unseenSecondary = MaterialTheme.colorScheme.tertiary
-    val unseenBrush = Brush.sweepGradient(
-        colors = listOf(unseenColor, unseenSecondary, unseenColor)
-    )
-    val seenBrush = Brush.sweepGradient(
-        colors = listOf(tokens.inkMuted.copy(alpha = 0.48f), tokens.inkMuted.copy(alpha = 0.48f))
-    )
-    val ringRotation = if (hasUnseen) {
-        val transition = rememberInfiniteTransition(label = "statusRingShimmer")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 8000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "statusRingRot",
-        ).value
-    } else {
-        0f
+    val mutedRing = tokens.inkMuted.copy(alpha = 0.48f)
+    val unseenBrush = remember(unseenColor, unseenSecondary) {
+        Brush.sweepGradient(
+            colors = listOf(unseenColor, unseenSecondary, unseenColor)
+        )
+    }
+    val seenBrush = remember(mutedRing) {
+        Brush.sweepGradient(
+            colors = listOf(mutedRing, mutedRing)
+        )
     }
 
     Box(
@@ -829,9 +734,7 @@ fun SegmentedStatusRing(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { rotationZ = ringRotation },
+            modifier = Modifier.fillMaxSize(),
         ) {
             val strokePx = 2.4.dp.toPx()
             val gapDegrees = if (count == 1) 0f else 10f
@@ -944,7 +847,9 @@ fun WaveformBars(
     maxBarHeightDp: Float = 18f,
     onSeek: ((Float) -> Unit)? = null,
 ) {
-    val bars = if (amplitudes.isEmpty()) List(26) { 18L } else amplitudes
+    val bars = remember(amplitudes) {
+        if (amplitudes.isEmpty()) List(26) { 18L } else amplitudes
+    }
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val eqPhase = if (isPlaying) {
         val transition = rememberInfiniteTransition(label = "waveformEq")
@@ -981,24 +886,27 @@ fun WaveformBars(
     } else {
         Modifier
     }
-    Row(
+
+    Canvas(
         modifier = modifier
             .height(height)
             .then(seekModifier),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        bars.forEachIndexed { index, amp ->
-            val fraction = (index + 1).toFloat() / bars.size.toFloat()
+        val count = bars.size.coerceAtLeast(1)
+        val gapPx = 2.dp.toPx()
+        val totalGap = gapPx * (count - 1).coerceAtLeast(0)
+        val barWidthPx = ((size.width - totalGap) / count.toFloat()).coerceAtLeast(1.5.dp.toPx())
+        val radiusPx = (barWidthPx * 0.5f).coerceAtMost(2.dp.toPx())
+        val span = (maxBarHeightDp - 3.5f).coerceAtLeast(4f)
+        val maxPx = maxBarHeightDp.dp.toPx().coerceAtMost(size.height)
+
+        for (index in 0 until count) {
+            val amp = bars[index]
+            val fraction = (index + 1).toFloat() / count.toFloat()
             val isActive = fraction <= progress
-            val isPlayhead = isPlaying && abs(fraction - progress) < (1.6f / bars.size.toFloat())
-            val color by animateColorAsState(
-                targetValue = if (isActive) activeColor else inactiveColor,
-                animationSpec = tween(durationMillis = WesalMotion.DurationInstant),
-                label = "waveBarColor",
-            )
-            val span = (maxBarHeightDp - 3.5f).coerceAtLeast(4f)
-            val barHeight = (3.5f + (amp.coerceIn(8L, 100L) / 100f) * span).coerceIn(3.5f, maxBarHeightDp).dp
+            val isPlayhead = isPlaying && abs(fraction - progress) < (1.6f / count.toFloat())
+            val baseHeightPx = (3.5f + (amp.coerceIn(8L, 100L) / 100f) * span)
+                .coerceIn(3.5f, maxBarHeightDp).dp.toPx()
             val animatedScaleY = if (isPlaying) {
                 val wave = sin(eqPhase + index * 0.72f)
                 val boost = if (isPlayhead) 0.22f else if (isActive) 0.13f else 0.05f
@@ -1006,13 +914,15 @@ fun WaveformBars(
             } else {
                 1f
             }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(barHeight)
-                    .graphicsLayer { scaleY = animatedScaleY }
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(color)
+            val barH = (baseHeightPx * animatedScaleY).coerceIn(3.dp.toPx(), maxPx)
+            val visualIndex = if (isRtl) (count - 1 - index) else index
+            val x = visualIndex * (barWidthPx + gapPx)
+            val y = (size.height - barH) * 0.5f
+            drawRoundRect(
+                color = if (isActive) activeColor else inactiveColor,
+                topLeft = Offset(x, y),
+                size = Size(barWidthPx, barH),
+                cornerRadius = CornerRadius(radiusPx, radiusPx),
             )
         }
     }
@@ -1104,29 +1014,22 @@ fun GlassSkeletonList(
 ) {
     val tokens = WesalThemeTokens.colors
     val transition = rememberInfiniteTransition(label = "skeletonShimmer")
-    val shimmerProgress by transition.animateFloat(
-        initialValue = -0.4f,
-        targetValue = 1.4f,
+    val shimmerAlpha by transition.animateFloat(
+        initialValue = if (tokens.isDark) 0.12f else 0.08f,
+        targetValue = if (tokens.isDark) 0.26f else 0.18f,
         animationSpec = infiniteRepeatable(
             animation = tween(WesalMotion.DurationShimmer, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
+            repeatMode = RepeatMode.Reverse,
         ),
-        label = "skeletonSweep",
+        label = "skeletonAlpha",
     )
     val baseColor = tokens.inkMuted
-    val dimAlpha = if (tokens.isDark) 0.14f else 0.10f
-    val brightAlpha = if (tokens.isDark) 0.28f else 0.20f
-    val shimmerBrush = Brush.linearGradient(
-        colors = listOf(
-            baseColor.copy(alpha = dimAlpha),
-            baseColor.copy(alpha = brightAlpha),
-            baseColor.copy(alpha = dimAlpha),
-        ),
-        start = Offset(shimmerProgress * 650f - 220f, 0f),
-        end = Offset(shimmerProgress * 650f + 180f, 180f),
-    )
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer { alpha = shimmerAlpha * 4.2f },
+    ) {
         repeat(count) { idx ->
             Row(
                 modifier = Modifier
@@ -1138,7 +1041,7 @@ fun GlassSkeletonList(
                     modifier = Modifier
                         .size(WesalDimens.AvatarRow)
                         .clip(CircleShape)
-                        .background(shimmerBrush)
+                        .background(baseColor.copy(alpha = 0.22f))
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(
@@ -1150,14 +1053,14 @@ fun GlassSkeletonList(
                             .fillMaxWidth(if (idx % 2 == 0) 0.42f else 0.56f)
                             .height(13.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(shimmerBrush)
+                            .background(baseColor.copy(alpha = 0.22f))
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.78f)
                             .height(10.dp)
                             .clip(RoundedCornerShape(5.dp))
-                            .background(shimmerBrush)
+                            .background(baseColor.copy(alpha = 0.16f))
                     )
                 }
             }

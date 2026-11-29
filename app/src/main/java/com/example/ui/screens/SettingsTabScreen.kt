@@ -64,6 +64,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -217,16 +218,20 @@ fun SettingsTabScreen(
         ) {
             val heroBadge = remember(user?.profileBadge) { ProfileBadgePreset.fromRaw(user?.profileBadge) }
             val heroFrame = remember(user?.avatarFrame) { AvatarFramePreset.fromRaw(user?.avatarFrame) }
-            val heroCoverBmp = remember(user?.profileCoverBase64) {
-                MediaCompressor.decodeBase64ToBitmap(user?.profileCoverBase64)
+            val heroCoverBmp by produceState(
+                initialValue = MediaCompressor.getCachedBitmap(user?.profileCoverBase64),
+                user?.profileCoverBase64,
+            ) {
+                value = MediaCompressor.decodeBase64ToBitmapAsync(user?.profileCoverBase64)
             }
             val displayName = user?.displayName ?: "مستخدم وصال"
             val myUsername = user?.username?.takeIf { it.isNotBlank() }
 
             Column(modifier = Modifier.fillMaxWidth()) {
-                if (heroCoverBmp != null) {
+                val readyHeroCoverBmp = heroCoverBmp
+                if (readyHeroCoverBmp != null) {
                     Image(
-                        bitmap = heroCoverBmp.asImageBitmap(),
+                        bitmap = readyHeroCoverBmp.asImageBitmap(),
                         contentDescription = "غلاف الملف الشخصي",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -348,7 +353,7 @@ fun SettingsTabScreen(
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .height(WesalDimens.TouchMin)
+                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
                             .testTag("edit_profile_button"),
                     ) {
                         Row(
@@ -380,7 +385,7 @@ fun SettingsTabScreen(
                         onClick = { showAdvancedProfileDialog = true },
                         modifier = Modifier
                             .weight(1f)
-                            .height(WesalDimens.TouchMin)
+                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
                             .testTag("customize_profile_appearance_button"),
                     ) {
                         Row(
@@ -1121,7 +1126,12 @@ fun SettingsTabScreen(
             pendingCover != null -> pendingCover
             else -> user.profileCoverBase64?.takeIf { it.isNotBlank() }
         }
-        val previewBmp = remember(previewCover) { MediaCompressor.decodeBase64ToBitmap(previewCover) }
+        val previewBmp by produceState(
+            initialValue = MediaCompressor.getCachedBitmap(previewCover),
+            previewCover,
+        ) {
+            value = MediaCompressor.decodeBase64ToBitmapAsync(previewCover)
+        }
 
         WesalAlertDialog(
             onDismissRequest = { if (!isSavingAdv) showAdvancedProfileDialog = false },
@@ -1177,9 +1187,10 @@ fun SettingsTabScreen(
                                         )
                                     ),
                             ) {
-                                if (previewBmp != null) {
+                                val readyPreviewBmp = previewBmp
+                                if (readyPreviewBmp != null) {
                                     Image(
-                                        bitmap = previewBmp.asImageBitmap(),
+                                        bitmap = readyPreviewBmp.asImageBitmap(),
                                         contentDescription = "معاينة الغلاف",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),

@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -37,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,11 +53,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
@@ -164,49 +169,53 @@ fun LocationMapPreviewBox(
             )
         }
 
-        SubcomposeAsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(tileInfo.tileUrl)
-                .addHeader("User-Agent", "WesalMessagingApp/1.0")
-                .crossfade(true)
-                .build(),
-            contentDescription = "معاينة الخريطة للموقع $label",
-            contentScale = ContentScale.FillBounds,
-            onSuccess = { tileLoaded = true },
-            onError = { tileLoaded = false },
-            modifier = Modifier.fillMaxSize(),
-            error = { /* Grid backdrop already rendered cleanly underneath */ },
-        )
-
-        val pinX = if (tileLoaded) boxW * tileInfo.pinXFraction else boxW * 0.5f
-        val pinY = if (tileLoaded) boxH * tileInfo.pinYFraction else boxH * 0.5f
-
-        Box(
-            modifier = Modifier
-                .offset(x = pinX - 20.dp, y = pinY - 34.dp)
-                .size(40.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(primaryColor.copy(alpha = 0.28f))
-            )
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(primaryColor)
-                    .border(2.dp, tokens.onAccentSolid, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.LocationOn,
-                    contentDescription = null,
-                    tint = tokens.onAccentSolid,
-                    modifier = Modifier.size(18.dp),
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                SubcomposeAsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(tileInfo.tileUrl)
+                        .addHeader("User-Agent", "WesalMessagingApp/1.0")
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = "معاينة الخريطة للموقع $label",
+                    contentScale = ContentScale.FillBounds,
+                    onSuccess = { tileLoaded = true },
+                    onError = { tileLoaded = false },
+                    modifier = Modifier.fillMaxSize(),
+                    error = { /* Grid backdrop already rendered cleanly underneath */ },
                 )
+
+                val pinX = if (tileLoaded) boxW * tileInfo.pinXFraction else boxW * 0.5f
+                val pinY = if (tileLoaded) boxH * tileInfo.pinYFraction else boxH * 0.5f
+
+                Box(
+                    modifier = Modifier
+                        .offset(x = pinX - 20.dp, y = pinY - 34.dp)
+                        .size(40.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(primaryColor.copy(alpha = 0.28f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(primaryColor)
+                            .border(2.dp, tokens.onAccentSolid, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocationOn,
+                            contentDescription = null,
+                            tint = tokens.onAccentSolid,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
         }
 
@@ -259,7 +268,10 @@ fun LocationSharePreviewDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 LocationMapPreviewBox(
                     lat = draft.lat,
                     lng = draft.lng,
@@ -388,7 +400,10 @@ fun LocationDetailPreviewDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 LocationMapPreviewBox(
                     lat = lat,
                     lng = lng,

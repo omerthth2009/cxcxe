@@ -16,12 +16,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,7 +38,10 @@ import app.rive.runtime.kotlin.core.Fit
 import app.rive.runtime.kotlin.core.RendererType
 import app.rive.runtime.kotlin.core.Rive
 import com.example.R
+import com.example.lifecycle.WesalCrashlytics
 import com.example.ui.theme.WesalThemeTokens
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private object WesalRiveRuntime {
     private const val TAG = "WesalRiveRuntime"
@@ -56,6 +59,7 @@ private object WesalRiveRuntime {
                 true
             }.onFailure { err ->
                 Log.e(TAG, "Rive native initialization failed; using Compose Canvas fallback", err)
+                WesalCrashlytics.recordNonFatal("rive_init", err)
             }.getOrDefault(false)
             initResult = ok
             return ok
@@ -64,8 +68,8 @@ private object WesalRiveRuntime {
 }
 
 /**
- * Low-level Rive state-machine host backed by [RiveAnimationView] on Android devices
- * and a synchronized Jetpack Compose Canvas fallback under Robolectric/Preview or when Rive fails.
+ * Low-level Rive state-machine host backed by [RiveAnimationView] on large hero surfaces
+ * and a fast zero-overhead Compose Canvas orb for inline indicators, tests, and fallbacks.
  */
 @Composable
 fun WesalRiveStateView(
@@ -80,8 +84,14 @@ fun WesalRiveStateView(
 ) {
     val nativeSafe = isWesalNativeGpuSafe()
     val context = LocalContext.current
-    val runtimeReady = remember(context, nativeSafe) {
-        nativeSafe && WesalRiveRuntime.ensureInitialized(context)
+    val runtimeReady by produceState(initialValue = false, context, nativeSafe) {
+        value = if (!nativeSafe) {
+            false
+        } else {
+            withContext(Dispatchers.IO) {
+                WesalRiveRuntime.ensureInitialized(context)
+            }
+        }
     }
     var riveFailed by remember(resId, stateMachineName) { mutableStateOf(false) }
 
@@ -112,6 +122,11 @@ fun WesalRiveStateView(
                 }
             }.getOrElse { err ->
                 Log.e("WesalRiveStateView", "Failed to load Rive resource $resId ($stateMachineName); falling back", err)
+                WesalCrashlytics.recordNonFatal(
+                    stage = "rive_resource",
+                    throwable = err,
+                    extras = mapOf("state_machine" to stateMachineName),
+                )
                 riveFailed = true
                 View(viewContext)
             }
@@ -134,7 +149,8 @@ fun WesalRiveStateView(
 }
 
 /**
- * State-driven Rive connectivity emblem reacting live to [isOnline] and [isSyncing].
+ * Lightweight state-driven connectivity emblem reacting live to [isOnline] and [isSyncing]
+ * without mounting inline AndroidView surface layers in scrollable headers/banners.
  */
 @Composable
 fun WesalRiveConnectivityIndicator(
@@ -145,27 +161,17 @@ fun WesalRiveConnectivityIndicator(
 ) {
     val tokens = WesalThemeTokens.colors
     val accent = if (isOnline) tokens.statusSuccess else tokens.statusError
-    WesalRiveStateView(
-        resId = R.raw.rive_wesal_connectivity,
-        stateMachineName = "ConnectivitySM",
-        boolInputs = mapOf(
-            "isOnline" to isOnline,
-            "isSyncing" to isSyncing,
-        ),
-        contentDescription = if (isOnline) "متصل" else "غير متصل",
+    WesalRiveOrbFallback(
+        coreColor = accent,
+        ringColor = accent.copy(alpha = if (isSyncing) 0.72f else 0.36f),
+        animated = isSyncing,
         modifier = modifier.size(size),
-    ) {
-        WesalRiveOrbFallback(
-            coreColor = accent,
-            ringColor = accent.copy(alpha = if (isSyncing) 0.72f else 0.36f),
-            animated = isOnline || isSyncing,
-            modifier = Modifier.fillMaxSize(),
-        )
-    }
+    )
 }
 
 /**
- * State-driven Rive voice pulse emblem reactive to recording/playback state & live audio intensity.
+ * Lightweight voice pulse emblem reactive to recording/playback state & live audio intensity
+ * without mounting heavyweight Rive AndroidViews inside IME/composer strips.
  */
 @Composable
 fun WesalRiveVoicePulse(
@@ -181,30 +187,17 @@ fun WesalRiveVoicePulse(
         isPlaying -> tokens.accentInk
         else -> tokens.inkSecondary
     }
-    WesalRiveStateView(
-        resId = R.raw.rive_wesal_voice_pulse,
-        stateMachineName = "VoicePulseSM",
-        boolInputs = mapOf(
-            "isRecording" to isRecording,
-            "isPlaying" to isPlaying,
-        ),
-        numberInputs = mapOf(
-            "intensity" to intensity.coerceIn(0f, 1f),
-        ),
-        contentDescription = null,
+    val ringAlpha = (0.35f + intensity.coerceIn(0f, 1f) * 0.4f).coerceIn(0.35f, 0.75f)
+    WesalRiveOrbFallback(
+        coreColor = color,
+        ringColor = color.copy(alpha = ringAlpha),
+        animated = isRecording || isPlaying,
         modifier = modifier.size(size),
-    ) {
-        WesalRiveOrbFallback(
-            coreColor = color,
-            ringColor = color.copy(alpha = 0.5f),
-            animated = isRecording || isPlaying,
-            modifier = Modifier.fillMaxSize(),
-        )
-    }
+    )
 }
 
 /**
- * Interactive Rive send-feedback emblem reacting to in-flight sending & completion trigger.
+ * Lightweight send-feedback emblem reacting to in-flight sending inside the chat composer.
  */
 @Composable
 fun WesalRiveSendStateIndicator(
@@ -214,21 +207,12 @@ fun WesalRiveSendStateIndicator(
     modifier: Modifier = Modifier,
 ) {
     val primary = WesalThemeTokens.colors.accentInk
-    WesalRiveStateView(
-        resId = R.raw.rive_wesal_send_feedback,
-        stateMachineName = "SendFeedbackSM",
-        boolInputs = mapOf("isSending" to isSending),
-        triggerCounter = "sentTrigger" to sentNonce,
-        contentDescription = null,
+    WesalRiveOrbFallback(
+        coreColor = primary,
+        ringColor = primary.copy(alpha = if (sentNonce > 0) 0.65f else 0.45f),
+        animated = isSending,
         modifier = modifier.size(size),
-    ) {
-        WesalRiveOrbFallback(
-            coreColor = primary,
-            ringColor = primary.copy(alpha = 0.55f),
-            animated = isSending,
-            modifier = Modifier.fillMaxSize(),
-        )
-    }
+    )
 }
 
 /**
@@ -258,14 +242,23 @@ fun WesalRiveInteractiveEmptyOrb(
             ) { tapCount++ },
         contentAlignment = Alignment.Center,
     ) {
-        WesalRiveStateView(
-            resId = R.raw.rive_wesal_empty_orb,
-            stateMachineName = "EmptyOrbSM",
-            boolInputs = mapOf("isError" to isError),
-            triggerCounter = "tapTrigger" to tapCount,
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
-        ) {
+        if (size >= 60.dp) {
+            WesalRiveStateView(
+                resId = R.raw.rive_wesal_empty_orb,
+                stateMachineName = "EmptyOrbSM",
+                boolInputs = mapOf("isError" to isError),
+                triggerCounter = "tapTrigger" to tapCount,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                WesalRiveOrbFallback(
+                    coreColor = primary,
+                    ringColor = secondary,
+                    animated = true,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        } else {
             WesalRiveOrbFallback(
                 coreColor = primary,
                 ringColor = secondary,
@@ -283,17 +276,20 @@ private fun WesalRiveOrbFallback(
     animated: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val transition = rememberInfiniteTransition(label = "rive_fallback_orb")
-    val pulse by transition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(950, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "rive_orb_pulse",
-    )
-    val scale = if (animated) pulse else 1f
+    val scale = if (animated) {
+        val transition = rememberInfiniteTransition(label = "rive_fallback_orb")
+        transition.animateFloat(
+            initialValue = 0.88f,
+            targetValue = 1.12f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(950, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "rive_orb_pulse",
+        ).value
+    } else {
+        1f
+    }
     Canvas(modifier = modifier) {
         val r = size.minDimension * 0.24f * scale
         drawCircle(

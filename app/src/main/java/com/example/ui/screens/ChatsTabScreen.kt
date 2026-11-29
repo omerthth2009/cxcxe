@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -341,7 +344,7 @@ fun ChatsTabScreen(
             contentPadding = PaddingValues(horizontal = WesalDimens.ScreenHorizontal, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(WesalDimens.ItemGap),
         ) {
-            items(filters) { (filter, label) ->
+            items(filters, key = { (filter, _) -> filter.name }) { (filter, label) ->
                 val selected = selectedCustomFolderId == null && selectedFilter == filter
                 WesalFilterPill(
                     label = label,
@@ -575,7 +578,11 @@ fun ChatsTabScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             if (state.data.isNotEmpty()) {
-                                items(state.data.size, key = { idx -> state.data[idx].id }) { index ->
+                                items(
+                                    count = state.data.size,
+                                    key = { idx -> state.data[idx].id },
+                                    contentType = { "chat_row" },
+                                ) { index ->
                                     val chat = state.data[index]
                                     val peerId = chat.peerId(viewModel.currentUserId)
                                     val peer = peerId?.let { directoryMap[it] }
@@ -1225,11 +1232,10 @@ private fun GlassChatRowCard(
                         Spacer(modifier = Modifier.width(8.dp))
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 23.dp)
-                                .height(23.dp)
+                                .defaultMinSize(minWidth = 23.dp, minHeight = 23.dp)
                                 .clip(CircleShape)
                                 .background(if (isMuted) tokens.surfaceOverlay else tokens.accentSolid)
-                                .padding(horizontal = 7.dp),
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -1415,7 +1421,7 @@ private fun NewChatOrGroupSheetContent(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp),
+                        .heightIn(min = 120.dp, max = 220.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator(color = tokens.accentInk)
@@ -1430,13 +1436,15 @@ private fun NewChatOrGroupSheetContent(
             }
             is UiState.Success -> {
                 val cleanContactQuery = contactSearch.trim().removePrefix("@").trim()
-                val filtered = directoryState.data.filter {
-                    cleanContactQuery.isBlank() ||
-                        it.displayName.contains(cleanContactQuery, ignoreCase = true) ||
-                        it.searchName.contains(cleanContactQuery, ignoreCase = true) ||
-                        (it.username?.contains(cleanContactQuery, ignoreCase = true) == true) ||
-                        (it.normalizedUsername?.contains(cleanContactQuery, ignoreCase = true) == true) ||
-                        (it.searchUsername?.contains(cleanContactQuery, ignoreCase = true) == true)
+                val filtered = remember(directoryState.data, cleanContactQuery) {
+                    directoryState.data.filter {
+                        cleanContactQuery.isBlank() ||
+                            it.displayName.contains(cleanContactQuery, ignoreCase = true) ||
+                            it.searchName.contains(cleanContactQuery, ignoreCase = true) ||
+                            (it.username?.contains(cleanContactQuery, ignoreCase = true) == true) ||
+                            (it.normalizedUsername?.contains(cleanContactQuery, ignoreCase = true) == true) ||
+                            (it.searchUsername?.contains(cleanContactQuery, ignoreCase = true) == true)
+                    }
                 }
                 if (filtered.isEmpty()) {
                     EmptyStatePanel(
@@ -1448,7 +1456,7 @@ private fun NewChatOrGroupSheetContent(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(300.dp),
+                            .heightIn(max = 320.dp),
                     ) {
                         items(filtered, key = { it.uid }) { peer ->
                             val checked = selectedPeers.any { it.uid == peer.uid }

@@ -113,6 +113,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -1390,20 +1391,28 @@ fun StoryArchiveScreen(
                                                             modifier = Modifier.fillMaxSize(),
                                                         )
                                                     } else {
-                                                        val bmp = remember(story.mediaBase64) {
-                                                            MediaCompressor.decodeBase64ToBitmap(story.mediaBase64)
+                                                        val bmp by produceState(
+                                                            initialValue = MediaCompressor.getCachedBitmap(story.mediaBase64),
+                                                            story.mediaBase64,
+                                                        ) {
+                                                            value = MediaCompressor.decodeBase64ToBitmapAsync(story.mediaBase64)
                                                         }
-                                                        if (bmp != null) {
-                                                            Image(bmp.asImageBitmap(), contentDescription = "صورة القصة", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                        val readyBmp = bmp
+                                                        if (readyBmp != null) {
+                                                            Image(readyBmp.asImageBitmap(), contentDescription = "صورة القصة", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                                         }
                                                     }
                                                 }
                                                 StatusType.VIDEO -> {
-                                                    val thumb = remember(story.thumbnailBase64) {
-                                                        MediaCompressor.decodeBase64ToBitmap(story.thumbnailBase64)
+                                                    val thumb by produceState(
+                                                        initialValue = MediaCompressor.getCachedBitmap(story.thumbnailBase64),
+                                                        story.thumbnailBase64,
+                                                    ) {
+                                                        value = MediaCompressor.decodeBase64ToBitmapAsync(story.thumbnailBase64)
                                                     }
-                                                    if (thumb != null) {
-                                                        Image(thumb.asImageBitmap(), contentDescription = "فيديو القصة", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                    val readyThumb = thumb
+                                                    if (readyThumb != null) {
+                                                        Image(readyThumb.asImageBitmap(), contentDescription = "فيديو القصة", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                                     }
                                                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
                                                 }
@@ -1632,45 +1641,63 @@ fun StoryArchiveScreen(
 
     val imgStory = viewingImageStory
     if (imgStory != null) {
-        val bmp = remember(imgStory.mediaBase64) { MediaCompressor.decodeBase64ToBitmap(imgStory.mediaBase64) }
+        val bmp by produceState(
+            initialValue = MediaCompressor.getCachedBitmap(imgStory.mediaBase64),
+            imgStory.mediaBase64,
+        ) {
+            value = MediaCompressor.decodeBase64ToBitmapAsync(imgStory.mediaBase64)
+        }
         Dialog(onDismissRequest = { viewingImageStory = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (imgStory.resolvedType() == StatusType.TEXT) {
-                            Modifier
-                                .background(Brush.linearGradient(statusPresetGradientColors(StatusBackgroundPreset.fromId(imgStory.backgroundPreset))))
-                                .padding(32.dp)
-                        } else {
-                            Modifier.background(Color.Black)
-                        }
-                    )
-                    .clickable { viewingImageStory = null },
-                contentAlignment = Alignment.Center,
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.example.ui.components.LocalWesalSky provides null,
+                com.example.ui.components.LocalWesalInsideSkySource provides false,
             ) {
-                if (imgStory.resolvedType() == StatusType.TEXT) {
-                    Text(
-                        text = imgStory.caption.orEmpty(),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 36.sp,
-                    )
-                } else if (!imgStory.mediaUrl.isNullOrBlank() || !imgStory.storagePath.isNullOrBlank()) {
-                    SupabaseStorageAsyncImage(
-                        mediaUrl = imgStory.mediaUrl,
-                        storagePath = imgStory.storagePath,
-                        contentDescription = "صورة القصة",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else if (bmp != null) {
-                    Image(bmp.asImageBitmap(), contentDescription = "صورة القصة", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-                }
-                IconButton(onClick = { viewingImageStory = null }, modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = Color.White)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .systemBarsPadding()
+                        .then(
+                            if (imgStory.resolvedType() == StatusType.TEXT) {
+                                Modifier
+                                    .background(Brush.linearGradient(statusPresetGradientColors(StatusBackgroundPreset.fromId(imgStory.backgroundPreset))))
+                                    .padding(32.dp)
+                            } else {
+                                Modifier.background(Color.Black)
+                            }
+                        )
+                        .clickable { viewingImageStory = null },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val readyBmp = bmp
+                    if (imgStory.resolvedType() == StatusType.TEXT) {
+                        Text(
+                            text = imgStory.caption.orEmpty(),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 36.sp,
+                        )
+                    } else if (!imgStory.mediaUrl.isNullOrBlank() || !imgStory.storagePath.isNullOrBlank()) {
+                        SupabaseStorageAsyncImage(
+                            mediaUrl = imgStory.mediaUrl,
+                            storagePath = imgStory.storagePath,
+                            contentDescription = "صورة القصة",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else if (readyBmp != null) {
+                        Image(readyBmp.asImageBitmap(), contentDescription = "صورة القصة", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                    }
+                    IconButton(
+                        onClick = { viewingImageStory = null },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(16.dp)
+                            .size(com.example.ui.theme.WesalDimens.TouchMin),
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = Color.White)
+                    }
                 }
             }
         }

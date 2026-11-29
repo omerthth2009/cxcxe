@@ -16,13 +16,18 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -48,7 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -80,13 +85,8 @@ fun WesalHeaderContainer(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val tokens = WesalThemeTokens.colors
-    val nativeSafe = isWesalNativeGpuSafe()
-    val hasSky = LocalWesalSky.current != null
-    val headerColor = if (nativeSafe && hasSky) {
-        tokens.surfaceBase.copy(alpha = if (tokens.isDark) 0.78f else 0.84f)
-    } else {
-        tokens.surfaceBase.copy(alpha = if (tokens.isDark) 0.97f else 0.98f)
-    }
+    val headerColor = tokens.surfaceBase.copy(alpha = if (tokens.isDark) 0.96f else 0.97f)
+    val rimHighlight = tokens.rimHighlight
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -101,21 +101,22 @@ fun WesalHeaderContainer(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .wesalBackdropBlur(radius = 18, enabled = nativeSafe && hasSky)
                 .background(headerColor),
         )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .drawBehind {
-                    drawRect(
-                        Brush.verticalGradient(
-                            colors = listOf(tokens.rimHighlight, Color.Transparent),
-                            endY = 24.dp.toPx(),
-                        )
+                .drawWithCache {
+                    val sheenBrush = Brush.verticalGradient(
+                        colors = listOf(rimHighlight, Color.Transparent),
+                        endY = 24.dp.toPx(),
                     )
+                    onDrawBehind {
+                        drawRect(sheenBrush)
+                    }
                 }
-                .statusBarsPadding(),
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         ) {
             CompositionLocalProvider(LocalContentColor provides tokens.inkPrimary) {
                 content()
@@ -148,7 +149,7 @@ fun WesalSearchField(
     )
     Row(
         modifier = modifier
-            .height(42.dp)
+            .defaultMinSize(minHeight = 42.dp)
             .clip(RoundedCornerShape(WesalDimens.RadiusXl))
             .background(tokens.surfaceInput)
             .border(
@@ -156,7 +157,7 @@ fun WesalSearchField(
                 color = borderColor,
                 shape = RoundedCornerShape(WesalDimens.RadiusXl),
             )
-            .padding(start = 14.dp, end = 4.dp),
+            .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(

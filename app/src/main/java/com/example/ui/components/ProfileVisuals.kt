@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,10 +17,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
@@ -89,6 +92,8 @@ fun WesalProfileBadgeIcon(
         Modifier
     }
 
+    val startColor = Color(badge.startColorLong)
+    val endColor = Color(badge.endColorLong)
     Box(
         modifier = modifier
             .then(tagModifier)
@@ -98,10 +103,8 @@ fun WesalProfileBadgeIcon(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val start = Color(badge.startColorLong)
-            val end = Color(badge.endColorLong)
             val brush = Brush.linearGradient(
-                colors = listOf(start, end),
+                colors = listOf(startColor, endColor),
                 start = Offset(0f, 0f),
                 end = Offset(this.size.width, this.size.height),
             )
@@ -438,9 +441,11 @@ fun AvatarFramePreviewCircle(
     size: Dp = 32.dp,
 ) {
     val tokens = com.example.ui.theme.WesalThemeTokens.colors
-    val ringBrush = Brush.linearGradient(
-        colors = listOf(Color(frame.startColorLong), Color(frame.endColorLong))
-    )
+    val ringBrush = remember(frame) {
+        Brush.linearGradient(
+            colors = listOf(Color(frame.startColorLong), Color(frame.endColorLong))
+        )
+    }
     Box(
         modifier = Modifier
             .size(size)
@@ -481,19 +486,25 @@ fun FullscreenAvatarViewerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        CompositionLocalProvider(
+            LocalWesalSky provides null,
+            LocalWesalInsideSkySource provides false,
+        ) {
         val cardInteractionSource = remember { MutableInteractionSource() }
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(tokens.mediaScrim.copy(alpha = 0.94f))
                 .clickable(onClick = onDismiss)
-                .padding(24.dp),
+                .systemBarsPadding()
+                .padding(20.dp),
         ) {
+            val avatarSize = (minOf(maxWidth, maxHeight) * 0.48f).coerceIn(132.dp, 220.dp)
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .fillMaxWidth()
-                    .padding(top = 52.dp, bottom = 16.dp)
+                    .padding(top = 48.dp, bottom = 12.dp)
                     .verticalScroll(rememberScrollState())
                     .clickable(
                         interactionSource = cardInteractionSource,
@@ -506,7 +517,7 @@ fun FullscreenAvatarViewerDialog(
                 WesalAvatar(
                     name = displayName,
                     colorIndex = colorIndex,
-                    size = 200.dp,
+                    size = avatarSize,
                     photoBase64 = photoBase64,
                     framePreset = frame,
                     frameGapColor = tokens.surfaceElevated,
@@ -573,6 +584,7 @@ fun FullscreenAvatarViewerDialog(
                     tint = tokens.inkPrimary,
                 )
             }
+        }
         }
     }
 }

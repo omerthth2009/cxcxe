@@ -241,8 +241,16 @@ fun VideoMessageContent(
     val tokens = WesalThemeTokens.colors
     val glass = LocalWesalColors.current
     val thumbUrl = message.thumbnailUrl?.takeIf { it.isNotBlank() }
-    val thumbBmp = remember(thumbUrl, message.thumbnailBase64) {
-        if (thumbUrl == null) MediaCompressor.decodeBase64ToBitmap(message.thumbnailBase64) else null
+    val thumbBmp by androidx.compose.runtime.produceState(
+        initialValue = if (thumbUrl == null) MediaCompressor.getCachedBitmap(message.thumbnailBase64) else null,
+        key1 = thumbUrl,
+        key2 = message.thumbnailBase64,
+    ) {
+        value = if (thumbUrl == null && !message.thumbnailBase64.isNullOrBlank()) {
+            MediaCompressor.decodeBase64ToBitmapAsync(message.thumbnailBase64)
+        } else {
+            null
+        }
     }
     val textColor = if (isMine) glass.sentBubbleText else tokens.inkPrimary
     val ratio = message.resolvedAspectRatio(defaultRatio = 16f / 10f)
@@ -292,12 +300,15 @@ fun VideoMessageContent(
                     )
                 }
                 thumbBmp != null -> {
-                    Image(
-                        bitmap = thumbBmp.asImageBitmap(),
-                        contentDescription = "معاينة الفيديو",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    val readyThumbBmp = thumbBmp
+                    if (readyThumbBmp != null) {
+                        Image(
+                            bitmap = readyThumbBmp.asImageBitmap(),
+                            contentDescription = "معاينة الفيديو",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
                 else -> {
                     Icon(

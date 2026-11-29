@@ -1071,9 +1071,15 @@ fun StatusTabScreen(
                                         )
                                     } else {
                                         val thumbB64 = if (st.resolvedType() == StatusType.VIDEO) st.thumbnailBase64 else st.mediaBase64
-                                        val bmp = remember(thumbB64) { MediaCompressor.decodeBase64ToBitmap(thumbB64) }
-                                        if (bmp != null) {
-                                            Image(bmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                        val bmp by produceState(
+                                            initialValue = MediaCompressor.getCachedBitmap(thumbB64),
+                                            thumbB64,
+                                        ) {
+                                            value = MediaCompressor.decodeBase64ToBitmapAsync(thumbB64)
+                                        }
+                                        val readyBmp = bmp
+                                        if (readyBmp != null) {
+                                            Image(readyBmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                         }
                                     }
                                     if (st.resolvedType() == StatusType.VIDEO) {
@@ -1748,12 +1754,16 @@ fun StatusStoryViewerDialog(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
-                            val bmp = remember(currentStatus.mediaBase64) {
-                                MediaCompressor.decodeBase64ToBitmap(currentStatus.mediaBase64)
+                            val bmp by produceState(
+                                initialValue = MediaCompressor.getCachedBitmap(currentStatus.mediaBase64),
+                                currentStatus.mediaBase64,
+                            ) {
+                                value = MediaCompressor.decodeBase64ToBitmapAsync(currentStatus.mediaBase64)
                             }
-                            if (bmp != null) {
+                            val readyBmp = bmp
+                            if (readyBmp != null) {
                                 Image(
-                                    bitmap = bmp.asImageBitmap(),
+                                    bitmap = readyBmp.asImageBitmap(),
                                     contentDescription = "صورة القصة",
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize(),
@@ -1800,8 +1810,11 @@ fun StatusStoryViewerDialog(
                             }
                         }
 
-                        val thumb = remember(currentStatus.thumbnailBase64) {
-                            MediaCompressor.decodeBase64ToBitmap(currentStatus.thumbnailBase64)
+                        val thumb by produceState(
+                            initialValue = MediaCompressor.getCachedBitmap(currentStatus.thumbnailBase64),
+                            currentStatus.thumbnailBase64,
+                        ) {
+                            value = MediaCompressor.decodeBase64ToBitmapAsync(currentStatus.thumbnailBase64)
                         }
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             val vFile = tempVideoFile
@@ -1823,9 +1836,10 @@ fun StatusStoryViewerDialog(
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             } else {
-                                if (thumb != null) {
+                                val readyThumb = thumb
+                                if (readyThumb != null) {
                                     Image(
-                                        bitmap = thumb.asImageBitmap(),
+                                        bitmap = readyThumb.asImageBitmap(),
                                         contentDescription = "فيديو القصة",
                                         contentScale = ContentScale.Fit,
                                         modifier = Modifier.fillMaxSize(),

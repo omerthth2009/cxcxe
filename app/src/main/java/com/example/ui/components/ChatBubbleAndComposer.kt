@@ -30,20 +30,27 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -94,16 +101,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -361,6 +370,12 @@ fun GlassMessageBubble(
     val sentTopSheen = tokens.onAccentSolid.copy(alpha = if (tokens.isDark) 0.08f else 0.14f)
     val recvTopSheen = tokens.rimHighlight
 
+    val sentBgBrush = remember(glass.sentBubbleStart, glass.sentBubbleEnd) {
+        Brush.linearGradient(
+            colors = listOf(glass.sentBubbleStart, glass.sentBubbleEnd)
+        )
+    }
+
     val bubbleModifier = if (isMine) {
         Modifier
             .wesalPressScale(interactionSource = bubbleInteraction, pressedScale = 0.984f)
@@ -372,18 +387,15 @@ fun GlassMessageBubble(
                 spotColor = tokens.shadowAmbient,
             )
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(glass.sentBubbleStart, glass.sentBubbleEnd)
+            .background(sentBgBrush)
+            .drawWithCache {
+                val sheen = Brush.verticalGradient(
+                    colors = listOf(sentTopSheen, Color.Transparent),
+                    endY = (size.height * 0.40f).coerceAtLeast(1f),
                 )
-            )
-            .drawBehind {
-                drawRect(
-                    Brush.verticalGradient(
-                        colors = listOf(sentTopSheen, Color.Transparent),
-                        endY = (size.height * 0.40f).coerceAtLeast(1f),
-                    )
-                )
+                onDrawBehind {
+                    drawRect(sheen)
+                }
             }
             .then(
                 when {
@@ -404,13 +416,14 @@ fun GlassMessageBubble(
             )
             .clip(shape)
             .background(glass.receivedBubble)
-            .drawBehind {
-                drawRect(
-                    Brush.verticalGradient(
-                        colors = listOf(recvTopSheen, Color.Transparent),
-                        endY = (size.height * 0.36f).coerceAtLeast(1f),
-                    )
+            .drawWithCache {
+                val sheen = Brush.verticalGradient(
+                    colors = listOf(recvTopSheen, Color.Transparent),
+                    endY = (size.height * 0.36f).coerceAtLeast(1f),
                 )
+                onDrawBehind {
+                    drawRect(sheen)
+                }
             }
             .border(
                 width = if (isImportant || isHighlighted) 1.3.dp else WesalDimens.HairlineWidth,
@@ -457,7 +470,7 @@ fun GlassMessageBubble(
             }
         }
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .draggable(
@@ -481,6 +494,10 @@ fun GlassMessageBubble(
                 ),
             contentAlignment = alignment,
         ) {
+            val bubbleMaxWidth = (maxWidth * if (maxWidth >= 520.dp) 0.62f else 0.82f)
+                .coerceIn(220.dp, 384.dp)
+            val audioMinWidth = minOf(216.dp, bubbleMaxWidth)
+            val audioMaxWidth = minOf(296.dp, bubbleMaxWidth)
             if (abs(animatedOffset) > 10f) {
                 val replyProgress = (abs(animatedOffset) / 60f).coerceIn(0f, 1f)
                 Box(
@@ -524,7 +541,7 @@ fun GlassMessageBubble(
                 val isAudioFrame = resolvedMsgType == MessageType.AUDIO && !message.deleted && !(isEphemeralMedia && !isMine)
                 Box(
                     modifier = bubbleModifier
-                        .widthIn(min = if (isAudioFrame) 232.dp else 104.dp, max = 308.dp)
+                        .widthIn(min = if (isAudioFrame) audioMinWidth else 104.dp, max = bubbleMaxWidth)
                         .combinedClickable(
                             interactionSource = bubbleInteraction,
                             indication = LocalIndication.current,
@@ -741,8 +758,16 @@ fun GlassMessageBubble(
                                         } else {
                                             message.storagePath
                                         }
-                                        val legacyBmp = remember(thumbOrUrl, message.mediaBase64) {
-                                            if (thumbOrUrl == null) MediaCompressor.decodeBase64ToBitmap(message.mediaBase64) else null
+                                        val legacyBmp by produceState(
+                                            initialValue = if (thumbOrUrl == null) MediaCompressor.getCachedBitmap(message.mediaBase64) else null,
+                                            key1 = thumbOrUrl,
+                                            key2 = message.mediaBase64,
+                                        ) {
+                                            value = if (thumbOrUrl == null && !message.mediaBase64.isNullOrBlank()) {
+                                                MediaCompressor.decodeBase64ToBitmapAsync(message.mediaBase64)
+                                            } else {
+                                                null
+                                            }
                                         }
                                         val ratio = message.resolvedAspectRatio(defaultRatio = 4f / 3f)
                                         Box(
@@ -790,12 +815,15 @@ fun GlassMessageBubble(
                                                     )
                                                 }
                                             legacyBmp != null -> {
-                                                Image(
-                                                    bitmap = legacyBmp.asImageBitmap(),
-                                                    contentDescription = "صورة مرسلة",
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                )
+                                                val readyLegacyBmp = legacyBmp
+                                                if (readyLegacyBmp != null) {
+                                                    Image(
+                                                        bitmap = readyLegacyBmp.asImageBitmap(),
+                                                        contentDescription = "صورة مرسلة",
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                }
                                             }
                                             else -> {
                                                 Icon(
@@ -859,7 +887,7 @@ fun GlassMessageBubble(
                                         (!message.mediaUrl.isNullOrBlank() || !message.mediaBase64.isNullOrBlank())
 
                                     Column(
-                                        modifier = Modifier.widthIn(min = 224.dp, max = 288.dp),
+                                        modifier = Modifier.widthIn(min = audioMinWidth, max = audioMaxWidth),
                                         verticalArrangement = Arrangement.spacedBy(3.dp),
                                     ) {
                                         Row(
@@ -871,6 +899,17 @@ fun GlassMessageBubble(
                                                 animationSpec = WesalMotion.tactileSpring(),
                                                 label = "audioPlayCircleScale",
                                             )
+                                            val audioPlayBrush = remember(isMine, tokens.onAccentSolid, tokens.accentSolid) {
+                                                if (isMine) {
+                                                    Brush.linearGradient(
+                                                        colors = listOf(tokens.onAccentSolid.copy(alpha = 0.28f), tokens.onAccentSolid.copy(alpha = 0.16f))
+                                                    )
+                                                } else {
+                                                    Brush.linearGradient(
+                                                        colors = listOf(tokens.accentSolid, tokens.accentSolid.copy(alpha = 0.85f))
+                                                    )
+                                                }
+                                            }
                                             Box(
                                                 modifier = Modifier
                                                     .size(48.dp)
@@ -894,17 +933,7 @@ fun GlassMessageBubble(
                                                             spotColor = tokens.shadowAmbient,
                                                         )
                                                         .clip(CircleShape)
-                                                        .background(
-                                                            if (isMine) {
-                                                                Brush.linearGradient(
-                                                                    colors = listOf(tokens.onAccentSolid.copy(alpha = 0.28f), tokens.onAccentSolid.copy(alpha = 0.16f))
-                                                                )
-                                                            } else {
-                                                                Brush.linearGradient(
-                                                                    colors = listOf(tokens.accentSolid, tokens.accentSolid.copy(alpha = 0.85f))
-                                                                )
-                                                            }
-                                                        )
+                                                        .background(audioPlayBrush)
                                                         .border(
                                                             width = if (isPlayingThis) 1.dp else WesalDimens.HairlineWidth,
                                                             color = tokens.onAccentSolid.copy(alpha = if (isPlayingThis) 0.45f else 0.22f),
@@ -960,7 +989,7 @@ fun GlassMessageBubble(
                                                         }
                                                         Text(
                                                             text = posLabel,
-                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, lineHeight = 12.sp),
                                                             color = subTextColor,
                                                             maxLines = 1,
                                                             softWrap = false,
@@ -1647,10 +1676,15 @@ fun MessageContextOverlay(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        CompositionLocalProvider(
+            LocalWesalSky provides null,
+            LocalWesalInsideSkySource provides false,
+        ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(tokens.mediaScrim)
+                .systemBarsPadding()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1660,9 +1694,10 @@ fun MessageContextOverlay(
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 368.dp)
+                    .widthIn(max = 380.dp)
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
                     .graphicsLayer {
                         scaleX = scaleAnim
                         scaleY = scaleAnim
@@ -1674,47 +1709,42 @@ fun MessageContextOverlay(
                         onClick = {},
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (!message.deleted) {
                     FrostedGlassSurface(
                         shape = RoundedCornerShape(30.dp),
                         containerColor = tokens.surfaceElevated,
                         elevation = WesalDimens.ElevationHigh,
-                        enableBackdropBlur = true,
-                        blurRadius = 22,
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 QuickReactionEmojis.forEach { emoji ->
                                     val selected = message.reactions[currentUserId] == emoji
                                     Box(
                                         modifier = Modifier
-                                            .size(40.dp)
+                                            .size(36.dp)
                                             .clip(CircleShape)
+                                            .background(if (selected) tokens.accentSoft else Color.Transparent)
+                                            .then(
+                                                if (selected) Modifier.border(WesalDimens.HairlineWidth, tokens.accentInk.copy(alpha = 0.55f), CircleShape)
+                                                else Modifier
+                                            )
                                             .clickable { onReact(emoji) },
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .matchParentSize()
-                                                .wesalMirageLiquidMetal(enabled = selected)
-                                                .background(
-                                                    if (selected) tokens.accentSoft else Color.Transparent
-                                                ),
-                                        )
-                                        Text(text = emoji, fontSize = 22.sp)
+                                        Text(text = emoji, fontSize = 20.sp)
                                     }
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .size(38.dp)
+                                        .size(36.dp)
                                         .clip(CircleShape)
                                         .background(tokens.accentSoft)
                                         .clickable { expandedReactions = !expandedReactions },
@@ -1873,6 +1903,7 @@ fun MessageContextOverlay(
                 }
             }
         }
+        }
     }
 }
 
@@ -1934,8 +1965,6 @@ fun FloatingGlassComposer(
     sentSuccessNonce: Int = 0,
 ) {
     val tokens = WesalThemeTokens.colors
-    val nativeSafe = isWesalNativeGpuSafe()
-    val hasSky = LocalWesalSky.current != null
     val haptics = LocalHapticFeedback.current
     val hasText = text.isNotBlank()
     val canSend = hasText || hasAttachments
@@ -1960,11 +1989,8 @@ fun FloatingGlassComposer(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .wesalBackdropBlur(radius = 18, enabled = nativeSafe && hasSky)
-            .background(
-                if (nativeSafe && hasSky) tokens.surfaceBase.copy(alpha = if (tokens.isDark) 0.84f else 0.88f)
-                else tokens.surfaceBase
-            ),
+            .background(tokens.surfaceBase.copy(alpha = 0.97f))
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
     ) {
         WesalListDivider(startIndent = 0.dp, endIndent = 0.dp)
         AnimatedVisibility(
@@ -2016,120 +2042,129 @@ fun FloatingGlassComposer(
             }
         }
 
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val isNarrow = maxWidth < 360.dp
+            val pillIconWidth = WesalDimens.TouchMin
+
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 48.dp)
-                    .clip(RoundedCornerShape(WesalDimens.RadiusPill))
-                    .background(tokens.surfaceInput)
-                    .border(WesalDimens.HairlineWidth, composerBorderColor, RoundedCornerShape(WesalDimens.RadiusPill))
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                IconButton(
-                    onClick = onToggleEmojiDrawer,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .size(48.dp)
-                        .testTag("emoji_drawer_button"),
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(WesalDimens.RadiusPill))
+                        .background(tokens.surfaceInput)
+                        .border(WesalDimens.HairlineWidth, composerBorderColor, RoundedCornerShape(WesalDimens.RadiusPill))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
                 ) {
-                    Icon(
-                        imageVector = if (showEmojiDrawer) Icons.Rounded.Keyboard else Icons.Rounded.Mood,
-                        contentDescription = "الرموز التعبيرية",
-                        tint = if (showEmojiDrawer) tokens.accentInk else tokens.inkSecondary,
-                        modifier = Modifier.size(22.dp),
-                    )
+                    IconButton(
+                        onClick = onToggleEmojiDrawer,
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = pillIconWidth, minHeight = 48.dp)
+                            .size(width = pillIconWidth, height = 48.dp)
+                            .testTag("emoji_drawer_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (showEmojiDrawer) Icons.Rounded.Keyboard else Icons.Rounded.Mood,
+                            contentDescription = "الرموز التعبيرية",
+                            tint = if (showEmojiDrawer) tokens.accentInk else tokens.inkSecondary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (text.isEmpty()) {
+                            Text(
+                                text = if (hasAttachments) "أضف تعليقاً… (اختياري)" else stringResource(id = R.string.type_message_hint),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = tokens.inkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = text,
+                            onValueChange = onTextChange,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = tokens.inkPrimary,
+                            ),
+                            cursorBrush = SolidColor(tokens.accentInk),
+                            maxLines = 5,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("message_text_input"),
+                        )
+                    }
+
+                    if (!isEditing) {
+                        if (hasText && onScheduleClick != null) {
+                            IconButton(
+                                onClick = onScheduleClick,
+                                modifier = Modifier
+                                    .size(width = pillIconWidth, height = 48.dp)
+                                    .testTag("schedule_message_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = "جدولة الرسالة",
+                                    tint = tokens.accentInk,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                        }
+                        if (!hasText && isSpeechSupported && onToggleDictation != null && !isNarrow) {
+                            IconButton(
+                                onClick = onToggleDictation,
+                                modifier = Modifier
+                                    .size(width = pillIconWidth, height = 48.dp)
+                                    .testTag("dictation_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.RecordVoiceOver,
+                                    contentDescription = if (isDictating) "إيقاف الإملاء الصوتي" else "تحويل الكلام إلى نص",
+                                    tint = if (isDictating) tokens.statusError else tokens.inkSecondary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        if (showAttachButton) {
+                            IconButton(
+                                onClick = onAttachClick,
+                                modifier = Modifier
+                                    .size(width = pillIconWidth, height = 48.dp)
+                                    .testTag("attach_media_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AttachFile,
+                                    contentDescription = "خيارات ومرفقات المحادثة",
+                                    tint = tokens.inkSecondary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (text.isEmpty()) {
-                        Text(
-                            text = if (hasAttachments) "أضف تعليقاً… (اختياري)" else stringResource(id = R.string.type_message_hint),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = tokens.inkMuted,
-                        )
-                    }
-                    BasicTextField(
-                        value = text,
-                        onValueChange = onTextChange,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                            color = tokens.inkPrimary,
-                        ),
-                        cursorBrush = SolidColor(tokens.accentInk),
-                        maxLines = 5,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("message_text_input"),
-                    )
-                }
-
-                if (!isEditing) {
-                    if (hasText && onScheduleClick != null) {
-                        IconButton(
-                            onClick = onScheduleClick,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("schedule_message_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Schedule,
-                                contentDescription = "جدولة الرسالة",
-                                tint = tokens.accentInk,
-                                modifier = Modifier.size(21.dp),
-                            )
+                        .size(48.dp)
+                        .graphicsLayer {
+                            scaleX = actionScale
+                            scaleY = actionScale
                         }
-                    }
-                    if (isSpeechSupported && onToggleDictation != null) {
-                        IconButton(
-                            onClick = onToggleDictation,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("dictation_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.RecordVoiceOver,
-                                contentDescription = if (isDictating) "إيقاف الإملاء الصوتي" else "تحويل الكلام إلى نص",
-                                tint = if (isDictating) tokens.statusError else tokens.inkSecondary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                    if (showAttachButton) {
-                        IconButton(
-                            onClick = onAttachClick,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("attach_media_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AttachFile,
-                                contentDescription = "خيارات ومرفقات المحادثة",
-                                tint = tokens.inkSecondary,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .graphicsLayer {
-                        scaleX = actionScale
-                        scaleY = actionScale
-                    }
                     .shadow(3.dp, CircleShape, clip = false, ambientColor = tokens.shadowAmbient, spotColor = tokens.shadowAmbient)
                     .clip(CircleShape)
                     .background(tokens.accentSolid)
@@ -2175,6 +2210,7 @@ fun FloatingGlassComposer(
                         }
                     }
                 }
+            }
             }
         }
 

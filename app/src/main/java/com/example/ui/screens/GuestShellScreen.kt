@@ -108,6 +108,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -115,6 +116,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -1360,7 +1362,7 @@ fun GuestAppShell(
                                 shape = RoundedCornerShape(WesalDimens.RadiusLg),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(52.dp),
+                                    .defaultMinSize(minHeight = WesalDimens.ButtonHeightLg),
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -1799,8 +1801,12 @@ private fun GuestChatRoom(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    item { GlassDateSeparator(label = "اليوم") }
-                    items(displayMessages, key = { it.id }) { msg ->
+                    item(key = "guest_date_today", contentType = "date_header") { GlassDateSeparator(label = "اليوم") }
+                    items(
+                        items = displayMessages,
+                        key = { it.id },
+                        contentType = { it.resolvedType() },
+                    ) { msg ->
                         GlassMessageBubble(
                             message = msg,
                             isMine = true,
@@ -2019,26 +2025,37 @@ private fun GuestChatRoom(
 
     val fullImg = fullscreenImageBase64
     if (fullImg != null) {
-        val bmp = remember(fullImg) { MediaCompressor.decodeBase64ToBitmap(fullImg) }
+        val bmp by produceState(
+            initialValue = MediaCompressor.getCachedBitmap(fullImg),
+            fullImg,
+        ) {
+            value = MediaCompressor.decodeBase64ToBitmapAsync(fullImg)
+        }
         Dialog(onDismissRequest = { fullscreenImageBase64 = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF0F172A))
-                    .clickable { fullscreenImageBase64 = null },
-                contentAlignment = Alignment.Center,
+            CompositionLocalProvider(
+                com.example.ui.components.LocalWesalSky provides null,
+                com.example.ui.components.LocalWesalInsideSkySource provides false,
             ) {
-                if (bmp != null) {
-                    Image(bitmap = bmp.asImageBitmap(), contentDescription = "عرض الصورة", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-                }
-                IconButton(
-                    onClick = { fullscreenImageBase64 = null },
+                Box(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(16.dp)
-                        .size(WesalDimens.TouchMin),
+                        .fillMaxSize()
+                        .background(Color(0xFF0F172A))
+                        .clickable { fullscreenImageBase64 = null },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = Color.White)
+                    val readyBmp = bmp
+                    if (readyBmp != null) {
+                        Image(bitmap = readyBmp.asImageBitmap(), contentDescription = "عرض الصورة", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                    }
+                    IconButton(
+                        onClick = { fullscreenImageBase64 = null },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(16.dp)
+                            .size(WesalDimens.TouchMin),
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = Color.White)
+                    }
                 }
             }
         }

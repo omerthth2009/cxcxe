@@ -19,14 +19,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -68,6 +72,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -122,6 +127,7 @@ import com.example.data.repository.StatusRepository
 import com.example.data.work.CloudBackupScheduler
 import com.example.data.work.MessageOutboxScheduler
 import com.example.data.work.ScheduledMessageScheduler
+import com.example.lifecycle.WesalCrashlytics
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.DockTabItem
 import com.example.ui.components.FloatingGlassBottomDock
@@ -133,6 +139,7 @@ import com.example.ui.components.wesalPressScale
 import com.example.ui.theme.WesalDimens
 import com.example.ui.theme.WesalMotion
 import com.example.ui.theme.WesalThemeTokens
+import com.example.ui.theme.computeWesalAdaptiveSpec
 import com.example.ui.viewmodel.ActiveCallViewModel
 import com.example.ui.viewmodel.BookmarksAndNotificationsViewModel
 import com.example.ui.viewmodel.CallsViewModel
@@ -233,6 +240,12 @@ fun MainAppNavHost(
 
     val navController = rememberNavController()
     val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = currentBackStackEntry?.destination?.route
+    LaunchedEffect(currentRoute) {
+        val routeLabel = currentRoute ?: return@LaunchedEffect
+        WesalCrashlytics.setCustomKey("current_route", routeLabel)
+        WesalCrashlytics.logBreadcrumb("nav -> $routeLabel")
+    }
     val sessionViewModelStoreOwner = remember(currentUserId, db) {
         object : ViewModelStoreOwner {
             override val viewModelStore: ViewModelStore = ViewModelStore()
@@ -455,11 +468,18 @@ fun MainAppNavHost(
             }
     }
 
-    LaunchedEffect(currentUserId, allChats, currentUserProfile?.displayName) {
-        val senderName = currentUserProfile?.displayName?.ifBlank { "مستخدم وصال" } ?: "مستخدم وصال"
+    val latestChatsState by rememberUpdatedState(allChats)
+    val latestDisplayName by rememberUpdatedState(currentUserProfile?.displayName)
+    LaunchedEffect(currentUserId) {
         while (true) {
-            runCatching {
-                chatRepository.dispatchDueScheduledMessages(allChats, senderName)
+            val senderName = latestDisplayName?.ifBlank { "مستخدم وصال" } ?: "مستخدم وصال"
+            val chatsSnapshot = latestChatsState
+            if (chatsSnapshot.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        chatRepository.dispatchDueScheduledMessages(chatsSnapshot, senderName)
+                    }
+                }
             }
             delay(20_000L)
         }
@@ -1111,23 +1131,26 @@ internal fun HomeTabsShell(
 
     WesalSkyProvider(modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useRail = maxWidth >= 600.dp
-            var dockHeightPx by remember { mutableIntStateOf(0) }
-            val density = LocalDensity.current
-            val dockBottomSpacer = if (!useRail) {
-                if (dockHeightPx > 0) with(density) { dockHeightPx.toDp() } else 88.dp
-            } else {
-                0.dp
+            val adaptiveSpec = remember(maxWidth, maxHeight) {
+                computeWesalAdaptiveSpec(maxWidth, maxHeight)
             }
+            val useRail = adaptiveSpec.useNavigationRail
 
-            val dockItems = tabs.mapIndexed { index, tab ->
-                DockTabItem(
-                    title = stringResource(tab.titleRes),
-                    selectedIcon = tab.selectedIcon,
-                    unselectedIcon = tab.unselectedIcon,
-                    badgeCount = if (index == 0) totalUnread else 0,
-                    testTag = tab.testTag,
-                )
+            val chatsTabLabel = stringResource(tabs[0].titleRes)
+            val statusTabLabel = stringResource(tabs[1].titleRes)
+            val communitiesTabLabel = stringResource(tabs[2].titleRes)
+            val settingsTabLabel = stringResource(tabs[3].titleRes)
+            val dockItems = remember(totalUnread, chatsTabLabel, statusTabLabel, communitiesTabLabel, settingsTabLabel) {
+                val labels = listOf(chatsTabLabel, statusTabLabel, communitiesTabLabel, settingsTabLabel)
+                tabs.mapIndexed { index, tab ->
+                    DockTabItem(
+                        title = labels[index],
+                        selectedIcon = tab.selectedIcon,
+                        unselectedIcon = tab.unselectedIcon,
+                        badgeCount = if (index == 0) totalUnread else 0,
+                        testTag = tab.testTag,
+                    )
+                }
             }
 
             WesalSkySourceContainer(modifier = Modifier.fillMaxSize()) {
@@ -1136,72 +1159,99 @@ internal fun HomeTabsShell(
 
             Row(modifier = Modifier.fillMaxSize()) {
                 if (useRail) {
-                            Row(modifier = Modifier.fillMaxHeight()) {
-                                NavigationRail(
-                                    containerColor = tokens.surfaceBase,
-                                    modifier = Modifier.fillMaxHeight(),
-                                ) {
-                                    Spacer(modifier = Modifier.weight(0.1f))
-                                    tabs.forEachIndexed { index, tab ->
-                                        val selected = selectedTabIndex == index
-                                        val railIconScale by animateFloatAsState(
-                                            targetValue = if (selected) 1.08f else 1f,
-                                            animationSpec = WesalMotion.tactileSpring(),
-                                            label = "railIconScale",
+                    Row(modifier = Modifier.fillMaxHeight()) {
+                        NavigationRail(
+                            containerColor = tokens.surfaceBase,
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .windowInsetsPadding(
+                                    WindowInsets.safeDrawing.only(
+                                        WindowInsetsSides.Start + WindowInsetsSides.Vertical
+                                    )
+                                ),
+                        ) {
+                            Spacer(modifier = Modifier.weight(0.1f))
+                            tabs.forEachIndexed { index, tab ->
+                                val selected = selectedTabIndex == index
+                                val railIconScale by animateFloatAsState(
+                                    targetValue = if (selected) 1.08f else 1f,
+                                    animationSpec = WesalMotion.tactileSpring(),
+                                    label = "railIconScale",
+                                )
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = {
+                                        selectedTabIndex = index
+                                        onExternalTabConsumed(index)
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(id = tab.titleRes),
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .graphicsLayer {
+                                                    scaleX = railIconScale
+                                                    scaleY = railIconScale
+                                                },
                                         )
-                                        NavigationRailItem(
-                                            selected = selected,
-                                            onClick = {
-                                                selectedTabIndex = index
-                                                onExternalTabConsumed(index)
-                                            },
-                                            icon = {
-                                                Icon(
-                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                    contentDescription = stringResource(id = tab.titleRes),
-                                                    modifier = Modifier
-                                                        .size(22.dp)
-                                                        .graphicsLayer {
-                                                            scaleX = railIconScale
-                                                            scaleY = railIconScale
-                                                        },
-                                                )
-                                            },
-                                            label = { Text(stringResource(id = tab.titleRes)) },
-                                            colors = NavigationRailItemDefaults.colors(
-                                                selectedIconColor = tokens.accentInk,
-                                                selectedTextColor = tokens.accentInk,
-                                                unselectedIconColor = tokens.inkSecondary,
-                                                unselectedTextColor = tokens.inkSecondary,
-                                                indicatorColor = tokens.accentSoft,
-                                            ),
-                                            modifier = Modifier.testTag(tab.testTag),
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .width(WesalDimens.HairlineWidth)
-                                        .background(tokens.borderSubtle),
+                                    },
+                                    label = { Text(stringResource(id = tab.titleRes)) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = tokens.accentInk,
+                                        selectedTextColor = tokens.accentInk,
+                                        unselectedIconColor = tokens.inkSecondary,
+                                        unselectedTextColor = tokens.inkSecondary,
+                                        indicatorColor = tokens.accentSoft,
+                                    ),
+                                    modifier = Modifier.testTag(tab.testTag),
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .width(WesalDimens.HairlineWidth)
+                                .background(tokens.borderSubtle),
+                        )
+                    }
+                }
+
+                Scaffold(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .then(
+                            if (useRail) {
+                                Modifier.windowInsetsPadding(
+                                    WindowInsets.safeDrawing.only(WindowInsetsSides.End)
+                                )
+                            } else {
+                                Modifier
+                            }
+                        ),
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    containerColor = Color.Transparent,
+                    contentColor = tokens.inkPrimary,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    bottomBar = {
+                        if (!useRail) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                FloatingGlassBottomDock(
+                                    items = dockItems,
+                                    selectedIndex = selectedTabIndex,
+                                    onSelect = {
+                                        selectedTabIndex = it
+                                        onExternalTabConsumed(it)
+                                    },
                                 )
                             }
                         }
-
-                        Scaffold(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize(),
-                            snackbarHost = { SnackbarHost(snackbarHostState) },
-                            containerColor = Color.Transparent,
-                            contentColor = tokens.inkPrimary,
-                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                            bottomBar = {
-                                if (!useRail) {
-                                    Spacer(modifier = Modifier.height(dockBottomSpacer))
-                                }
-                            },
+                    },
                     floatingActionButton = {
                         AnimatedContent(
                             targetState = selectedTabIndex,
@@ -1402,23 +1452,6 @@ internal fun HomeTabsShell(
                             }
                         }
                     }
-                }
-            }
-
-            if (!useRail) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .onSizeChanged { size -> dockHeightPx = size.height },
-                ) {
-                    FloatingGlassBottomDock(
-                        items = dockItems,
-                        selectedIndex = selectedTabIndex,
-                        onSelect = {
-                            selectedTabIndex = it
-                            onExternalTabConsumed(it)
-                        },
-                    )
                 }
             }
         }

@@ -31,17 +31,22 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -1119,6 +1124,7 @@ fun ChatRoomScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                 .imePadding()
                 .navigationBarsPadding(),
             contentAlignment = Alignment.TopCenter,
@@ -1232,7 +1238,11 @@ fun ChatRoomScreen(
                                             }
                                         }
                                     }
-                                    itemsIndexed(displayedMessages, key = { _, msg -> msg.id }) { index, message ->
+                                    itemsIndexed(
+                                        items = displayedMessages,
+                                        key = { _, msg -> msg.id },
+                                        contentType = { _, msg -> msg.resolvedType() },
+                                    ) { index, message ->
                                         val prev = displayedMessages.getOrNull(index - 1)
                                         val next = displayedMessages.getOrNull(index + 1)
                                         val showDateHeader = prev == null || !isSameDay(prev, message)
@@ -2142,7 +2152,7 @@ fun ChatRoomScreen(
                         subtitle = "أضف أعضاء إلى المجموعة لتتمكن من الاتصال بهم",
                     )
                 } else {
-                    LazyColumn(modifier = Modifier.height(240.dp)) {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
                         items(groupMembers, key = { it.uid }) { member ->
                             Row(
                                 modifier = Modifier
@@ -2284,6 +2294,8 @@ fun ChatRoomScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
                     .padding(horizontal = 20.dp, vertical = 10.dp),
             ) {
                 Text("إعادة توجيه إلى…", style = MaterialTheme.typography.titleLarge)
@@ -2298,7 +2310,7 @@ fun ChatRoomScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                LazyColumn(modifier = Modifier.height(320.dp)) {
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
                     items(filteredTargets, key = { it.id }) { targetChat ->
                         val isSelf = targetChat.resolvedType() == ChatType.DIRECT && targetChat.participantIds.size <= 1
                         val targetPeerPhoto = targetChat.peerId(viewModel.currentUserId)?.let { directoryMap[it]?.visiblePhotoBase64() }

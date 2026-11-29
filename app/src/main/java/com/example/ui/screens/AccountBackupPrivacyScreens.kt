@@ -351,7 +351,7 @@ fun AccountAndBackupScreen(
                         shape = RoundedCornerShape(18.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp),
+                            .defaultMinSize(minHeight = WesalDimens.ButtonHeightLg),
                     ) {
                         Text("تبديل حساب Google أو تسجيل الخروج", style = MaterialTheme.typography.labelLarge)
                     }
@@ -367,7 +367,7 @@ fun AccountAndBackupScreen(
                         shape = RoundedCornerShape(18.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp),
+                            .defaultMinSize(minHeight = WesalDimens.ButtonHeightLg),
                     ) {
                         Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))

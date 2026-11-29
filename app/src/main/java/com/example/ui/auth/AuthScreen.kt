@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -77,6 +78,7 @@ import com.example.ui.components.wesalInteractiveTilt
 import com.example.ui.theme.WesalDimens
 import com.example.ui.theme.WesalMotion
 import com.example.ui.theme.WesalThemeTokens
+import com.example.ui.theme.computeWesalAdaptiveSpec
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -229,32 +231,44 @@ fun AuthScreen(
     val tokens = WesalThemeTokens.colors
 
     AuroraGlassBackground {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .systemBarsPadding(),
             contentAlignment = Alignment.Center,
         ) {
+            val adaptiveSpec = remember(maxWidth, maxHeight) {
+                computeWesalAdaptiveSpec(maxWidth, maxHeight)
+            }
+            val heroCrestSize = when {
+                adaptiveSpec.isCompactHeight -> 78.dp
+                adaptiveSpec.isNarrowPhone -> 88.dp
+                else -> 104.dp
+            }
+            val outerHorizPadding = if (adaptiveSpec.isNarrowPhone) 14.dp else 20.dp
+            val panelInnerPadding = if (adaptiveSpec.isNarrowPhone) 16.dp else 22.dp
+            val verticalGap = if (adaptiveSpec.isCompactHeight || adaptiveSpec.isNarrowPhone) 14.dp else 20.dp
+
             Column(
                 modifier = Modifier
                     .widthIn(max = 480.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 24.dp),
+                    .padding(horizontal = outerHorizPadding, vertical = if (adaptiveSpec.isCompactHeight) 12.dp else 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(verticalGap, Alignment.CenterVertically),
             ) {
                 // Editorial Brand Hero
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp),
+                        .padding(top = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (adaptiveSpec.isCompactHeight) 8.dp else 12.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(104.dp)
+                            .size(heroCrestSize)
                             .wesalInteractiveTilt(maxTiltDegrees = 6f, pressScale = 0.96f)
                             .shadow(
                                 elevation = WesalDimens.ElevationHigh,
@@ -276,7 +290,7 @@ fun AuthScreen(
                     ) {
                         WesalCrystalScene3D(
                             interactiveOrbit = true,
-                            modifier = Modifier.size(96.dp),
+                            modifier = Modifier.size((heroCrestSize - 8.dp).coerceAtLeast(64.dp)),
                         )
                     }
 
@@ -338,7 +352,7 @@ fun AuthScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        modifier = Modifier.padding(22.dp),
+                        modifier = Modifier.padding(panelInnerPadding),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {

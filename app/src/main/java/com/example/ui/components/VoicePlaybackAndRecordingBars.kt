@@ -15,11 +15,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,8 +72,6 @@ fun GlassRecordingBar(
     onTogglePauseResume: (() -> Unit)? = null,
 ) {
     val tokens = WesalThemeTokens.colors
-    val nativeSafe = isWesalNativeGpuSafe()
-    val hasSky = LocalWesalSky.current != null
     val sendInteraction = remember { MutableInteractionSource() }
     val liveIntensity = ((amplitudes.lastOrNull() ?: 24L).toFloat() / 100f).coerceIn(0.15f, 1f)
     val pulseTransition = rememberInfiniteTransition(label = "recDotPulse")
@@ -84,18 +88,16 @@ fun GlassRecordingBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .wesalBackdropBlur(radius = 18, enabled = nativeSafe && hasSky)
-            .background(
-                if (nativeSafe && hasSky) tokens.surfaceBase.copy(alpha = 0.84f) else tokens.surfaceBase
-            ),
+            .background(tokens.surfaceBase.copy(alpha = 0.97f))
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
     ) {
         WesalListDivider(startIndent = 0.dp, endIndent = 0.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             IconButton(
                 onClick = onCancel,
@@ -154,7 +156,9 @@ fun GlassRecordingBar(
                 isPlaying = !isPaused,
                 height = 24.dp,
                 maxBarHeightDp = 22f,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .widthIn(min = 28.dp),
             )
             if (onTogglePauseResume != null) {
                 IconButton(
@@ -235,16 +239,12 @@ fun GlassVoicePreviewBar(
     onSend: () -> Unit,
 ) {
     val tokens = WesalThemeTokens.colors
-    val nativeSafe = isWesalNativeGpuSafe()
-    val hasSky = LocalWesalSky.current != null
     val sendInteraction = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .wesalBackdropBlur(radius = 18, enabled = nativeSafe && hasSky)
-            .background(
-                if (nativeSafe && hasSky) tokens.surfaceBase.copy(alpha = 0.84f) else tokens.surfaceBase
-            ),
+            .background(tokens.surfaceBase.copy(alpha = 0.97f))
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
     ) {
         WesalListDivider(startIndent = 0.dp, endIndent = 0.dp)
         Row(
@@ -356,27 +356,24 @@ fun MiniVoicePlayerBanner(
     modifier: Modifier = Modifier,
 ) {
     val tokens = WesalThemeTokens.colors
-    val nativeSafe = isWesalNativeGpuSafe()
-    val hasSky = LocalWesalSky.current != null
     val animProgress by animateFloatAsState(
         targetValue = playbackState.progress.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = WesalMotion.DurationInstant),
         label = "miniPlayerProgress",
     )
+    val progressBrush = remember(tokens.accentSolid, tokens.accentInk) {
+        Brush.horizontalGradient(
+            colors = listOf(tokens.accentSolid, tokens.accentInk)
+        )
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .background(tokens.surfaceBase.copy(alpha = 0.96f))
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             .then(if (onOpenChat != null) Modifier.clickable(onClick = onOpenChat) else Modifier),
     ) {
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .wesalLiquidGlassLens(blurRadius = 18, enabled = nativeSafe && hasSky)
-                .background(
-                    if (nativeSafe && hasSky) tokens.surfaceBase.copy(alpha = 0.84f) else tokens.surfaceBase
-                ),
-        )
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
             modifier = Modifier
@@ -453,11 +450,7 @@ fun MiniVoicePlayerBanner(
                 modifier = Modifier
                     .fillMaxWidth(animProgress)
                     .height(2.5.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(tokens.accentSolid, tokens.accentInk)
-                        )
-                    ),
+                    .background(progressBrush),
             )
         }
         }

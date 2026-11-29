@@ -1,6 +1,7 @@
 package com.example.data.firestore
 
 import android.util.Log
+import com.example.lifecycle.WesalCrashlytics
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -48,6 +49,14 @@ fun handleFirestoreError(exception: Throwable, operationType: OperationType, pat
 
     val jsonString = errorInfoJson.toString()
     Log.e("FirestoreError", "Firestore Error: $jsonString")
+    if (rootError !is CancellationException) {
+        val sanitizedPath = path?.substringBefore('?')?.take(120) ?: "unknown"
+        WesalCrashlytics.recordNonFatal(
+            stage = "firestore_${operationType.value}",
+            throwable = rootError,
+            extras = mapOf("firestore_path" to sanitizedPath),
+        )
+    }
     return jsonString
 }
 

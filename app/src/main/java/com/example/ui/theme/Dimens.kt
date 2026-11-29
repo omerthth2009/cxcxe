@@ -1,6 +1,71 @@
 package com.example.ui.theme
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+
+enum class WesalWindowWidthClass {
+    COMPACT,
+    MEDIUM,
+    EXPANDED,
+}
+
+@Immutable
+data class WesalAdaptiveSpec(
+    val widthClass: WesalWindowWidthClass,
+    val isNarrowPhone: Boolean,
+    val isCompactHeight: Boolean,
+    val isLandscape: Boolean,
+    val horizontalPadding: Dp,
+    val contentMaxWidth: Dp,
+    val chatBubbleMaxWidth: Dp,
+    val sheetMaxWidth: Dp,
+    val useNavigationRail: Boolean,
+)
+
+fun computeWesalAdaptiveSpec(
+    maxWidth: Dp,
+    maxHeight: Dp,
+): WesalAdaptiveSpec {
+    val widthClass = when {
+        maxWidth >= 600.dp -> WesalWindowWidthClass.EXPANDED
+        maxWidth >= 420.dp -> WesalWindowWidthClass.MEDIUM
+        else -> WesalWindowWidthClass.COMPACT
+    }
+    val isNarrowPhone = maxWidth < 360.dp
+    val isCompactHeight = maxHeight < 480.dp
+    val isLandscape = maxWidth > maxHeight
+    val horizontalPadding = when {
+        isNarrowPhone -> 12.dp
+        widthClass == WesalWindowWidthClass.EXPANDED -> 24.dp
+        else -> 16.dp
+    }
+    val contentMaxWidth = when (widthClass) {
+        WesalWindowWidthClass.EXPANDED -> 700.dp
+        WesalWindowWidthClass.MEDIUM -> 580.dp
+        WesalWindowWidthClass.COMPACT -> maxWidth
+    }
+    val bubbleFraction = when {
+        widthClass == WesalWindowWidthClass.EXPANDED -> 0.56f
+        isNarrowPhone -> 0.84f
+        else -> 0.78f
+    }
+    val chatBubbleMaxWidth = (maxWidth * bubbleFraction).coerceIn(220.dp, 390.dp)
+    val sheetMaxWidth = if (widthClass == WesalWindowWidthClass.EXPANDED) 560.dp else maxWidth
+    val useNavigationRail = widthClass == WesalWindowWidthClass.EXPANDED || (isLandscape && isCompactHeight)
+
+    return WesalAdaptiveSpec(
+        widthClass = widthClass,
+        isNarrowPhone = isNarrowPhone,
+        isCompactHeight = isCompactHeight,
+        isLandscape = isLandscape,
+        horizontalPadding = horizontalPadding,
+        contentMaxWidth = contentMaxWidth,
+        chatBubbleMaxWidth = chatBubbleMaxWidth,
+        sheetMaxWidth = sheetMaxWidth,
+        useNavigationRail = useNavigationRail,
+    )
+}
 
 /**
  * Unified spatial, radius, stroke, icon, and elevation tokens for the Wesal design system.

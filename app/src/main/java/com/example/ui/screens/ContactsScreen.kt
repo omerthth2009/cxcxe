@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -389,20 +391,32 @@ fun ContactsScreen(
                 }
 
                 val q = searchQuery.trim().removePrefix("@").trim()
-                val filterUser: (DirectoryUser) -> Boolean = { user ->
-                    user.uid !in blockedIds && (
-                        q.isEmpty() ||
-                            user.displayName.contains(q, ignoreCase = true) ||
-                            user.searchName.contains(q, ignoreCase = true) ||
-                            (user.username?.contains(q, ignoreCase = true) == true) ||
-                            (user.normalizedUsername?.contains(q, ignoreCase = true) == true) ||
-                            (user.searchUsername?.contains(q, ignoreCase = true) == true) ||
-                            user.about.contains(q, ignoreCase = true)
-                        )
+                val filteredSaved = remember(savedContacts, blockedIds, q) {
+                    savedContacts.filter { user ->
+                        user.uid !in blockedIds && (
+                            q.isEmpty() ||
+                                user.displayName.contains(q, ignoreCase = true) ||
+                                user.searchName.contains(q, ignoreCase = true) ||
+                                (user.username?.contains(q, ignoreCase = true) == true) ||
+                                (user.normalizedUsername?.contains(q, ignoreCase = true) == true) ||
+                                (user.searchUsername?.contains(q, ignoreCase = true) == true) ||
+                                user.about.contains(q, ignoreCase = true)
+                            )
+                    }
                 }
-
-                val filteredSaved = savedContacts.filter(filterUser)
-                val filteredRecentChats = recentConversationPeers.filter(filterUser)
+                val filteredRecentChats = remember(recentConversationPeers, blockedIds, q) {
+                    recentConversationPeers.filter { user ->
+                        user.uid !in blockedIds && (
+                            q.isEmpty() ||
+                                user.displayName.contains(q, ignoreCase = true) ||
+                                user.searchName.contains(q, ignoreCase = true) ||
+                                (user.username?.contains(q, ignoreCase = true) == true) ||
+                                (user.normalizedUsername?.contains(q, ignoreCase = true) == true) ||
+                                (user.searchUsername?.contains(q, ignoreCase = true) == true) ||
+                                user.about.contains(q, ignoreCase = true)
+                            )
+                    }
+                }
 
                 LazyColumn(
                     modifier = Modifier
@@ -610,7 +624,7 @@ fun ContactsScreen(
                                             enabled = exactUsernameQuery.isNotBlank(),
                                             shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier
-                                                .height(54.dp)
+                                                .defaultMinSize(minHeight = 52.dp)
                                                 .testTag("find_username_submit_button"),
                                         ) {
                                             Text("بحث")
@@ -842,6 +856,8 @@ fun ContactsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -861,7 +877,7 @@ fun ContactsScreen(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(280.dp),
+                            .heightIn(max = 300.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(blockedList, key = { "blocked_$it" }) { blockedUid ->
@@ -1211,7 +1227,7 @@ private fun UsernameLookupUserCard(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .defaultMinSize(minHeight = WesalDimens.TouchMin)
                         .then(if (isPrimaryResult) Modifier.testTag("username_lookup_message_button") else Modifier),
                 ) {
                     Icon(Icons.Rounded.ChatBubble, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1224,7 +1240,7 @@ private fun UsernameLookupUserCard(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
                             .then(if (isPrimaryResult) Modifier.testTag("username_lookup_profile_button") else Modifier),
                     ) {
                         Icon(Icons.Rounded.PersonOutline, contentDescription = null, modifier = Modifier.size(16.dp))

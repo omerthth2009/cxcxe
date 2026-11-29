@@ -68,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -344,8 +345,11 @@ fun UserProfileContent(
                             val heroTheme = remember(user.profileTheme) { ProfileThemePreset.fromRaw(user.profileTheme) }
                             val heroBadge = remember(user.profileBadge) { ProfileBadgePreset.fromRaw(user.profileBadge) }
                             val heroFrame = remember(user.avatarFrame) { AvatarFramePreset.fromRaw(user.avatarFrame) }
-                            val heroCoverBmp = remember(user.profileCoverBase64) {
-                                MediaCompressor.decodeBase64ToBitmap(user.profileCoverBase64)
+                            val heroCoverBmp by produceState(
+                                initialValue = MediaCompressor.getCachedBitmap(user.profileCoverBase64),
+                                user.profileCoverBase64,
+                            ) {
+                                value = MediaCompressor.decodeBase64ToBitmapAsync(user.profileCoverBase64)
                             }
 
                             Column(
@@ -373,9 +377,10 @@ fun UserProfileContent(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
-                                            if (heroCoverBmp != null) {
+                                            val readyHeroCoverBmp = heroCoverBmp
+                                            if (readyHeroCoverBmp != null) {
                                                 Image(
-                                                    bitmap = heroCoverBmp.asImageBitmap(),
+                                                    bitmap = readyHeroCoverBmp.asImageBitmap(),
                                                     contentDescription = "غلاف الملف الشخصي",
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier
@@ -537,9 +542,10 @@ fun UserProfileContent(
 
                                             Spacer(modifier = Modifier.height(12.dp))
 
-                                            Row(
+                                            FlowRow(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
                                                 OutlinedButton(
                                                     onClick = {
@@ -953,7 +959,7 @@ fun UserProfileContent(
                                             },
                                             shape = RoundedCornerShape(16.dp),
                                             modifier = Modifier
-                                                .height(52.dp)
+                                                .defaultMinSize(minHeight = WesalDimens.ButtonHeightLg)
                                                 .testTag("user_profile_reset_button"),
                                         ) {
                                             Icon(
@@ -988,7 +994,7 @@ fun UserProfileContent(
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(52.dp)
+                                            .defaultMinSize(minHeight = WesalDimens.ButtonHeightLg)
                                             .testTag("user_profile_save_button"),
                                     ) {
                                         if (isBusy) {

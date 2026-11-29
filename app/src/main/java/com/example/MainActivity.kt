@@ -7,12 +7,14 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
+import com.example.lifecycle.WesalActivityLifecycleLogger
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.example.data.ai.configureAppCheck
 import com.example.data.auth.AuthSessionState
 import com.example.data.auth.AuthenticationManager
@@ -77,10 +80,20 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val TAG = "WesalMainActivity"
+private const val KEY_LAUNCH_TARGET_CONSUMED = "wesal_launch_target_consumed"
+
+private sealed interface StartupInitResult<out T> {
+    data object Loading : StartupInitResult<Nothing>
+    data class Ready<T>(val value: T) : StartupInitResult<T>
+    data class Error(val message: String) : StartupInitResult<Nothing>
+}
 
 private data class LaunchNotificationTarget(
     val chatId: String = "",
@@ -92,17 +105,28 @@ private data class LaunchNotificationTarget(
 
 class MainActivity : ComponentActivity() {
     private var launchTargetState by mutableStateOf(LaunchNotificationTarget())
+    private var launchTargetConsumed: Boolean = false
     private var isInPipModeState by mutableStateOf(false)
     private var videoCallPipEligible: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
-        extractLaunchTarget(intent, nonce = 1)?.let { launchTargetState = it }
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-        )
+        val launchIntent = intent
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                configureAppCheck(applicationContext, launchIntent)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.e(TAG, "AppCheck setup failed in onCreate", t)
+                WesalActivityLifecycleLogger.logCompositionError("app_check_on_create", t)
+            }
+        }
+        launchTargetConsumed = savedInstanceState?.getBoolean(KEY_LAUNCH_TARGET_CONSUMED, false) ?: false
+        if (!launchTargetConsumed) {
+            extractLaunchTarget(launchIntent, nonce = 1)?.let { launchTargetState = it }
+        }
+        applyEdgeToEdgeSafely()
         setContent {
             val target = launchTargetState
             WesalRootApp(
@@ -115,15 +139,28 @@ class MainActivity : ComponentActivity() {
                 onSetVideoCallPipEligible = { eligible -> videoCallPipEligible = eligible },
                 onRequestEnterPip = { enterVideoPipMode() },
                 onConsumeLaunchTarget = {
+                    launchTargetConsumed = true
                     launchTargetState = LaunchNotificationTarget(requestNonce = launchTargetState.requestNonce)
                 },
             )
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_LAUNCH_TARGET_CONSUMED, launchTargetConsumed)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        WesalActivityLifecycleLogger.logConfigurationChange(this, newConfig)
+        applyEdgeToEdgeSafely()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        launchTargetConsumed = false
         extractLaunchTarget(intent, nonce = launchTargetState.requestNonce + 1)?.let {
             launchTargetState = it
         }
@@ -148,6 +185,18 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipModeState = isInPictureInPictureMode
+        WesalActivityLifecycleLogger.logConfigurationChange(this, newConfig)
+    }
+
+    private fun applyEdgeToEdgeSafely() {
+        runCatching {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "enableEdgeToEdge skipped/failed: ${err.message}", err)
+        }
     }
 
     private fun enterVideoPipMode() {
@@ -157,27 +206,35 @@ class MainActivity : ComponentActivity() {
                     .setAspectRatio(Rational(9, 16))
                     .build()
                 enterPictureInPictureMode(params)
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to enter PiP mode: ${err.message}", err)
             }
         }
     }
 
     private fun extractLaunchTarget(intent: Intent?, nonce: Int): LaunchNotificationTarget? {
         if (intent == null) return null
-        val chatId = intent.getStringExtra(WesalNotificationHelper.EXTRA_CHAT_ID).orEmpty()
-        val messageId = intent.getStringExtra(WesalNotificationHelper.EXTRA_MESSAGE_ID).orEmpty()
-        val callId = intent.getStringExtra(WesalNotificationHelper.EXTRA_CALL_ID).orEmpty()
-        val dataUri = intent.data?.toString().orEmpty()
-        val qrUsername = if (dataUri.startsWith("wesal://u/", ignoreCase = true)) {
-            UsernamePolicy.normalizeKey(dataUri.substringAfter("wesal://u/").substringBefore("?"))
-        } else ""
-        if (chatId.isBlank() && callId.isBlank() && qrUsername.isBlank()) return null
-        return LaunchNotificationTarget(
-            chatId = chatId,
-            messageId = messageId,
-            callId = callId,
-            qrUsername = qrUsername,
-            requestNonce = nonce,
-        )
+        return try {
+            val chatId = intent.getStringExtra(WesalNotificationHelper.EXTRA_CHAT_ID).orEmpty()
+            val messageId = intent.getStringExtra(WesalNotificationHelper.EXTRA_MESSAGE_ID).orEmpty()
+            val callId = intent.getStringExtra(WesalNotificationHelper.EXTRA_CALL_ID).orEmpty()
+            val dataUri = intent.data?.toString().orEmpty()
+            val qrUsername = if (dataUri.startsWith("wesal://u/", ignoreCase = true)) {
+                UsernamePolicy.normalizeKey(dataUri.substringAfter("wesal://u/").substringBefore("?"))
+            } else ""
+            if (chatId.isBlank() && callId.isBlank() && qrUsername.isBlank()) null
+            else LaunchNotificationTarget(
+                chatId = chatId,
+                messageId = messageId,
+                callId = callId,
+                qrUsername = qrUsername,
+                requestNonce = nonce,
+            )
+        } catch (t: Throwable) {
+            Log.e(TAG, "Malformed launch intent ignored safely", t)
+            WesalActivityLifecycleLogger.logCompositionError("extract_launch_target", t)
+            null
+        }
     }
 }
 
@@ -197,16 +254,45 @@ fun WesalRootApp(
     val themePreferencesRepository = remember(context) {
         ThemePreferencesRepository(context.applicationContext)
     }
-    val wallpaperPreset by themePreferencesRepository.wallpaperPresetFlow.collectAsStateWithLifecycle(
+    val safeWallpaperFlow = remember(themePreferencesRepository) {
+        themePreferencesRepository.wallpaperPresetFlow.catch { err ->
+            Log.e(TAG, "Failed reading wallpaperPresetFlow", err)
+            WesalActivityLifecycleLogger.logCompositionError("prefs_wallpaper", err)
+            emit(WallpaperPreset.OBSIDIAN_EMERALD)
+        }
+    }
+    val safeAccentFlow = remember(themePreferencesRepository) {
+        themePreferencesRepository.accentPaletteFlow.catch { err ->
+            Log.e(TAG, "Failed reading accentPaletteFlow", err)
+            WesalActivityLifecycleLogger.logCompositionError("prefs_accent", err)
+            emit(AppAccentPalette.SOFT_DARK_GLASS)
+        }
+    }
+    val safeBubbleFlow = remember(themePreferencesRepository) {
+        themePreferencesRepository.bubbleStyleFlow.catch { err ->
+            Log.e(TAG, "Failed reading bubbleStyleFlow", err)
+            WesalActivityLifecycleLogger.logCompositionError("prefs_bubble", err)
+            emit(BubbleStylePreset.GLASS_PILL)
+        }
+    }
+    val safeFontScaleFlow = remember(themePreferencesRepository) {
+        themePreferencesRepository.fontScaleFlow.catch { err ->
+            Log.e(TAG, "Failed reading fontScaleFlow", err)
+            WesalActivityLifecycleLogger.logCompositionError("prefs_font_scale", err)
+            emit(1f)
+        }
+    }
+
+    val wallpaperPreset by safeWallpaperFlow.collectAsStateWithLifecycle(
         initialValue = WallpaperPreset.OBSIDIAN_EMERALD
     )
-    val accentPalette by themePreferencesRepository.accentPaletteFlow.collectAsStateWithLifecycle(
+    val accentPalette by safeAccentFlow.collectAsStateWithLifecycle(
         initialValue = AppAccentPalette.SOFT_DARK_GLASS
     )
-    val bubbleStyle by themePreferencesRepository.bubbleStyleFlow.collectAsStateWithLifecycle(
+    val bubbleStyle by safeBubbleFlow.collectAsStateWithLifecycle(
         initialValue = BubbleStylePreset.GLASS_PILL
     )
-    val fontScale by themePreferencesRepository.fontScaleFlow.collectAsStateWithLifecycle(
+    val fontScale by safeFontScaleFlow.collectAsStateWithLifecycle(
         initialValue = 1f
     )
 
@@ -216,9 +302,13 @@ fun WesalRootApp(
         if (accentPalette.isDark != lastAppliedDark) {
             lastAppliedDark = accentPalette.isDark
             activity?.window?.let { win ->
-                val controller = WindowCompat.getInsetsController(win, win.decorView)
-                controller.isAppearanceLightStatusBars = !accentPalette.isDark
-                controller.isAppearanceLightNavigationBars = !accentPalette.isDark
+                runCatching {
+                    val controller = WindowCompat.getInsetsController(win, win.decorView)
+                    controller.isAppearanceLightStatusBars = !accentPalette.isDark
+                    controller.isAppearanceLightNavigationBars = !accentPalette.isDark
+                }.onFailure { err ->
+                    Log.w(TAG, "Failed updating system bar appearance", err)
+                }
             }
         }
     }
@@ -261,18 +351,63 @@ private fun AppAuthGate(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val authManagerState by produceState<AuthenticationManager?>(initialValue = null, context) {
-        value = withContext(Dispatchers.IO) {
-            configureAppCheck(context.applicationContext, (context as? Activity)?.intent)
-            AuthenticationManager.getInstance(context.applicationContext)
+    var authRetryNonce by remember { mutableIntStateOf(0) }
+    val authManagerState by produceState<StartupInitResult<AuthenticationManager>>(
+        initialValue = StartupInitResult.Loading,
+        context,
+        authRetryNonce,
+    ) {
+        value = StartupInitResult.Loading
+        value = try {
+            val mgr = withContext(Dispatchers.IO) {
+                configureAppCheck(context.applicationContext, (context as? Activity)?.intent)
+                AuthenticationManager.getInstance(context.applicationContext)
+            }
+            StartupInitResult.Ready(mgr)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            WesalActivityLifecycleLogger.logCompositionError("auth_manager_init", t)
+            StartupInitResult.Error(t.localizedMessage ?: "تعذر تهيئة جلسة المصادقة")
         }
     }
-    val authManager = authManagerState
-    if (authManager == null) {
-        AuroraGlassBackground {
-            Box(modifier = Modifier.fillMaxSize())
+    val authManager = when (val result = authManagerState) {
+        StartupInitResult.Loading -> {
+            AuroraGlassBackground {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    WesalLottieLoadingIndicator(size = 80.dp)
+                }
+            }
+            return
         }
-        return
+        is StartupInitResult.Error -> {
+            AuroraGlassBackground {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        EmptyStatePanel(
+                            icon = Icons.Rounded.CloudOff,
+                            title = "تعذر تشغيل جلسة التطبيق",
+                            subtitle = result.message,
+                            isError = true,
+                        )
+                        WesalPrimaryButton(
+                            text = "إعادة المحاولة",
+                            onClick = { authRetryNonce++ },
+                        )
+                    }
+                }
+            }
+            return
+        }
+        is StartupInitResult.Ready -> result.value
     }
 
     val sessionState by authManager.authState.collectAsStateWithLifecycle()
@@ -288,18 +423,30 @@ private fun AppAuthGate(
 
         is AuthSessionState.SignedOut -> {
             LaunchedEffect(authManager) {
-                withContext(Dispatchers.IO) {
-                    authManager.ensurePersistenceIsolatedForUid(null)
+                try {
+                    withContext(Dispatchers.IO) {
+                        authManager.ensurePersistenceIsolatedForUid(null)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    WesalActivityLifecycleLogger.logCompositionError("signed_out_isolation", t)
                 }
             }
             if (state.isGuestMode) {
                 GuestAppShell(
                     themePreferencesRepository = themePreferencesRepository,
                     onExitGuest = {
-                        scope.launch { authManager.exitGuestMode() }
+                        scope.launch {
+                            runCatching { authManager.exitGuestMode() }
+                                .onFailure { WesalActivityLifecycleLogger.logCompositionError("exit_guest", it) }
+                        }
                     },
                     onGoogleSignInSuccess = {
-                        scope.launch { authManager.exitGuestMode() }
+                        scope.launch {
+                            runCatching { authManager.exitGuestMode() }
+                                .onFailure { WesalActivityLifecycleLogger.logCompositionError("google_signin_exit_guest", it) }
+                        }
                     },
                 )
             } else {
@@ -308,10 +455,16 @@ private fun AppAuthGate(
                     cachedSessionHint = state.cachedSessionHint,
                     authManager = authManager,
                     onAuthSuccess = {
-                        scope.launch { authManager.exitGuestMode() }
+                        scope.launch {
+                            runCatching { authManager.exitGuestMode() }
+                                .onFailure { WesalActivityLifecycleLogger.logCompositionError("auth_success_exit_guest", it) }
+                        }
                     },
                     onGuestSignIn = {
-                        scope.launch { authManager.enterGuestMode() }
+                        scope.launch {
+                            runCatching { authManager.enterGuestMode() }
+                                .onFailure { WesalActivityLifecycleLogger.logCompositionError("enter_guest", it) }
+                        }
                     },
                 )
             }
@@ -321,24 +474,81 @@ private fun AppAuthGate(
             val uid = state.account.uid
             key(uid) {
                 val databaseId = remember(context) {
-                    context.applicationContext.getString(R.string.firestore_database_id)
+                    runCatching { context.applicationContext.getString(R.string.firestore_database_id) }
+                        .getOrDefault("")
                 }
-                val firestoreAndRepo by produceState<Pair<FirebaseFirestore, AuthRepository>?>(
-                    initialValue = null,
+                var repoRetryNonce by remember(uid) { mutableIntStateOf(0) }
+                val firestoreAndRepoState by produceState<StartupInitResult<Pair<FirebaseFirestore, AuthRepository>>>(
+                    initialValue = StartupInitResult.Loading,
                     uid,
                     databaseId,
+                    repoRetryNonce,
                 ) {
-                    value = withContext(Dispatchers.IO) {
-                        authManager.ensurePersistenceIsolatedForUid(uid)
-                        val fs = FirestoreProvider.getReadyInstance(databaseId)
-                        fs to AuthRepository(fs, Firebase.auth)
+                    value = StartupInitResult.Loading
+                    value = try {
+                        val pair = withContext(Dispatchers.IO) {
+                            authManager.ensurePersistenceIsolatedForUid(uid)
+                            val fs = FirestoreProvider.getReadyInstance(databaseId)
+                            fs to AuthRepository(fs, Firebase.auth)
+                        }
+                        StartupInitResult.Ready(pair)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        WesalActivityLifecycleLogger.logCompositionError("firestore_repo_init", t)
+                        StartupInitResult.Error(t.localizedMessage ?: "تعذر الاتصال بقاعدة البيانات")
                     }
                 }
-                val firestoreDb = firestoreAndRepo?.first
-                val authRepo = firestoreAndRepo?.second
+                val readyPair = (firestoreAndRepoState as? StartupInitResult.Ready)?.value
+                val repoError = (firestoreAndRepoState as? StartupInitResult.Error)?.message
+                val firestoreDb = readyPair?.first
+                val authRepo = readyPair?.second
                 val effectiveProfile = state.effectiveProfile
 
                 when {
+                    repoError != null -> {
+                        AuroraGlassBackground {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    EmptyStatePanel(
+                                        icon = Icons.Rounded.CloudOff,
+                                        title = "تعذر تجهيز قاعدة بيانات الحساب",
+                                        subtitle = repoError,
+                                        isError = true,
+                                    )
+                                    WesalPrimaryButton(
+                                        text = "إعادة المحاولة",
+                                        onClick = { repoRetryNonce++ },
+                                    )
+                                    WesalSecondaryButton(
+                                        text = "تسجيل الخروج",
+                                        onClick = {
+                                            scope.launch {
+                                                runCatching {
+                                                    authManager.signOut(context) {
+                                                        CloudBackupScheduler.cancelAll(context.applicationContext)
+                                                        MessageOutboxScheduler.cancelAll(context.applicationContext)
+                                                        ScheduledMessageScheduler.cancelAll(context.applicationContext)
+                                                    }
+                                                }.onFailure {
+                                                    WesalActivityLifecycleLogger.logCompositionError("sign_out_repo_error", it)
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     firestoreDb == null || authRepo == null -> {
                         val tokens = WesalThemeTokens.colors
                         AuroraGlassBackground {
@@ -397,16 +607,25 @@ private fun AppAuthGate(
                                     )
                                     WesalPrimaryButton(
                                         text = "إعادة المحاولة",
-                                        onClick = { scope.launch { authManager.retryProfileLink() } },
+                                        onClick = {
+                                            scope.launch {
+                                                runCatching { authManager.retryProfileLink() }
+                                                    .onFailure { WesalActivityLifecycleLogger.logCompositionError("retry_profile_link", it) }
+                                            }
+                                        },
                                     )
                                     WesalSecondaryButton(
                                         text = "تسجيل الخروج",
                                         onClick = {
                                             scope.launch {
-                                                authManager.signOut(context) {
-                                                    CloudBackupScheduler.cancelAll(context.applicationContext)
-                                                    MessageOutboxScheduler.cancelAll(context.applicationContext)
-                                                    ScheduledMessageScheduler.cancelAll(context.applicationContext)
+                                                runCatching {
+                                                    authManager.signOut(context) {
+                                                        CloudBackupScheduler.cancelAll(context.applicationContext)
+                                                        MessageOutboxScheduler.cancelAll(context.applicationContext)
+                                                        ScheduledMessageScheduler.cancelAll(context.applicationContext)
+                                                    }
+                                                }.onFailure {
+                                                    WesalActivityLifecycleLogger.logCompositionError("sign_out_profile_error", it)
                                                 }
                                             }
                                         },

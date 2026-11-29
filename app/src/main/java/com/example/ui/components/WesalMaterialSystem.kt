@@ -17,41 +17,30 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.unit.toSize
-import io.androidpoet.mirage.MeshGradient
-import io.androidpoet.mirage.liquidMetal
-import io.androidpoet.mirage.water
+import com.example.lifecycle.WesalCrashlytics
 import com.skydoves.cloudy.Sky
-import com.skydoves.cloudy.cloudy
-import com.skydoves.cloudy.liquidGlass
-import com.skydoves.cloudy.rememberSky
-import com.skydoves.cloudy.sky
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Shared Cloudy [Sky] backdrop holder provided down through Wesal's screen hierarchy
- * so floating docks, headers, composers, and overlays refract live content beneath them.
+ * Backdrop coordinator slot exposed down through Wesal's screen hierarchy.
+ * Retained as a lightweight CompositionLocal token while avoiding unstable offscreen
+ * Cloudy RenderNode captures that can blank HWUI windows across dialogs/IME/transitions.
  */
 val LocalWesalSky = compositionLocalOf<Sky?> { null }
 
 /**
- * Tracks whether composition is currently inside a [Modifier.sky] capture subtree.
- * Applying [Modifier.cloudy] or [Modifier.liquidGlass] referencing the same [Sky] inside
- * its own capture subtree creates a cyclic RenderNode draw crash on frame 2, so blurred
- * modifiers cleanly no-op whenever [LocalWesalInsideSkySource] is true.
+ * Tracks whether composition is currently inside a background capture subtree so sibling
+ * foreground surfaces (TopBar, Dock, Cards, Dialogs) stay cleanly isolated.
  */
 val LocalWesalInsideSkySource = compositionLocalOf { false }
 
@@ -72,6 +61,7 @@ private object WesalShaderCapabilities {
                 true
             }.onFailure { err ->
                 Log.w(TAG, "AGSL RuntimeShader unavailable; falling back to Compose Canvas layers", err)
+                WesalCrashlytics.recordNonFatal("agsl_shader_probe", err)
             }.getOrDefault(false)
             agslSupported = ok
             return ok
@@ -80,9 +70,7 @@ private object WesalShaderCapabilities {
 }
 
 /**
- * Returns true when running inside JVM Robolectric or Android Studio Compose Preview,
- * where native JNI engines (Filament/SceneView, librive-android.so) or AGSL shaders
- * are unavailable or unsupported.
+ * Returns true when running inside JVM Robolectric or Android Studio Compose Preview.
  */
 fun isWesalRobolectricRuntime(): Boolean {
     return Build.FINGERPRINT.equals("robolectric", ignoreCase = true) ||
@@ -91,9 +79,7 @@ fun isWesalRobolectricRuntime(): Boolean {
 }
 
 /**
- * Returns true when running inside an Android Emulator (goldfish/ranchu/EGL_emulation),
- * where third-party EGL/Filament/OpenGL PLS drivers may fail on unsupported attributes
- * such as `EGL_PROTECTED_CONTENT_EXT (0x32C0)`.
+ * Returns true when running inside an Android Emulator.
  */
 fun isWesalEmulatorDevice(): Boolean {
     return Build.FINGERPRINT.startsWith("generic", ignoreCase = true) ||
@@ -121,25 +107,23 @@ fun isWesalNativeGpuSafe(): Boolean {
 }
 
 /**
- * Provides a root Cloudy [Sky] backdrop for sibling overlay surfaces (docks, headers, dialogs).
+ * Provides a root backdrop coordination scope without attaching live Cloudy offscreen RenderNode
+ * captures that cause HWUI blanking on window/lifecycle/IME changes.
  */
 @Composable
 fun WesalSkyProvider(
     modifier: Modifier = Modifier,
     content: @Composable (Sky?) -> Unit,
 ) {
-    val nativeSafe = isWesalNativeGpuSafe()
-    val skyState = if (nativeSafe) rememberSky() else null
-    CompositionLocalProvider(LocalWesalSky provides skyState) {
+    CompositionLocalProvider(LocalWesalSky provides null) {
         Box(modifier = modifier) {
-            content(skyState)
+            content(null)
         }
     }
 }
 
 /**
- * Safe container that marks its subtree as the single background source captured by [LocalWesalSky]
- * and prevents descendant blurred overlays from creating a cyclic RenderNode dependency.
+ * Marks a background subtree so foreground overlays remain architecturally isolated.
  */
 @Composable
 fun WesalSkySourceContainer(
@@ -148,125 +132,56 @@ fun WesalSkySourceContainer(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val alreadyInside = LocalWesalInsideSkySource.current
-    val captureModifier = if (enabled && !alreadyInside) {
-        modifier.wesalSkySource(enabled = true)
-    } else {
-        modifier
-    }
     CompositionLocalProvider(LocalWesalInsideSkySource provides (alreadyInside || enabled)) {
-        Box(modifier = captureModifier, content = content)
+        Box(modifier = modifier, content = content)
     }
 }
 
-/**
- * Marks a container (background or scrollable list) as the live source captured by [LocalWesalSky].
- * Prefer [WesalSkySourceContainer] so descendant overlays never attempt cyclic backdrop reads.
- */
 @Composable
-fun Modifier.wesalSkySource(enabled: Boolean = true): Modifier {
-    val skyState = LocalWesalSky.current
-    val nativeSafe = isWesalNativeGpuSafe()
-    val alreadyInside = LocalWesalInsideSkySource.current
-    return if (enabled && nativeSafe && skyState != null && !alreadyInside) {
-        this.sky(skyState)
-    } else {
-        this
-    }
-}
+fun Modifier.wesalSkySource(enabled: Boolean = true): Modifier = this
 
-/**
- * Applies genuine GPU backdrop blur via Cloudy (`Modifier.cloudy`) against the nearest [LocalWesalSky].
- * Safely skips if called inside the same [Sky] source subtree to avoid cyclic RenderNode recording.
- */
 @Composable
 fun Modifier.wesalBackdropBlur(
     radius: Int = 18,
     enabled: Boolean = true,
-): Modifier {
-    val skyState = LocalWesalSky.current
-    val nativeSafe = isWesalNativeGpuSafe()
-    val insideSkySource = LocalWesalInsideSkySource.current
-    return if (enabled && nativeSafe && skyState != null && !insideSkySource) {
-        this.cloudy(sky = skyState, radius = radius)
-    } else {
-        this
-    }
-}
+): Modifier = this
 
-/**
- * Applies Cloudy Liquid Glass refraction (`Modifier.liquidGlass`) plus backdrop blur on API 33+,
- * falling back cleanly to [wesalBackdropBlur] on API < 33 and safely skipping if inside a [Sky] source.
- */
 @Composable
 fun Modifier.wesalLiquidGlassLens(
     blurRadius: Int = 18,
     enabled: Boolean = true,
-): Modifier {
-    val skyState = LocalWesalSky.current
-    val nativeSafe = isWesalNativeGpuSafe()
-    val insideSkySource = LocalWesalInsideSkySource.current
-    if (!enabled || !nativeSafe || skyState == null || insideSkySource) return this
-
-    val agslSafe = remember { WesalShaderCapabilities.canUseAgslShaders() }
-    var lensCenter by remember { mutableStateOf(Offset.Zero) }
-    var lensSize by remember { mutableStateOf(Size.Zero) }
-
-    val positioned = if (agslSafe) {
-        this.onGloballyPositioned { coords ->
-            val size = coords.size.toSize()
-            if (size.width > 1f && size.height > 1f) {
-                val localCenter = Offset(size.width * 0.5f, size.height * 0.5f)
-                if (lensSize != size || lensCenter != localCenter) {
-                    lensSize = size
-                    lensCenter = localCenter
-                }
-            }
-        }
-    } else {
-        this
-    }
-
-    val withGlass = if (agslSafe && lensSize.width > 1f && lensSize.height > 1f) {
-        positioned.liquidGlass(
-            lensCenter = lensCenter,
-            lensSize = lensSize,
-        )
-    } else {
-        positioned
-    }
-
-    return withGlass.cloudy(sky = skyState, radius = blurRadius)
-}
+): Modifier = this
 
 /**
- * Applies Mirage AGSL procedural liquid-metal specular sheen on Android 13+ (API 33+).
+ * Lightweight specular rim sheen modifier replacing heavy per-item AGSL liquidMetal shader passes
+ * that can drop frames or fail inside secondary Dialog windows.
  */
 @Composable
 fun Modifier.wesalMirageLiquidMetal(enabled: Boolean = true): Modifier {
-    val nativeSafe = isWesalNativeGpuSafe()
-    return if (enabled && nativeSafe && WesalShaderCapabilities.canUseAgslShaders()) {
-        this.liquidMetal()
-    } else {
-        this
+    if (!enabled) return this
+    return this.drawWithCache {
+        val sheen = Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.22f),
+                Color.Transparent,
+                Color.White.copy(alpha = 0.12f),
+            ),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height),
+        )
+        onDrawWithContent {
+            drawContent()
+            drawRect(sheen)
+        }
     }
 }
 
-/**
- * Applies Mirage AGSL water ripple shader accent on Android 13+ (API 33+).
- */
 @Composable
-fun Modifier.wesalMirageWaterRipple(enabled: Boolean = true): Modifier {
-    val nativeSafe = isWesalNativeGpuSafe()
-    return if (enabled && nativeSafe && WesalShaderCapabilities.canUseAgslShaders()) {
-        this.water()
-    } else {
-        this
-    }
-}
+fun Modifier.wesalMirageWaterRipple(enabled: Boolean = true): Modifier = this
 
 /**
- * Ambient shader aurora layer powered by Mirage [MeshGradient] on Android 13+ (API 33+),
- * with an animated multi-lobe Compose radial mesh fallback for API 24–32, unsupported drivers, and Robolectric.
+ * Smooth ambient aurora layer rendered with GPU-cached radial gradients and transform-only drift
+ * so frame allocations remain zero during 60/120 FPS animation.
  */
 @Composable
 fun WesalMirageAuroraLayer(
@@ -276,31 +191,13 @@ fun WesalMirageAuroraLayer(
     modifier: Modifier = Modifier,
     intensity: Float = 0.34f,
 ) {
-    val nativeSafe = isWesalNativeGpuSafe()
-    if (nativeSafe && WesalShaderCapabilities.canUseAgslShaders()) {
-        Box(modifier = modifier.fillMaxSize()) {
-            MeshGradient(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(intensity.coerceIn(0.12f, 0.55f)),
-            )
-            AuroraLobeOverlay(
-                primaryGlow = primaryGlow,
-                secondaryGlow = secondaryGlow,
-                tertiaryGlow = tertiaryGlow,
-                alphaScale = 0.65f,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    } else {
-        AuroraLobeOverlay(
-            primaryGlow = primaryGlow,
-            secondaryGlow = secondaryGlow,
-            tertiaryGlow = tertiaryGlow,
-            alphaScale = 1.0f,
-            modifier = modifier.fillMaxSize(),
-        )
-    }
+    AuroraLobeOverlay(
+        primaryGlow = primaryGlow,
+        secondaryGlow = secondaryGlow,
+        tertiaryGlow = tertiaryGlow,
+        alphaScale = (intensity * 2.2f).coerceIn(0.45f, 1.0f),
+        modifier = modifier.fillMaxSize(),
+    )
 }
 
 @Composable
@@ -322,39 +219,48 @@ private fun AuroraLobeOverlay(
         label = "aurora_phase",
     )
 
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val c1 = Offset(w * (0.22f + 0.08f * cos(phase)), h * (0.14f + 0.06f * sin(phase)))
-        val c2 = Offset(w * (0.82f + 0.07f * sin(phase * 0.8f)), h * (0.34f + 0.07f * cos(phase)))
-        val c3 = Offset(w * (0.48f + 0.09f * cos(phase * 1.2f)), h * (0.86f + 0.05f * sin(phase)))
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(primaryGlow.copy(alpha = (primaryGlow.alpha * alphaScale).coerceIn(0f, 1f)), Color.Transparent),
-                center = c1,
-                radius = w * 0.82f,
-            ),
-            radius = w * 0.82f,
-            center = c1,
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(secondaryGlow.copy(alpha = (secondaryGlow.alpha * alphaScale).coerceIn(0f, 1f)), Color.Transparent),
-                center = c2,
-                radius = w * 0.72f,
-            ),
-            radius = w * 0.72f,
-            center = c2,
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(tertiaryGlow.copy(alpha = (tertiaryGlow.alpha * alphaScale).coerceIn(0f, 1f)), Color.Transparent),
-                center = c3,
-                radius = w * 0.78f,
-            ),
-            radius = w * 0.78f,
-            center = c3,
-        )
+    val pColor = remember(primaryGlow, alphaScale) {
+        primaryGlow.copy(alpha = (primaryGlow.alpha * alphaScale).coerceIn(0f, 1f))
     }
+    val sColor = remember(secondaryGlow, alphaScale) {
+        secondaryGlow.copy(alpha = (secondaryGlow.alpha * alphaScale).coerceIn(0f, 1f))
+    }
+    val tColor = remember(tertiaryGlow, alphaScale) {
+        tertiaryGlow.copy(alpha = (tertiaryGlow.alpha * alphaScale).coerceIn(0f, 1f))
+    }
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                translationX = 14f * cos(phase)
+                translationY = 10f * sin(phase)
+            }
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val c1 = Offset(w * 0.24f, h * 0.16f)
+                val c2 = Offset(w * 0.80f, h * 0.36f)
+                val c3 = Offset(w * 0.48f, h * 0.84f)
+                val b1 = Brush.radialGradient(
+                    colors = listOf(pColor, Color.Transparent),
+                    center = c1,
+                    radius = (w * 0.82f).coerceAtLeast(1f),
+                )
+                val b2 = Brush.radialGradient(
+                    colors = listOf(sColor, Color.Transparent),
+                    center = c2,
+                    radius = (w * 0.72f).coerceAtLeast(1f),
+                )
+                val b3 = Brush.radialGradient(
+                    colors = listOf(tColor, Color.Transparent),
+                    center = c3,
+                    radius = (w * 0.78f).coerceAtLeast(1f),
+                )
+                onDrawBehind {
+                    drawCircle(brush = b1, radius = w * 0.82f, center = c1)
+                    drawCircle(brush = b2, radius = w * 0.72f, center = c2)
+                    drawCircle(brush = b3, radius = w * 0.78f, center = c3)
+                }
+            },
+    )
 }
