@@ -95,8 +95,7 @@ fun AppearanceSettingsCard(
                         color = tokens.inkSecondary,
                     )
                 }
-                WesalCrystalScene3D(
-                    interactiveOrbit = true,
+                WesalBrandLogoBadge(
                     modifier = Modifier.size(44.dp),
                 )
             }

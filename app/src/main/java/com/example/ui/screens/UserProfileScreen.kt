@@ -100,7 +100,7 @@ import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.FullscreenAvatarViewerDialog
 import com.example.ui.components.WesalAvatar
-import com.example.ui.components.WesalCrystalScene3D
+import com.example.ui.components.WesalBrandLogoBadge
 import com.example.ui.components.WesalProfileBadgeIcon
 import com.example.ui.components.WesalRiveConnectivityIndicator
 import com.example.ui.components.WesalSkyProvider
@@ -611,8 +611,7 @@ fun UserProfileContent(
                                             }
                                         }
                                     }
-                                    WesalCrystalScene3D(
-                                        interactiveOrbit = true,
+                                    WesalBrandLogoBadge(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
                                             .padding(12.dp)

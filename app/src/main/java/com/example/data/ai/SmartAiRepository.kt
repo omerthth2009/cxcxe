@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.data.model.Message
 import com.example.data.model.MessageType
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.content
@@ -21,9 +22,18 @@ data class SmartThreadToolsResult(
     val keyPoints: List<String> = emptyList(),
     val topics: List<String> = emptyList(),
     val smartReplies: List<String> = emptyList(),
+    val isPlaceholder: Boolean = false,
 )
 
-class SmartAiRepository {
+interface AiRepository {
+    suspend fun translateMessage(text: String, targetLanguageAr: String): String
+    suspend fun summarizeSingleMessage(text: String): SmartThreadToolsResult
+    suspend fun transcribeAudioNote(base64Audio: String): String
+    suspend fun transcribeAudioBytes(bytes: ByteArray, mimeType: String = "audio/mp4"): String
+    suspend fun analyzeThread(messages: List<Message>, currentUserId: String): SmartThreadToolsResult
+}
+
+class FirebaseAiRepository : AiRepository {
     private val textModel by lazy {
         Firebase.ai.generativeModel("gemini-3.8-flash")
     }
@@ -56,7 +66,7 @@ class SmartAiRepository {
         )
     }
 
-    suspend fun translateMessage(text: String, targetLanguageAr: String): String {
+    override suspend fun translateMessage(text: String, targetLanguageAr: String): String {
         val clean = text.trim()
         require(clean.isNotEmpty()) { "النص فارغ ولا يمكن ترجمته." }
         val prompt = """
@@ -86,7 +96,7 @@ class SmartAiRepository {
         }
     }
 
-    suspend fun summarizeSingleMessage(text: String): SmartThreadToolsResult {
+    override suspend fun summarizeSingleMessage(text: String): SmartThreadToolsResult {
         val clean = text.trim()
         require(clean.isNotEmpty()) { "النص فارغ ولا يمكن تلخيصه." }
         val prompt = """
@@ -98,7 +108,7 @@ class SmartAiRepository {
         return executeStructuredAnalysis(prompt, "تعذر تلخيص الرسالة.")
     }
 
-    suspend fun transcribeAudioNote(base64Audio: String): String {
+    override suspend fun transcribeAudioNote(base64Audio: String): String {
         val clean = base64Audio.trim()
         require(clean.isNotEmpty()) { "الملف الصوتي فارغ." }
         val bytes = runCatching { Base64.decode(clean, Base64.DEFAULT) }.getOrElse {
@@ -107,7 +117,7 @@ class SmartAiRepository {
         return transcribeAudioBytes(bytes, "audio/mp4")
     }
 
-    suspend fun transcribeAudioBytes(bytes: ByteArray, mimeType: String = "audio/mp4"): String {
+    override suspend fun transcribeAudioBytes(bytes: ByteArray, mimeType: String): String {
         if (bytes.isEmpty() || bytes.size > 18 * 1024 * 1024) {
             throw IllegalArgumentException("حجم الصوت غير مدعوم للتفريغ المباشر.")
         }
@@ -136,7 +146,7 @@ class SmartAiRepository {
         }
     }
 
-    suspend fun analyzeThread(messages: List<Message>, currentUserId: String): SmartThreadToolsResult {
+    override suspend fun analyzeThread(messages: List<Message>, currentUserId: String): SmartThreadToolsResult {
         val transcriptLines = messages
             .filter { !it.deleted && it.resolvedType() != MessageType.SYSTEM }
             .takeLast(40)
@@ -186,7 +196,7 @@ class SmartAiRepository {
             if (rawJson.isBlank()) {
                 throw IllegalStateException("أعاد المساعد الذكي استجابة فارغة.")
             }
-            val parsed = parseThreadToolsJson(rawJson)
+            val parsed = SmartAiRepository.parseThreadToolsJson(rawJson)
             if (parsed.summary.isBlank() && parsed.keyPoints.isEmpty() && parsed.smartReplies.isEmpty()) {
                 throw IllegalStateException("تعذر استخلاص الملخص أو الردود المقترحة.")
             }
@@ -201,8 +211,61 @@ class SmartAiRepository {
             throw IllegalStateException(e.localizedMessage ?: fallbackError, e)
         }
     }
+}
+
+class PlaceholderAiRepository : AiRepository {
+    override suspend fun translateMessage(text: String, targetLanguageAr: String): String {
+        val clean = text.trim()
+        require(clean.isNotEmpty()) { "النص فارغ ولا يمكن ترجمته." }
+        return "[نموذج تجريبي — تتطلب الترجمة الذكية عبر Gemini تفعيل Firebase AI Logic]\n($targetLanguageAr): ${clean.take(120)}"
+    }
+
+    override suspend fun summarizeSingleMessage(text: String): SmartThreadToolsResult {
+        val clean = text.trim()
+        require(clean.isNotEmpty()) { "النص فارغ ولا يمكن تلخيصه." }
+        return SmartThreadToolsResult(
+            summary = "ملخص تجريبي: ${clean.take(140)}${if (clean.length > 140) "…" else ""}",
+            keyPoints = listOf("يتطلب التحليل الذكي الفعلي عبر Gemini تفعيل Firebase."),
+            topics = listOf("معاينة محلية"),
+            smartReplies = listOf("تم الاستلام، شكراً لك", "سأراجع التفاصيل قريباً", "مفهوم، بالتوفيق!"),
+            isPlaceholder = true,
+        )
+    }
+
+    override suspend fun transcribeAudioNote(base64Audio: String): String {
+        require(base64Audio.isNotBlank()) { "الملف الصوتي فارغ." }
+        return "[نص تجريبي] يتطلب تفريغ الرسائل الصوتية عبر Gemini تفعيل Firebase."
+    }
+
+    override suspend fun transcribeAudioBytes(bytes: ByteArray, mimeType: String): String {
+        if (bytes.isEmpty()) throw IllegalArgumentException("حجم الصوت غير مدعوم للتفريغ المباشر.")
+        return "[نص تجريبي] يتطلب تفريغ الرسائل الصوتية عبر Gemini تفعيل Firebase."
+    }
+
+    override suspend fun analyzeThread(messages: List<Message>, currentUserId: String): SmartThreadToolsResult {
+        return SmartThreadToolsResult(
+            summary = "ملخص تجريبي للمحادثة (${messages.size} رسالة). فعّل Firebase لتشغيل التحليل عبر Gemini.",
+            keyPoints = listOf("الاستجابة الحالية تجريبية لأن Firebase غير مُفعّل في هذه النسخة."),
+            topics = listOf("معاينة تجريبية"),
+            smartReplies = listOf("شكراً لك!", "حسناً، سأتابع معك", "ممتاز، نواصل لاحقاً"),
+            isPlaceholder = true,
+        )
+    }
+}
+
+class SmartAiRepository(
+    private val delegate: AiRepository = if (isFirebaseAiAvailable()) {
+        FirebaseAiRepository()
+    } else {
+        PlaceholderAiRepository()
+    },
+) : AiRepository by delegate {
 
     companion object {
+        fun isFirebaseAiAvailable(): Boolean {
+            return runCatching { FirebaseApp.getInstance() }.isSuccess
+        }
+
         fun parseThreadToolsJson(rawJson: String): SmartThreadToolsResult {
             val cleaned = rawJson.trim()
                 .removePrefix("```json")

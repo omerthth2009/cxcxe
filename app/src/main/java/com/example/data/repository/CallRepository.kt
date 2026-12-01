@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
-class CallRepository(
+open class CallRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
 ) {
@@ -34,7 +34,7 @@ class CallRepository(
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
 
-    fun observeCalls(uid: String): Flow<List<CallRecord>> {
+    open fun observeCalls(uid: String): Flow<List<CallRecord>> {
         if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
         return db.collection("calls")
             .whereArrayContains("participantIds", uid)

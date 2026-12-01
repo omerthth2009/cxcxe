@@ -6,7 +6,6 @@ import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
-import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 
 private const val TAG = "AppCheckInit"
@@ -29,6 +28,11 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             if (FirebaseApp.getApps(appContext).isEmpty()) {
                 FirebaseApp.initializeApp(appContext)
             }
+            if (FirebaseApp.getApps(appContext).isEmpty()) {
+                appCheckConfigured = true
+                Log.i(TAG, "Skipping Firebase App Check setup because FirebaseApp is not configured.")
+                return
+            }
 
             if (BuildConfig.DEBUG) {
                 val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
@@ -45,12 +49,11 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     Log.d(TAG, "App Check debug secret configured successfully.")
                 }
 
-                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                    DebugAppCheckProviderFactory.getInstance()
-                )
-                appCheckConfigured = true
-                Log.d(TAG, "DebugAppCheckProviderFactory installed.")
-                } else {
+                if (installDebugAppCheckProvider()) {
+                    appCheckConfigured = true
+                    Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+                }
+            } else {
                 val resId = appContext.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", appContext.packageName)
                 if (resId != 0) {
                     val siteKey = appContext.getString(resId)

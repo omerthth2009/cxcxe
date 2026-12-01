@@ -4,6 +4,7 @@ import android.util.Log
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.repository.AuthRepository
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -20,7 +21,7 @@ class WesalMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        if (token.isBlank()) return
+        if (token.isBlank() || FirebaseApp.getApps(applicationContext).isEmpty()) return
         val uid = Firebase.auth.currentUser?.uid ?: return
         serviceScope.launch {
             runCatching {
@@ -42,6 +43,7 @@ class WesalMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
+        if (FirebaseApp.getApps(applicationContext).isEmpty()) return
         val activeUid = Firebase.auth.currentUser?.uid
         if (activeUid.isNullOrBlank()) return
         val data = message.data

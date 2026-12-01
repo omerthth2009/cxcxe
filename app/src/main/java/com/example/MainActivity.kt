@@ -254,47 +254,19 @@ fun WesalRootApp(
     val themePreferencesRepository = remember(context) {
         ThemePreferencesRepository(context.applicationContext)
     }
-    val safeWallpaperFlow = remember(themePreferencesRepository) {
-        themePreferencesRepository.wallpaperPresetFlow.catch { err ->
-            Log.e(TAG, "Failed reading wallpaperPresetFlow", err)
-            WesalActivityLifecycleLogger.logCompositionError("prefs_wallpaper", err)
-            emit(WallpaperPreset.OBSIDIAN_EMERALD)
+    val defaultAppearance = remember { com.example.data.preferences.ThemeAppearancePrefs() }
+    val safeAppearanceFlow = remember(themePreferencesRepository) {
+        themePreferencesRepository.themeAppearanceFlow.catch { err ->
+            Log.e(TAG, "Failed reading themeAppearanceFlow", err)
+            WesalActivityLifecycleLogger.logCompositionError("prefs_theme_appearance", err)
+            emit(defaultAppearance)
         }
     }
-    val safeAccentFlow = remember(themePreferencesRepository) {
-        themePreferencesRepository.accentPaletteFlow.catch { err ->
-            Log.e(TAG, "Failed reading accentPaletteFlow", err)
-            WesalActivityLifecycleLogger.logCompositionError("prefs_accent", err)
-            emit(AppAccentPalette.SOFT_DARK_GLASS)
-        }
-    }
-    val safeBubbleFlow = remember(themePreferencesRepository) {
-        themePreferencesRepository.bubbleStyleFlow.catch { err ->
-            Log.e(TAG, "Failed reading bubbleStyleFlow", err)
-            WesalActivityLifecycleLogger.logCompositionError("prefs_bubble", err)
-            emit(BubbleStylePreset.GLASS_PILL)
-        }
-    }
-    val safeFontScaleFlow = remember(themePreferencesRepository) {
-        themePreferencesRepository.fontScaleFlow.catch { err ->
-            Log.e(TAG, "Failed reading fontScaleFlow", err)
-            WesalActivityLifecycleLogger.logCompositionError("prefs_font_scale", err)
-            emit(1f)
-        }
-    }
-
-    val wallpaperPreset by safeWallpaperFlow.collectAsStateWithLifecycle(
-        initialValue = WallpaperPreset.OBSIDIAN_EMERALD
-    )
-    val accentPalette by safeAccentFlow.collectAsStateWithLifecycle(
-        initialValue = AppAccentPalette.SOFT_DARK_GLASS
-    )
-    val bubbleStyle by safeBubbleFlow.collectAsStateWithLifecycle(
-        initialValue = BubbleStylePreset.GLASS_PILL
-    )
-    val fontScale by safeFontScaleFlow.collectAsStateWithLifecycle(
-        initialValue = 1f
-    )
+    val appearance by safeAppearanceFlow.collectAsStateWithLifecycle(initialValue = defaultAppearance)
+    val wallpaperPreset = appearance.wallpaperPreset
+    val accentPalette = appearance.accentPalette
+    val bubbleStyle = appearance.bubbleStyle
+    val fontScale = appearance.fontScale
 
     val activity = context as? ComponentActivity
     var lastAppliedDark by remember { mutableStateOf(true) }

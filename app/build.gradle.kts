@@ -72,10 +72,24 @@ android {
     }
   }
 
+  val requestedTasks = gradle.startParameter.taskNames.joinToString(" ").lowercase()
+  val enableReleaseApkSplits =
+    requestedTasks.contains("release") && !requestedTasks.contains("bundle")
+  if (enableReleaseApkSplits) {
+    splits {
+      abi {
+        isEnable = true
+        reset()
+        include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+        isUniversalApk = true
+      }
+    }
+  }
+
   buildTypes {
     release {
-      isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -112,7 +126,13 @@ secrets {
   ignoreList.add("SUPABASE_ANON_KEY")
 }
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.ERROR }
+googleServices {
+  missingGoogleServicesStrategy = if (file("google-services.json").exists()) {
+    MissingGoogleServicesStrategy.ERROR
+  } else {
+    MissingGoogleServicesStrategy.WARN
+  }
+}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
@@ -142,11 +162,11 @@ dependencies {
   // implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   implementation(libs.lottie.compose)
-  implementation(libs.cloudy)
-  implementation(libs.rive.android)
-  implementation(libs.androidx.startup.runtime)
-  implementation(libs.sceneview)
-  implementation(libs.mirage)
+  // implementation(libs.cloudy)
+  // implementation(libs.rive.android)
+  // implementation(libs.androidx.startup.runtime)
+  // implementation(libs.sceneview)
+  // implementation(libs.mirage)
   // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)
@@ -158,7 +178,7 @@ dependencies {
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.firebase.appcheck.debug)
+  debugImplementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.stream.webrtc.android)
@@ -167,7 +187,7 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.ui)
   implementation(libs.androidx.media3.common)
-  implementation(libs.logging.interceptor)
+  // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.play.services.location)

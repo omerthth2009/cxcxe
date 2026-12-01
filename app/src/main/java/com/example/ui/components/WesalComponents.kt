@@ -1071,37 +1071,61 @@ fun GlassSkeletonList(
     }
 }
 
+private object WesalDateFormatters {
+    private val arabicLocale = Locale("ar")
+    private val timeShortTl = ThreadLocal.withInitial { SimpleDateFormat("hh:mm a", arabicLocale) }
+    private val dayMonthTl = ThreadLocal.withInitial { SimpleDateFormat("dd/MM", arabicLocale) }
+    private val dateMonthTl = ThreadLocal.withInitial { SimpleDateFormat("d MMMM", arabicLocale) }
+    private val dateMonthYearTl = ThreadLocal.withInitial { SimpleDateFormat("d MMMM yyyy", arabicLocale) }
+    private val calNowTl = ThreadLocal.withInitial { Calendar.getInstance() }
+    private val calMsgTl = ThreadLocal.withInitial { Calendar.getInstance() }
+
+    fun formatTimeShort(date: java.util.Date): String =
+        timeShortTl.get()?.format(date) ?: ""
+
+    fun formatDayMonth(date: java.util.Date): String =
+        dayMonthTl.get()?.format(date) ?: ""
+
+    fun formatDateMonth(date: java.util.Date): String =
+        dateMonthTl.get()?.format(date) ?: ""
+
+    fun formatDateMonthYear(date: java.util.Date): String =
+        dateMonthYearTl.get()?.format(date) ?: ""
+
+    fun isSameDay(date: java.util.Date): Pair<Boolean, Int> {
+        val calNow = calNowTl.get() ?: Calendar.getInstance()
+        val calMsg = calMsgTl.get() ?: Calendar.getInstance()
+        calNow.timeInMillis = System.currentTimeMillis()
+        calMsg.time = date
+        val sameYear = calNow.get(Calendar.YEAR) == calMsg.get(Calendar.YEAR)
+        val dayDiff = calNow.get(Calendar.DAY_OF_YEAR) - calMsg.get(Calendar.DAY_OF_YEAR)
+        return sameYear to dayDiff
+    }
+}
+
 fun formatTimeShort(timestamp: Timestamp?): String {
     val date = timestamp?.toDate() ?: return ""
-    val fmt = SimpleDateFormat("hh:mm a", Locale("ar"))
-    return fmt.format(date)
+    return WesalDateFormatters.formatTimeShort(date)
 }
 
 fun formatChatListTime(timestamp: Timestamp?): String {
     val date = timestamp?.toDate() ?: return ""
-    val calNow = Calendar.getInstance()
-    val calMsg = Calendar.getInstance().apply { time = date }
-    return if (
-        calNow.get(Calendar.YEAR) == calMsg.get(Calendar.YEAR) &&
-        calNow.get(Calendar.DAY_OF_YEAR) == calMsg.get(Calendar.DAY_OF_YEAR)
-    ) {
-        SimpleDateFormat("hh:mm a", Locale("ar")).format(date)
+    val (sameYear, dayDiff) = WesalDateFormatters.isSameDay(date)
+    return if (sameYear && dayDiff == 0) {
+        WesalDateFormatters.formatTimeShort(date)
     } else {
-        SimpleDateFormat("dd/MM", Locale("ar")).format(date)
+        WesalDateFormatters.formatDayMonth(date)
     }
 }
 
 fun formatDateSeparator(timestamp: Timestamp?): String {
     val date = timestamp?.toDate() ?: return "اليوم"
-    val calNow = Calendar.getInstance()
-    val calMsg = Calendar.getInstance().apply { time = date }
-    val sameYear = calNow.get(Calendar.YEAR) == calMsg.get(Calendar.YEAR)
-    val dayDiff = calNow.get(Calendar.DAY_OF_YEAR) - calMsg.get(Calendar.DAY_OF_YEAR)
+    val (sameYear, dayDiff) = WesalDateFormatters.isSameDay(date)
     return when {
         sameYear && dayDiff == 0 -> "اليوم"
         sameYear && dayDiff == 1 -> "أمس"
-        sameYear -> SimpleDateFormat("d MMMM", Locale("ar")).format(date)
-        else -> SimpleDateFormat("d MMMM yyyy", Locale("ar")).format(date)
+        sameYear -> WesalDateFormatters.formatDateMonth(date)
+        else -> WesalDateFormatters.formatDateMonthYear(date)
     }
 }
 
@@ -1112,8 +1136,8 @@ fun formatLastSeen(online: Boolean, lastSeenAt: Timestamp?): String {
     return when {
         diffMinutes < 2L -> "آخر ظهور قبل لحظات"
         diffMinutes < 60L -> "آخر ظهور منذ $diffMinutes د"
-        diffMinutes < 1440L -> "آخر ظهور الساعة ${SimpleDateFormat("hh:mm a", Locale("ar")).format(date)}"
-        else -> "آخر ظهور ${SimpleDateFormat("dd/MM", Locale("ar")).format(date)}"
+        diffMinutes < 1440L -> "آخر ظهور الساعة ${WesalDateFormatters.formatTimeShort(date)}"
+        else -> "آخر ظهور ${WesalDateFormatters.formatDayMonth(date)}"
     }
 }
 

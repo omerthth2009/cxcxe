@@ -70,7 +70,7 @@ data class MessagePage(
     val hasMore: Boolean,
 )
 
-class ChatRepository(
+open class ChatRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
     private val storageRepository: SupabaseStorageRepository = SupabaseStorageRepository.getInstance(),
@@ -266,7 +266,7 @@ class ChatRepository(
         return findUserByUsername(trimmed)
     }
 
-    fun observeUserChats(uid: String): Flow<List<Chat>> {
+    open fun observeUserChats(uid: String): Flow<List<Chat>> {
         if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
         return db.collection("chats")
             .whereArrayContains("participantIds", uid)

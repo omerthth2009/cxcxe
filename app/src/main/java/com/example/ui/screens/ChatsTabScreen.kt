@@ -990,9 +990,13 @@ private fun GlassChatRowCard(
     onLongClick: () -> Unit,
 ) {
     val tokens = WesalThemeTokens.colors
-    val title = chat.displayTitle(currentUserId, directoryMap)
-    val unread = chat.unreadCountFor(currentUserId)
-    val chatType = chat.resolvedType()
+    val title = remember(chat, currentUserId, directoryMap) {
+        chat.displayTitle(currentUserId, directoryMap)
+    }
+    val unread = remember(chat.unreadCounts, currentUserId) {
+        chat.unreadCountFor(currentUserId)
+    }
+    val chatType = remember(chat.type) { chat.resolvedType() }
     val isGroup = chatType == ChatType.GROUP
     val isChannel = chatType == ChatType.CHANNEL
     val isSentByMe = chat.lastMessageSenderId == currentUserId
@@ -1007,27 +1011,32 @@ private fun GlassChatRowCard(
             typingTick = System.currentTimeMillis()
         }
     }
-    val peerDir = if (chatType == ChatType.DIRECT && !isSavedMessages) {
-        chat.peerId(currentUserId)?.let { directoryMap[it] }
-    } else null
+    val peerDir = remember(chat, currentUserId, directoryMap, chatType, isSavedMessages) {
+        if (chatType == ChatType.DIRECT && !isSavedMessages) {
+            chat.peerId(currentUserId)?.let { directoryMap[it] }
+        } else null
+    }
     val peerPresence = peerDir?.visiblePresenceStatus()
 
     val rowInteraction = remember(chat.id) { MutableInteractionSource() }
-    val rowBackground = when {
-        isPinned -> Brush.horizontalGradient(
-            colors = listOf(tokens.accentSoft.copy(alpha = 0.42f), Color.Transparent)
-        )
-        unread > 0 -> Brush.horizontalGradient(
-            colors = listOf(tokens.accentSoft.copy(alpha = 0.22f), Color.Transparent)
-        )
-        else -> Brush.horizontalGradient(colors = listOf(Color.Transparent, Color.Transparent))
+    val hasUnread = unread > 0
+    val rowBackground = remember(isPinned, hasUnread, tokens.accentSoft) {
+        when {
+            isPinned -> Brush.horizontalGradient(
+                colors = listOf(tokens.accentSoft.copy(alpha = 0.42f), Color.Transparent)
+            )
+            hasUnread -> Brush.horizontalGradient(
+                colors = listOf(tokens.accentSoft.copy(alpha = 0.22f), Color.Transparent)
+            )
+            else -> null
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .wesalPressScale(rowInteraction, pressedScale = WesalMotion.PressScaleSubtle)
-            .background(rowBackground)
+            .let { mod -> if (rowBackground != null) mod.background(rowBackground) else mod }
             .combinedClickable(
                 interactionSource = rowInteraction,
                 indication = LocalIndication.current,

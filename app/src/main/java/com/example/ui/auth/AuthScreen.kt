@@ -66,7 +66,7 @@ import com.example.data.auth.AuthenticationManager
 import com.example.data.auth.GoogleSignInOutcome
 import com.example.data.model.CachedAuthSession
 import com.example.ui.components.AuroraGlassBackground
-import com.example.ui.components.WesalCrystalScene3D
+import com.example.ui.components.WesalBrandLogoBadge
 import com.example.ui.components.WesalListDivider
 import com.example.ui.components.WesalLottieLoadingIndicator
 import com.example.ui.components.WesalLottieSuccessBadge
@@ -95,7 +95,8 @@ private const val AUTH_TAG = "Auth"
 
 private fun getDefaultWebClientId(context: Context): String? {
     return try {
-        context.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
+        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+        if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } else null
     } catch (_: Exception) {
         null
     }
@@ -277,20 +278,12 @@ fun AuthScreen(
                                 ambientColor = tokens.shadowAmbient,
                                 spotColor = tokens.shadowAmbient,
                             )
-                            .clip(CircleShape)
-                            .background(tokens.surfaceGrouped)
-                            .border(
-                                WesalDimens.HairlineFocusedWidth,
-                                Brush.verticalGradient(
-                                    listOf(tokens.rimHighlight, tokens.borderHairline)
-                                ),
-                                CircleShape,
-                            ),
+                            .clip(CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        WesalCrystalScene3D(
-                            interactiveOrbit = true,
-                            modifier = Modifier.size((heroCrestSize - 8.dp).coerceAtLeast(64.dp)),
+                        WesalBrandLogoBadge(
+                            contentDescription = stringResource(id = R.string.app_name),
+                            modifier = Modifier.size(heroCrestSize),
                         )
                     }
 
@@ -475,10 +468,18 @@ fun AuthScreen(
                             }
                         }
 
+                        val hasFirebaseAuthConfig = remember(context) { getDefaultWebClientId(context) != null }
+
                         WesalStatusBanner(
                             visible = errorMessage != null,
                             message = errorMessage.orEmpty(),
                             tone = WesalBannerTone.ERROR,
+                        )
+
+                        WesalStatusBanner(
+                            visible = errorMessage == null && !hasFirebaseAuthConfig,
+                            message = "إعدادات Firebase غير مضافة حالياً (google-services.json مفقود). يمكنك استخدام وضع الضيف المحلي بالكامل.",
+                            tone = WesalBannerTone.INFO,
                         )
 
                         Button(

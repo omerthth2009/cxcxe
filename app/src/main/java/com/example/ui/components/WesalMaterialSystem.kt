@@ -26,7 +26,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalInspectionMode
 import com.example.lifecycle.WesalCrashlytics
-import com.skydoves.cloudy.Sky
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -34,9 +33,9 @@ import kotlin.math.sin
 /**
  * Backdrop coordinator slot exposed down through Wesal's screen hierarchy.
  * Retained as a lightweight CompositionLocal token while avoiding unstable offscreen
- * Cloudy RenderNode captures that can blank HWUI windows across dialogs/IME/transitions.
+ * offscreen RenderNode captures that can blank HWUI windows across dialogs/IME/transitions.
  */
-val LocalWesalSky = compositionLocalOf<Sky?> { null }
+val LocalWesalSky = compositionLocalOf<Any?> { null }
 
 /**
  * Tracks whether composition is currently inside a background capture subtree so sibling
@@ -113,7 +112,7 @@ fun isWesalNativeGpuSafe(): Boolean {
 @Composable
 fun WesalSkyProvider(
     modifier: Modifier = Modifier,
-    content: @Composable (Sky?) -> Unit,
+    content: @Composable (Any?) -> Unit,
 ) {
     CompositionLocalProvider(LocalWesalSky provides null) {
         Box(modifier = modifier) {

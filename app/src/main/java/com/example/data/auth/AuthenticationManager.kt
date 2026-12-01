@@ -21,6 +21,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -345,6 +346,34 @@ class AuthRepositoryProfileGateway(
     override suspend fun prepareForSignOut(uid: String) {
         readyRepo().prepareRemoteSignOut(uid)
     }
+}
+
+private class UnconfiguredAuthBackendGateway : AuthBackendGateway {
+    override val currentAccount: AuthenticatedAccount? = null
+    override fun observeAuthAccount(): Flow<AuthenticatedAccount?> = flowOf(null)
+    override suspend fun signInWithGoogleIdToken(idToken: String): Result<AuthenticatedAccount> =
+        Result.failure(IllegalStateException("إعدادات Firebase غير متوفرة حالياً (google-services.json مفقود)."))
+
+    override suspend fun signOutFirebase() = Unit
+}
+
+private class UnconfiguredFirestoreProfileGateway : FirestoreProfileGateway {
+    override fun observePrivateProfile(uid: String): Flow<PrivateUser?> = flowOf(null)
+    override suspend fun linkGoogleAccountToProfile(account: AuthenticatedAccount): Result<Unit> =
+        Result.failure(IllegalStateException("إعدادات Firebase غير متوفرة حالياً."))
+
+    override suspend fun checkUsernameAvailability(rawUsername: String): UsernameAvailability =
+        UsernameAvailability.Error("إعدادات Firebase غير متوفرة حالياً.")
+
+    override suspend fun reserveOrUpdateUsername(
+        rawUsername: String,
+        displayName: String?,
+        about: String?,
+    ): Result<String> = Result.failure(IllegalStateException("إعدادات Firebase غير متوفرة حالياً."))
+
+    override suspend fun registerDeviceSession(sessionId: String): Result<Unit> = Result.success(Unit)
+    override suspend fun syncFcmToken() = Unit
+    override suspend fun prepareForSignOut(uid: String) = Unit
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -853,9 +882,24 @@ class AuthenticationManager(
             }
         }
 
+        private fun isFirebaseInitialized(appContext: Context): Boolean {
+            if (FirebaseApp.getApps(appContext).isNotEmpty()) return true
+            return runCatching { FirebaseApp.initializeApp(appContext) != null }.getOrDefault(false)
+        }
+
         private fun createDefault(appContext: Context): AuthenticationManager {
-            val firebaseAuth = Firebase.auth
             val prefsRepo = ThemePreferencesRepository(appContext)
+            val firebaseReady = isFirebaseInitialized(appContext)
+            if (!firebaseReady) {
+                Log.w(AUTH_LOG_TAG, "FirebaseApp not initialized (google-services.json missing); running in local/guest-capable mode.")
+                return AuthenticationManager(
+                    authGateway = UnconfiguredAuthBackendGateway(),
+                    credentialSource = CredentialManagerGoogleSource(),
+                    profileGateway = UnconfiguredFirestoreProfileGateway(),
+                    sessionStore = prefsRepo,
+                )
+            }
+            val firebaseAuth = Firebase.auth
             return AuthenticationManager(
                 authGateway = FirebaseAuthBackendGateway(firebaseAuth),
                 credentialSource = CredentialManagerGoogleSource(),
@@ -892,7 +936,8 @@ class AuthenticationManager(
 
         fun resolveDefaultWebClientId(context: Context): String {
             return try {
-                context.getString(R.string.default_web_client_id)
+                val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+                if (resId != 0) context.getString(resId) else ""
             } catch (_: Exception) {
                 ""
             }

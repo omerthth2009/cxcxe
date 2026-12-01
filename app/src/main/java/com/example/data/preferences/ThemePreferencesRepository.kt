@@ -22,11 +22,19 @@ import com.example.ui.theme.AppAccentPalette
 import com.example.ui.theme.BubbleStylePreset
 import com.example.ui.theme.WallpaperPreset
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+
+data class ThemeAppearancePrefs(
+    val wallpaperPreset: WallpaperPreset = WallpaperPreset.OBSIDIAN_EMERALD,
+    val accentPalette: AppAccentPalette = AppAccentPalette.SOFT_DARK_GLASS,
+    val bubbleStyle: BubbleStylePreset = BubbleStylePreset.GLASS_PILL,
+    val fontScale: Float = 1f,
+)
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "wesal_prefs")
 
@@ -108,6 +116,17 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
     val fontScaleFlow: Flow<Float> = context.dataStore.data.map { prefs ->
         (prefs[fontScaleKey] ?: 1f).coerceIn(0.85f, 1.3f)
     }
+
+    val themeAppearanceFlow: Flow<ThemeAppearancePrefs> = context.dataStore.data
+        .map { prefs ->
+            ThemeAppearancePrefs(
+                wallpaperPreset = WallpaperPreset.fromRaw(prefs[wallpaperPresetKey]),
+                accentPalette = AppAccentPalette.fromRaw(prefs[accentPaletteKey]),
+                bubbleStyle = BubbleStylePreset.fromRaw(prefs[bubbleStyleKey]),
+                fontScale = (prefs[fontScaleKey] ?: 1f).coerceIn(0.85f, 1.3f),
+            )
+        }
+        .distinctUntilChanged()
 
     val notificationsEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[notificationsEnabledKey] ?: true
