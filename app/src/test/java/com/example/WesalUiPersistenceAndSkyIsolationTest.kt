@@ -91,9 +91,9 @@ class WesalUiPersistenceAndSkyIsolationTest {
             FirebaseApp.initializeApp(
                 appContext,
                 FirebaseOptions.Builder()
-                    .setApplicationId("1:696303654935:android:testapp")
+                    .setApplicationId("1:88281940418:android:09cc7d6eff5f30b85f965b")
                     .setApiKey("AIzaSyTestKeyForRobolectricUnitTests0000")
-                    .setProjectId("gen-lang-client-0353427623")
+                    .setProjectId("wesal-ff549")
                     .build(),
             )
         }

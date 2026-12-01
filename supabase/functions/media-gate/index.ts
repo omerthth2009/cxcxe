@@ -9,10 +9,9 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { createRemoteJWKSet, jwtVerify } from "https://esm.sh/jose@5.9.6";
 
 const FIREBASE_PROJECT_ID =
-  Deno.env.get("FIREBASE_PROJECT_ID") ?? "gen-lang-client-0353427623";
+  Deno.env.get("FIREBASE_PROJECT_ID") ?? "wesal-ff549";
 const FIRESTORE_DATABASE_ID =
-  Deno.env.get("FIRESTORE_DATABASE_ID") ??
-  "ai-studio-android-cxcxe-ca154abc-c439-4f41-87dc-427ca074b010";
+  Deno.env.get("FIRESTORE_DATABASE_ID") ?? "(default)";
 
 const FIREBASE_JWKS = createRemoteJWKSet(
   new URL(

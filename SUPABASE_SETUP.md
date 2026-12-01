@@ -1,5 +1,11 @@
 # Supabase Storage Setup Guide for Wesal (وصال) — Free Plan
 
+> **Permanent Supabase Configuration (GitHub Single Source of Truth):**
+> - **Project Reference:** `fdljfaohfwlqdcroxpen` (tracked in `supabase/config.toml`)
+> - **Project URL:** `https://fdljfaohfwlqdcroxpen.supabase.co` (tracked in `backend-config.properties`)
+> - **Required Server-Side Edge Function Secrets (`media-gate`):** `FIREBASE_PROJECT_ID=wesal-ff549`, `FIRESTORE_DATABASE_ID=(default)`
+> - Never create another Supabase project, replace `fdljfaohfwlqdcroxpen`, overwrite production secrets with guesses, or commit `SUPABASE_SERVICE_ROLE_KEY`.
+
 Wesal uses **Firebase Authentication** and **Cloud Firestore** for user identity, contacts, chat metadata, and security rules, and **Supabase Storage (Free plan)** for media files (voice messages up to 2 minutes, chat images/videos/documents, image/video stories, and profile avatars).
 
 All media buckets are locked behind a Supabase Edge Function (`media-gate`) that:
@@ -41,8 +47,8 @@ supabase link --project-ref <your-project-ref>
 
 # Optional overrides (already defaulted to this project):
 supabase secrets set \
-  FIREBASE_PROJECT_ID=gen-lang-client-0353427623 \
-  FIRESTORE_DATABASE_ID=ai-studio-android-cxcxe-ca154abc-c439-4f41-87dc-427ca074b010
+  FIREBASE_PROJECT_ID=wesal-ff549 \
+  FIRESTORE_DATABASE_ID="(default)"
 
 supabase functions deploy media-gate --no-verify-jwt
 ```

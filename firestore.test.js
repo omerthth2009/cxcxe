@@ -1538,7 +1538,7 @@ test("Voice messages (<= 120s), delivery & read receipts, soft-delete media clea
       chatTitle: "سارة",
       type: "AUDIO",
       text: "",
-      localFilePath: "/data/user/0/com.aistudio.wesal.kqmztx/cache/voice_1.m4a",
+      localFilePath: "/data/user/0/com.wesal.messaging.wesalff549/cache/voice_1.m4a",
       mimeType: "audio/mp4",
       fileSizeBytes: 18000,
       durationMs: 45000,

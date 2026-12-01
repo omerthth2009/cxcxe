@@ -16,8 +16,7 @@ const { getFirestore } = require("firebase-admin/firestore");
 admin.initializeApp();
 
 const DATABASE_ID =
-  process.env.WESAL_FIRESTORE_DB ||
-  "ai-studio-android-cxcxe-ca154abc-c439-4f41-87dc-427ca074b010";
+  process.env.WESAL_FIRESTORE_DB || "(default)";
 const db = getFirestore(DATABASE_ID);
 
 async function dispatchFcmPush(uid, userData, payload) {

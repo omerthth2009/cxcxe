@@ -1,7 +1,24 @@
 # Wesal (وصال) — Firebase Architecture, Messaging & Deployment Guide
 
+## 0. Permanent Backend Configuration & Agent Switching Rules (Single Source of Truth)
+GitHub is the single source of truth for Wesal's client and backend source configuration:
+- **Firebase Project ID:** `wesal-ff549` (Project Number: `88281940418`)
+- **Firestore Database ID:** `(default)` (configured in `app/src/main/res/values/firebase_applet_config.xml` and `firebase.json`)
+- **Android Application ID:** `com.wesal.messaging.wesalff549` (Kotlin `namespace` remains `com.example`)
+- **Supabase Project Reference:** `fdljfaohfwlqdcroxpen` (`https://fdljfaohfwlqdcroxpen.supabase.co` in `backend-config.properties` and `supabase/config.toml`)
+- **Supabase Server-Side Edge Function Secrets (`media-gate`):** `FIREBASE_PROJECT_ID=wesal-ff549`, `FIRESTORE_DATABASE_ID=(default)` (kept strictly on Supabase, never committed to GitHub)
+
+**Mandatory Rules for AI Agents & Development Environments:**
+1. Inspect the committed GitHub configuration first (`app/google-services.json`, `app/src/main/res/values/firebase_applet_config.xml`, `firebase.json`, `backend-config.properties`, `supabase/config.toml`).
+2. Never run `ProvisionFirebase`, never create a new Firebase project, and never create another Firestore database.
+3. Never replace `app/google-services.json` with an applet-generated file and never change `applicationId` without explicit authorization.
+4. Never replace Supabase project `fdljfaohfwlqdcroxpen` or overwrite production Edge Function secrets with guessed values.
+5. Never rebuild the backend architecture from scratch; preserve all existing authentication, data, security rules, and account isolation.
+6. If any configuration appears missing, report the exact missing item instead of generating a replacement.
+7. Never commit Service Role Keys, Supabase Secret Keys, Firebase Admin credentials, private signing keys (`.jks`/`.keystore`), or debug App Check tokens. (For local debug builds from a fresh GitHub clone, decode `debug.keystore` from tracked `debug.keystore.base64` via `base64 -d debug.keystore.base64 > debug.keystore`.)
+
 ## 1. Provisioned Runtime Backend
-This project (`gen-lang-client-0353427623`) connects to Firebase Authentication (Google Sign-In via Jetpack Credential Manager), Cloud Firestore Enterprise using named database ID `ai-studio-android-cxcxe-ca154abc-c439-4f41-87dc-427ca074b010` (configured in `app/src/main/res/values/firebase_applet_config.xml`), Firebase AI Logic + App Check, Firebase Cloud Messaging (`WesalMessagingService`), and Supabase Storage (`wesal-voice`, `wesal-chat-media`, `wesal-statuses`, `wesal-avatars`) gated by the `media-gate` Edge Function.
+This project (`wesal-ff549`) connects to Firebase Authentication (Google Sign-In via Jetpack Credential Manager), Cloud Firestore using database ID `(default)` (configured in `app/src/main/res/values/firebase_applet_config.xml`), Firebase AI Logic + App Check, Firebase Cloud Messaging (`WesalMessagingService`), and Supabase Storage (`wesal-voice`, `wesal-chat-media`, `wesal-statuses`, `wesal-avatars`) gated by the `media-gate` Edge Function.
 
 > **Environment & Storage Notes:**
 > - Tracked client backend configuration lives in `app/google-services.json`, `app/src/main/res/values/firebase_applet_config.xml`, and `backend-config.properties` (with optional `.env` local overrides). Server-only secrets such as `SUPABASE_SERVICE_ROLE_KEY` must remain exclusively in Supabase Edge Function secrets.
