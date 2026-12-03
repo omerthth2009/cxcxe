@@ -21,9 +21,11 @@ import com.example.data.model.PrivateUser
 import com.example.ui.theme.AppAccentPalette
 import com.example.ui.theme.BubbleStylePreset
 import com.example.ui.theme.WallpaperPreset
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -83,39 +85,44 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
         }
     }
 
-    val allDraftsFlow: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
-        val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
-        val prefix = if (activeUid != null) "${activeUid}__draft_" else "draft_"
-        buildMap {
-            prefs.asMap().forEach { (key, value) ->
-                if (key.name.startsWith(prefix) && value is String && value.isNotBlank()) {
-                    put(key.name.removePrefix(prefix), value)
+    val allDraftsFlow: Flow<Map<String, String>> = context.dataStore.data
+        .map { prefs ->
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            val prefix = if (activeUid != null) "${activeUid}__draft_" else "draft_"
+            buildMap {
+                prefs.asMap().forEach { (key, value) ->
+                    if (key.name.startsWith(prefix) && value is String && value.isNotBlank()) {
+                        put(key.name.removePrefix(prefix), value)
+                    }
                 }
             }
         }
-    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
 
-    val readNotificationIdsFlow: Flow<Set<String>> = context.dataStore.data.map { prefs ->
-        val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
-        val key = stringSetPreferencesKey(scopedName(activeUid, "read_notification_ids"))
-        prefs[key] ?: emptySet()
-    }
+    val readNotificationIdsFlow: Flow<Set<String>> = context.dataStore.data
+        .map { prefs ->
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            val key = stringSetPreferencesKey(scopedName(activeUid, "read_notification_ids"))
+            prefs[key] ?: emptySet()
+        }
+        .distinctUntilChanged()
 
-    val wallpaperPresetFlow: Flow<WallpaperPreset> = context.dataStore.data.map { prefs ->
-        WallpaperPreset.fromRaw(prefs[wallpaperPresetKey])
-    }
+    val wallpaperPresetFlow: Flow<WallpaperPreset> = context.dataStore.data
+        .map { prefs -> WallpaperPreset.fromRaw(prefs[wallpaperPresetKey]) }
+        .distinctUntilChanged()
 
-    val accentPaletteFlow: Flow<AppAccentPalette> = context.dataStore.data.map { prefs ->
-        AppAccentPalette.fromRaw(prefs[accentPaletteKey])
-    }
+    val accentPaletteFlow: Flow<AppAccentPalette> = context.dataStore.data
+        .map { prefs -> AppAccentPalette.fromRaw(prefs[accentPaletteKey]) }
+        .distinctUntilChanged()
 
-    val bubbleStyleFlow: Flow<BubbleStylePreset> = context.dataStore.data.map { prefs ->
-        BubbleStylePreset.fromRaw(prefs[bubbleStyleKey])
-    }
+    val bubbleStyleFlow: Flow<BubbleStylePreset> = context.dataStore.data
+        .map { prefs -> BubbleStylePreset.fromRaw(prefs[bubbleStyleKey]) }
+        .distinctUntilChanged()
 
-    val fontScaleFlow: Flow<Float> = context.dataStore.data.map { prefs ->
-        (prefs[fontScaleKey] ?: 1f).coerceIn(0.85f, 1.3f)
-    }
+    val fontScaleFlow: Flow<Float> = context.dataStore.data
+        .map { prefs -> (prefs[fontScaleKey] ?: 1f).coerceIn(0.85f, 1.3f) }
+        .distinctUntilChanged()
 
     val themeAppearanceFlow: Flow<ThemeAppearancePrefs> = context.dataStore.data
         .map { prefs ->
@@ -128,103 +135,123 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
         }
         .distinctUntilChanged()
 
-    val notificationsEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[notificationsEnabledKey] ?: true
-    }
+    val notificationsEnabledFlow: Flow<Boolean> = context.dataStore.data
+        .map { prefs -> prefs[notificationsEnabledKey] ?: true }
+        .distinctUntilChanged()
 
-    val inAppSoundsEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[inAppSoundsEnabledKey] ?: true
-    }
+    val inAppSoundsEnabledFlow: Flow<Boolean> = context.dataStore.data
+        .map { prefs -> prefs[inAppSoundsEnabledKey] ?: true }
+        .distinctUntilChanged()
 
-    val notificationToneFlow: Flow<NotificationTonePreset> = context.dataStore.data.map { prefs ->
-        NotificationTonePreset.fromRaw(prefs[notificationToneKey])
-    }
+    val notificationToneFlow: Flow<NotificationTonePreset> = context.dataStore.data
+        .map { prefs -> NotificationTonePreset.fromRaw(prefs[notificationToneKey]) }
+        .distinctUntilChanged()
 
-    val autoBackupEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[autoBackupEnabledKey] ?: true
-    }
+    val autoBackupEnabledFlow: Flow<Boolean> = context.dataStore.data
+        .map { prefs -> prefs[autoBackupEnabledKey] ?: true }
+        .distinctUntilChanged()
 
-    val lastBackupMillisFlow: Flow<Long> = context.dataStore.data.map { prefs ->
-        val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
-        val key = longPreferencesKey(scopedName(activeUid, "last_backup_millis"))
-        prefs[key] ?: 0L
-    }
+    val lastBackupMillisFlow: Flow<Long> = context.dataStore.data
+        .map { prefs ->
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            val key = longPreferencesKey(scopedName(activeUid, "last_backup_millis"))
+            prefs[key] ?: 0L
+        }
+        .distinctUntilChanged()
 
-    val aiFeaturesOptInFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[aiFeaturesOptInKey] ?: false
-    }
+    val aiFeaturesOptInFlow: Flow<Boolean> = context.dataStore.data
+        .map { prefs -> prefs[aiFeaturesOptInKey] ?: false }
+        .distinctUntilChanged()
 
-    val remindersFlow: Flow<List<MessageReminder>> = context.dataStore.data.map { prefs ->
-        val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
-        val key = stringPreferencesKey(scopedName(activeUid, "reminders_json"))
-        decodeReminders(prefs[key].orEmpty())
-    }
+    val remindersFlow: Flow<List<MessageReminder>> = context.dataStore.data
+        .map { prefs ->
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            val key = stringPreferencesKey(scopedName(activeUid, "reminders_json"))
+            prefs[key].orEmpty()
+        }
+        .distinctUntilChanged()
+        .map { raw -> decodeReminders(raw) }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
 
-    val callDefaultVideoFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[callDefaultVideoKey] ?: false
-    }
+    val callDefaultVideoFlow: Flow<Boolean> = context.dataStore.data
+        .map { prefs -> prefs[callDefaultVideoKey] ?: false }
+        .distinctUntilChanged()
 
-    val callAlertsEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[callAlertsEnabledKey] ?: true
-    }
+    val callAlertsEnabledFlow: Flow<Boolean> = context.dataStore.data
+        .map { prefs -> prefs[callAlertsEnabledKey] ?: true }
+        .distinctUntilChanged()
 
-    val callSpeakerDefaultFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[callSpeakerDefaultKey] ?: false
-    }
+    val callSpeakerDefaultFlow: Flow<Boolean> = context.dataStore.data
+        .map { prefs -> prefs[callSpeakerDefaultKey] ?: false }
+        .distinctUntilChanged()
 
-    override val cachedSessionFlow: Flow<CachedAuthSession?> = context.dataStore.data.map { prefs ->
-        decodeCachedSession(prefs[cachedSessionJsonKey].orEmpty())
-    }
+    override val cachedSessionFlow: Flow<CachedAuthSession?> = context.dataStore.data
+        .map { prefs -> prefs[cachedSessionJsonKey].orEmpty() }
+        .distinctUntilChanged()
+        .map { raw -> decodeCachedSession(raw) }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
 
-    override val guestModeActiveFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[guestModeActiveKey] ?: false
-    }
+    override val guestModeActiveFlow: Flow<Boolean> = context.dataStore.data
+        .map { prefs -> prefs[guestModeActiveKey] ?: false }
+        .distinctUntilChanged()
 
-    override val autoSignInSuppressedFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[autoSignInSuppressedKey] ?: false
-    }
+    override val autoSignInSuppressedFlow: Flow<Boolean> = context.dataStore.data
+        .map { prefs -> prefs[autoSignInSuppressedKey] ?: false }
+        .distinctUntilChanged()
 
-    val guestStateFlow: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[guestStateJsonKey].orEmpty()
-    }
+    val guestStateFlow: Flow<String> = context.dataStore.data
+        .map { prefs -> prefs[guestStateJsonKey].orEmpty() }
+        .distinctUntilChanged()
 
-    val lastBackupMetaFlow: Flow<LastBackupMeta> = context.dataStore.data.map { prefs ->
-        val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
-        LastBackupMeta(
-            lastBackupMillis = prefs[longPreferencesKey(scopedName(activeUid, "last_backup_millis"))] ?: 0L,
-            backupType = prefs[stringPreferencesKey(scopedName(activeUid, "last_backup_type"))] ?: "MANUAL",
-            chatCount = prefs[longPreferencesKey(scopedName(activeUid, "last_backup_chat_count"))] ?: 0L,
-            messageCount = prefs[longPreferencesKey(scopedName(activeUid, "last_backup_message_count"))] ?: 0L,
-        )
-    }
+    val lastBackupMetaFlow: Flow<LastBackupMeta> = context.dataStore.data
+        .map { prefs ->
+            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+            LastBackupMeta(
+                lastBackupMillis = prefs[longPreferencesKey(scopedName(activeUid, "last_backup_millis"))] ?: 0L,
+                backupType = prefs[stringPreferencesKey(scopedName(activeUid, "last_backup_type"))] ?: "MANUAL",
+                chatCount = prefs[longPreferencesKey(scopedName(activeUid, "last_backup_chat_count"))] ?: 0L,
+                messageCount = prefs[longPreferencesKey(scopedName(activeUid, "last_backup_message_count"))] ?: 0L,
+            )
+        }
+        .distinctUntilChanged()
 
     fun chatWallpaperFlow(chatId: String): Flow<WallpaperPreset?> =
-        context.dataStore.data.map { prefs ->
-            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
-            prefs[stringPreferencesKey(scopedName(activeUid, "chat_wallpaper_$chatId"))]?.let {
-                WallpaperPreset.fromRaw(it)
+        context.dataStore.data
+            .map { prefs ->
+                val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+                prefs[stringPreferencesKey(scopedName(activeUid, "chat_wallpaper_$chatId"))]?.let {
+                    WallpaperPreset.fromRaw(it)
+                }
             }
-        }
+            .distinctUntilChanged()
 
     fun chatAccentFlow(chatId: String): Flow<AppAccentPalette?> =
-        context.dataStore.data.map { prefs ->
-            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
-            prefs[stringPreferencesKey(scopedName(activeUid, "chat_accent_$chatId"))]?.let {
-                AppAccentPalette.fromRaw(it)
+        context.dataStore.data
+            .map { prefs ->
+                val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+                prefs[stringPreferencesKey(scopedName(activeUid, "chat_accent_$chatId"))]?.let {
+                    AppAccentPalette.fromRaw(it)
+                }
             }
-        }
+            .distinctUntilChanged()
 
     fun chatNotifModeFlow(chatId: String): Flow<ChatNotifMode> =
-        context.dataStore.data.map { prefs ->
-            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
-            ChatNotifMode.fromRaw(prefs[stringPreferencesKey(scopedName(activeUid, "chat_notif_$chatId"))])
-        }
+        context.dataStore.data
+            .map { prefs ->
+                val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+                ChatNotifMode.fromRaw(prefs[stringPreferencesKey(scopedName(activeUid, "chat_notif_$chatId"))])
+            }
+            .distinctUntilChanged()
 
     fun chatMuteUntilFlow(chatId: String): Flow<Long> =
-        context.dataStore.data.map { prefs ->
-            val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
-            prefs[longPreferencesKey(scopedName(activeUid, "chat_mute_until_$chatId"))] ?: 0L
-        }
+        context.dataStore.data
+            .map { prefs ->
+                val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+                prefs[longPreferencesKey(scopedName(activeUid, "chat_mute_until_$chatId"))] ?: 0L
+            }
+            .distinctUntilChanged()
 
     override suspend fun getOrCreateDeviceSessionId(): String =
         getOrCreateDeviceSessionId(activeUidOrNull().orEmpty())

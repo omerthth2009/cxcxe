@@ -654,7 +654,7 @@ object MediaCompressor {
                         val dstTrack = trackIndexMap[extractor.sampleTrackIndex]
                         if (dstTrack != null) {
                             bufferInfo.presentationTimeUs = (sampleTime - startUs).coerceAtLeast(0L)
-                            bufferInfo.flags = extractor.sampleFlags
+                            bufferInfo.flags = mapExtractorFlagsToCodecFlags(extractor.sampleFlags)
                             muxer.writeSampleData(dstTrack, buffer, bufferInfo)
                         }
                         extractor.advance()
@@ -711,6 +711,17 @@ object MediaCompressor {
                 sizeBytes = outFile.length(),
             )
         )
+    }
+
+    private fun mapExtractorFlagsToCodecFlags(sampleFlags: Int): Int {
+        var bufferFlags = 0
+        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+            bufferFlags = bufferFlags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+        }
+        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) {
+            bufferFlags = bufferFlags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+        }
+        return bufferFlags
     }
 
     private fun copyUriToTempMp4(context: Context, uri: Uri, dest: File): Boolean {
@@ -808,7 +819,7 @@ object MediaCompressor {
                 val dstTrack = trackIndexMap[srcTrack]
                 if (dstTrack != null) {
                     bufferInfo.presentationTimeUs = (sampleTime - startUs).coerceAtLeast(0L)
-                    bufferInfo.flags = extractor.sampleFlags
+                    bufferInfo.flags = mapExtractorFlagsToCodecFlags(extractor.sampleFlags)
                     muxer.writeSampleData(dstTrack, buffer, bufferInfo)
                 }
                 extractor.advance()

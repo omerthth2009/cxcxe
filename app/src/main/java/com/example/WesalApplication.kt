@@ -7,6 +7,7 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
+import com.example.data.config.BackendConfigValidator
 import com.example.lifecycle.WesalActivityLifecycleLogger
 import com.example.lifecycle.WesalCrashlytics
 import java.io.File
@@ -16,6 +17,7 @@ class WesalApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         WesalCrashlytics.initialize(this)
+        BackendConfigValidator.validateStartup(this)
         registerActivityLifecycleCallbacks(WesalActivityLifecycleLogger)
         WesalActivityLifecycleLogger.installUncaughtExceptionLogger()
     }

@@ -391,6 +391,7 @@ class AuthenticationManager(
     private val profileLinkMutex = Mutex()
     private val signOutMutex = Mutex()
     private val transitionMutex = Mutex()
+    private val sessionWriteMutex = Mutex()
 
     private val operationFlags = MutableStateFlow(UiOperationFlags())
     private val profileLinkStatus = MutableStateFlow(ProfileLinkStatus())
@@ -400,6 +401,8 @@ class AuthenticationManager(
     private var lastObservedUid: String? = authGateway.currentAccount?.uid
     @Volatile
     private var lastClearedTransitionKey: String? = null
+    @Volatile
+    private var isSigningOut: Boolean = false
     private var activeSignInSessionTimestampMs: Long? = null
 
     private val _currentAccount = MutableStateFlow(authGateway.currentAccount)
@@ -513,14 +516,20 @@ class AuthenticationManager(
                     }
                 } else {
                     if (prevUid != null && prevUid != newUid) {
-                        sessionStore.clearCachedAuthSession()
+                        sessionWriteMutex.withLock {
+                            sessionStore.clearCachedAuthSession()
+                        }
                         profileLinkStatus.value = ProfileLinkStatus(uid = newUid, isSyncing = true)
                         ensureLocalStateClearedForTransition(prevUid, newUid)
                     }
                     ensurePersistenceIsolatedForUid(newUid)
                     operationFlags.value = UiOperationFlags()
-                    sessionStore.setGuestModeActive(false)
-                    sessionStore.setAutoSignInSuppressed(false)
+                    sessionWriteMutex.withLock {
+                        if (!isSigningOut && authGateway.currentAccount?.uid == account.uid) {
+                            sessionStore.setGuestModeActive(false)
+                            sessionStore.setAutoSignInSuppressed(false)
+                        }
+                    }
                     linkAccountInternal(account, forceRefresh = prevUid != null && prevUid != newUid)
                 }
             }
@@ -530,13 +539,17 @@ class AuthenticationManager(
             combine(liveAccountFlow, liveProfileFlow) { account, profile ->
                 account to profile
             }.collect { (account, profile) ->
-                if (account != null && profile != null && profile.uid == account.uid) {
+                if (!isSigningOut && account != null && profile != null && profile.uid == account.uid) {
                     val signedInTs = activeSignInSessionTimestampMs
-                    sessionStore.saveCachedAuthSession(
-                        user = profile,
-                        signedInAtMillis = signedInTs,
-                        providerId = account.providerId,
-                    )
+                    sessionWriteMutex.withLock {
+                        if (!isSigningOut && authGateway.currentAccount?.uid == account.uid) {
+                            sessionStore.saveCachedAuthSession(
+                                user = profile,
+                                signedInAtMillis = signedInTs,
+                                providerId = account.providerId,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -848,26 +861,33 @@ class AuthenticationManager(
     ) {
         signOutMutex.withLock {
             withContext(NonCancellable) {
-                val uid = authGateway.currentAccount?.uid
-                runCatching { beforeSignOut() }
-                if (!uid.isNullOrBlank()) {
-                    runCatching { profileGateway.prepareForSignOut(uid) }
-                }
-                activeSignInSessionTimestampMs = null
-                lastObservedUid = null
-                lastClearedTransitionKey = uid?.let { "$it->" }
-                profileLinkStatus.value = ProfileLinkStatus()
-                profileListenerError.value = null
-                operationFlags.value = UiOperationFlags()
+                isSigningOut = true
+                try {
+                    val uid = authGateway.currentAccount?.uid
+                    runCatching { beforeSignOut() }
+                    if (!uid.isNullOrBlank()) {
+                        runCatching { profileGateway.prepareForSignOut(uid) }
+                    }
+                    activeSignInSessionTimestampMs = null
+                    lastObservedUid = null
+                    lastClearedTransitionKey = uid?.let { "$it->" }
+                    profileLinkStatus.value = ProfileLinkStatus()
+                    profileListenerError.value = null
+                    operationFlags.value = UiOperationFlags()
 
-                runCatching { sessionStore.setAutoSignInSuppressed(true) }
-                runCatching { sessionStore.setGuestModeActive(false) }
-                runCatching { sessionStore.clearCachedAuthSession() }
-                runCatching { sessionStore.setLastActiveFirestoreUid(null) }
-                runCatching { credentialSource.clearCredentialState(context) }
-                runCatching { authGateway.signOutFirebase() }
-                runCatching { onClearLocalAccountState() }
-                _currentAccount.value = null
+                    runCatching { credentialSource.clearCredentialState(context) }
+                    sessionWriteMutex.withLock {
+                        runCatching { sessionStore.setAutoSignInSuppressed(true) }
+                        runCatching { sessionStore.setGuestModeActive(false) }
+                        runCatching { sessionStore.clearCachedAuthSession() }
+                        runCatching { sessionStore.setLastActiveFirestoreUid(null) }
+                    }
+                    runCatching { authGateway.signOutFirebase() }
+                    runCatching { onClearLocalAccountState() }
+                    _currentAccount.value = null
+                } finally {
+                    isSigningOut = false
+                }
             }
         }
     }

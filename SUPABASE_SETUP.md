@@ -60,11 +60,14 @@ supabase functions deploy media-gate --no-verify-jwt
 
 ---
 
-## 4. Configure Tracked Android Client Config & Optional Overrides
-Tracked non-secret client configuration is stored in `/backend-config.properties`:
+## 4. Configure Tracked Android Client Config (Single Authoritative Source)
+Tracked non-secret client configuration lives strictly in `/backend-config.properties`:
 - `SUPABASE_URL` = `https://fdljfaohfwlqdcroxpen.supabase.co`
-- `SUPABASE_ANON_KEY` = `<your-supabase-publishable-or-anon-key>`
+- `SUPABASE_ANON_KEY` = `sb_publishable_HtPkF9lBmXfhqV1LhQH4cw_JLu61cFq`
 
-For local/CI overrides without modifying tracked files, you can also set `SUPABASE_URL` / `SUPABASE_ANON_KEY` in the **Secrets panel in AI Studio** or a local untracked `.env` file (do **NOT** use `local.properties` and never store `SUPABASE_SERVICE_ROLE_KEY` on the client).
+Do **NOT** duplicate or override `SUPABASE_URL` or `SUPABASE_ANON_KEY` in `.env`, `local.properties`, or AI Studio Secrets—Gradle `validateBackendConfig` rejects conflicting client overrides so clean GitHub imports stay pinned to `fdljfaohfwlqdcroxpen`. Never store `SUPABASE_SERVICE_ROLE_KEY` on the client.
 
-Then rebuild the Android app.
+Verify clean-import consistency at any time without creating new projects:
+```bash
+gradle verifyCleanImport
+```

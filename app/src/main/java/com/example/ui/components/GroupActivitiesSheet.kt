@@ -42,6 +42,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -401,9 +403,9 @@ private fun CreateGroupActivityDialog(
     var selectedType by remember { mutableStateOf(GroupActivityType.EVENT) }
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
-    var scheduleOptionIndex by remember { mutableStateOf(0) }
+    var scheduleOptionIndex by remember { mutableIntStateOf(0) }
     var useCustomEventTime by remember { mutableStateOf(false) }
-    var customEventMillis by remember { mutableStateOf(System.currentTimeMillis() + 3_600_000L) }
+    var customEventMillis by remember { mutableLongStateOf(System.currentTimeMillis() + 3_600_000L) }
     var eventTimeError by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }

@@ -108,8 +108,14 @@ object WesalNotificationHelper {
 
         val notification = builder.build()
 
-        runCatching {
-            NotificationManagerCompat.from(context).notify(chatId.hashCode(), notification)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            try {
+                NotificationManagerCompat.from(context).notify(chatId.hashCode(), notification)
+            } catch (_: SecurityException) {
+                // Ignored if notification permission was revoked between check and notify
+            }
         }
     }
 
@@ -142,8 +148,14 @@ object WesalNotificationHelper {
             .setContentIntent(pendingIntent)
             .build()
 
-        runCatching {
-            NotificationManagerCompat.from(context).notify(callId.hashCode(), notification)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            try {
+                NotificationManagerCompat.from(context).notify(callId.hashCode(), notification)
+            } catch (_: SecurityException) {
+                // Ignored if notification permission was revoked between check and notify
+            }
         }
     }
 
@@ -213,8 +225,14 @@ object WesalNotificationHelper {
             )
             .build()
 
-        runCatching {
-            NotificationManagerCompat.from(context).notify(VOICE_PLAYBACK_NOTIFICATION_ID, notification)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            try {
+                NotificationManagerCompat.from(context).notify(VOICE_PLAYBACK_NOTIFICATION_ID, notification)
+            } catch (_: SecurityException) {
+                // Ignored if notification permission was revoked between check and notify
+            }
         }
     }
 

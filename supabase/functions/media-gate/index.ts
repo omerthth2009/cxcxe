@@ -8,10 +8,30 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { createRemoteJWKSet, jwtVerify } from "https://esm.sh/jose@5.9.6";
 
+const EXPECTED_FIREBASE_PROJECT_ID = "wesal-ff549";
+const EXPECTED_FIRESTORE_DATABASE_ID = "(default)";
+
+const RAW_FIREBASE_PROJECT_ID = Deno.env.get("FIREBASE_PROJECT_ID")?.trim();
+const RAW_FIRESTORE_DATABASE_ID = Deno.env.get("FIRESTORE_DATABASE_ID")?.trim();
+
 const FIREBASE_PROJECT_ID =
-  Deno.env.get("FIREBASE_PROJECT_ID") ?? "wesal-ff549";
+  RAW_FIREBASE_PROJECT_ID && RAW_FIREBASE_PROJECT_ID.length > 0
+    ? RAW_FIREBASE_PROJECT_ID
+    : EXPECTED_FIREBASE_PROJECT_ID;
 const FIRESTORE_DATABASE_ID =
-  Deno.env.get("FIRESTORE_DATABASE_ID") ?? "(default)";
+  RAW_FIRESTORE_DATABASE_ID && RAW_FIRESTORE_DATABASE_ID.length > 0
+    ? RAW_FIRESTORE_DATABASE_ID
+    : EXPECTED_FIRESTORE_DATABASE_ID;
+
+function validateEdgeRuntimeConfig(): string | null {
+  if (FIREBASE_PROJECT_ID !== EXPECTED_FIREBASE_PROJECT_ID) {
+    return `Server misconfiguration: FIREBASE_PROJECT_ID is '${FIREBASE_PROJECT_ID}' (expected '${EXPECTED_FIREBASE_PROJECT_ID}')`;
+  }
+  if (FIRESTORE_DATABASE_ID !== EXPECTED_FIRESTORE_DATABASE_ID) {
+    return `Server misconfiguration: FIRESTORE_DATABASE_ID is '${FIRESTORE_DATABASE_ID}' (expected '${EXPECTED_FIRESTORE_DATABASE_ID}')`;
+  }
+  return null;
+}
 
 const FIREBASE_JWKS = createRemoteJWKSet(
   new URL(
@@ -358,6 +378,10 @@ Deno.serve(async (req: Request) => {
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!supabaseUrl || !serviceRoleKey) {
     return jsonResponse({ error: "Server Supabase configuration missing" }, 500);
+  }
+  const configError = validateEdgeRuntimeConfig();
+  if (configError) {
+    return jsonResponse({ error: configError }, 500);
   }
 
   const verified = await verifyFirebaseToken(req);

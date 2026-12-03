@@ -1,5 +1,6 @@
 package com.example.data.ai
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -19,6 +20,7 @@ private val appCheckLock = Any()
 @Volatile
 private var appCheckConfigured = false
 
+@SuppressLint("ApplySharedPref")
 fun configureAppCheck(context: Context, intent: Intent?) {
     if (appCheckConfigured && intent?.hasExtra(DEBUG_TOKEN_EXTRA) != true) return
     synchronized(appCheckLock) {
@@ -43,10 +45,14 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                         "$DEBUG_STORE_PREFIX$persistenceKey",
                         Context.MODE_PRIVATE
                     )
+                    // Synchronous commit() avoids a race where DebugAppCheckProviderFactory initializes
+                    // before the debug token is persisted to SharedPreferences.
                     prefs.edit()
                         .putString(DEBUG_SECRET_KEY, debugToken)
                         .commit()
                     Log.d(TAG, "App Check debug secret configured successfully.")
+                } else {
+                    Log.w(TAG, "No debug token found in Intent extra.")
                 }
 
                 if (installDebugAppCheckProvider()) {

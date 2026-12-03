@@ -1,6 +1,5 @@
 package com.example
 
-import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.res.Configuration
@@ -48,7 +47,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
 import com.example.data.ai.configureAppCheck
 import com.example.data.auth.AuthSessionState
 import com.example.data.auth.AuthenticationManager
@@ -112,15 +110,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val launchIntent = intent
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                configureAppCheck(applicationContext, launchIntent)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                Log.e(TAG, "AppCheck setup failed in onCreate", t)
-                WesalActivityLifecycleLogger.logCompositionError("app_check_on_create", t)
-            }
+        try {
+            configureAppCheck(this, launchIntent)
+        } catch (t: Throwable) {
+            Log.e(TAG, "AppCheck setup failed in onCreate", t)
+            WesalActivityLifecycleLogger.logCompositionError("app_check_on_create", t)
         }
         launchTargetConsumed = savedInstanceState?.getBoolean(KEY_LAUNCH_TARGET_CONSUMED, false) ?: false
         if (!launchTargetConsumed) {
@@ -160,6 +154,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.hasExtra("FIREBASE_APPCHECK_DEBUG_TOKEN")) {
+            runCatching { configureAppCheck(this, intent) }
+                .onFailure { Log.e(TAG, "AppCheck setup failed in onNewIntent", it) }
+        }
         launchTargetConsumed = false
         extractLaunchTarget(intent, nonce = launchTargetState.requestNonce + 1)?.let {
             launchTargetState = it
@@ -332,7 +330,6 @@ private fun AppAuthGate(
         value = StartupInitResult.Loading
         value = try {
             val mgr = withContext(Dispatchers.IO) {
-                configureAppCheck(context.applicationContext, (context as? Activity)?.intent)
                 AuthenticationManager.getInstance(context.applicationContext)
             }
             StartupInitResult.Ready(mgr)

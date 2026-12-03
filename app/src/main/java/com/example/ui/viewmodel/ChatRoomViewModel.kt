@@ -132,6 +132,9 @@ class ChatRoomViewModel(
     private var typingClearJob: Job? = null
     private var lastTypingSentAt: Long = 0L
     private var isLocallyTyping: Boolean = false
+    private val submittedDeliveredIds = HashSet<String>()
+    private val submittedReadIds = HashSet<String>()
+    private var clearingUnreadInFlight = false
 
     init {
         viewModelScope.launch {
@@ -1169,21 +1172,63 @@ class ChatRoomViewModel(
 
     fun markMessagesDelivered(chat: Chat, messages: List<Message>) {
         val undelivered = messages.filter {
-            it.id.isNotBlank() && !it.deleted && it.senderId != currentUserId && currentUserId !in it.deliveredTo
+            it.id.isNotBlank() &&
+                !it.deleted &&
+                it.senderId != currentUserId &&
+                currentUserId !in it.deliveredTo &&
+                it.id !in submittedDeliveredIds
         }
         if (undelivered.isEmpty()) return
+        val ids = undelivered.map { it.id }
+        val idSet = ids.toSet()
+        submittedDeliveredIds.addAll(ids)
         viewModelScope.launch {
-            chatRepository.markMessagesDelivered(chat.id, undelivered)
+            try {
+                val res = chatRepository.markMessagesDelivered(chat.id, undelivered)
+                if (res.isFailure) {
+                    submittedDeliveredIds.removeAll(idSet)
+                }
+            } catch (e: CancellationException) {
+                submittedDeliveredIds.removeAll(idSet)
+                throw e
+            } catch (_: Exception) {
+                submittedDeliveredIds.removeAll(idSet)
+            }
         }
     }
 
     fun markMessagesAsRead(chat: Chat, messages: List<Message>) {
-        val hasUnreadBadge = chat.unreadCountFor(currentUserId) > 0
+        val hasUnreadBadge = chat.unreadCountFor(currentUserId) > 0 && !clearingUnreadInFlight
         val sendReceipts = currentUserProfile.value?.readReceiptsEnabled ?: true
-        val unreadMsgs = messages.filter { currentUserId !in it.readBy }
-        if (!hasUnreadBadge && (!sendReceipts || unreadMsgs.isEmpty())) return
+        val unreadMsgs = if (sendReceipts) {
+            messages.filter {
+                it.id.isNotBlank() &&
+                    !it.deleted &&
+                    currentUserId !in it.readBy &&
+                    it.id !in submittedReadIds
+            }
+        } else {
+            emptyList()
+        }
+        if (!hasUnreadBadge && unreadMsgs.isEmpty()) return
+        val ids = unreadMsgs.map { it.id }
+        val idSet = ids.toSet()
+        submittedReadIds.addAll(ids)
+        if (hasUnreadBadge) clearingUnreadInFlight = true
         viewModelScope.launch {
-            chatRepository.markChatAsRead(chat, unreadMsgs, sendReadReceipts = sendReceipts)
+            try {
+                val res = chatRepository.markChatAsRead(chat, unreadMsgs, sendReadReceipts = sendReceipts)
+                if (res.isFailure) {
+                    submittedReadIds.removeAll(idSet)
+                }
+            } catch (e: CancellationException) {
+                submittedReadIds.removeAll(idSet)
+                throw e
+            } catch (_: Exception) {
+                submittedReadIds.removeAll(idSet)
+            } finally {
+                clearingUnreadInFlight = false
+            }
         }
     }
 

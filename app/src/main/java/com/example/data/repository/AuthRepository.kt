@@ -55,7 +55,10 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.example.data.media.SupabaseStorageRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
@@ -249,8 +252,18 @@ open class AuthRepository(
             val colorIdx = (abs(uid.hashCode()) % 16).toLong()
 
             val privateRef = db.collection("users").document(uid)
-            val existingPrivate = FirestoreProvider.getDocumentServerFirst(privateRef, timeoutMs = 10_000L)
-                ?: return Result.failure(IllegalStateException("تعذر الوصول للخادم لتجهيز الحساب، تحقق من الاتصال بالإنترنت ثم حاول مجدداً"))
+            val dirRef = db.collection("directory").document(uid)
+            val (existingPrivate, existingDir) = coroutineScope {
+                val privDeferred = async { FirestoreProvider.getDocumentServerFirst(privateRef, timeoutMs = 10_000L) }
+                val dirDeferred = async { FirestoreProvider.getDocumentServerFirst(dirRef, timeoutMs = 8_000L) }
+                privDeferred.await() to dirDeferred.await()
+            }
+            if (existingPrivate == null) {
+                return Result.failure(IllegalStateException("تعذر الوصول للخادم لتجهيز الحساب، تحقق من الاتصال بالإنترنت ثم حاول مجدداً"))
+            }
+            if (existingDir == null) {
+                return Result.failure(IllegalStateException("تعذر مزامنة دليل الحساب، تحقق من الاتصال بالإنترنت ثم حاول مجدداً"))
+            }
 
             var showOnline = true
             var showPhoto = true
@@ -323,7 +336,10 @@ open class AuthRepository(
                 if (obj?.email.isNullOrBlank() && safeEmail != null) {
                     updates["email"] = safeEmail
                 }
-                if (safePhoto != null && obj?.photoUrl.isNullOrBlank()) updates["photoUrl"] = safePhoto
+                val hasExplicitPhotoUrlField = existingPrivate.contains("photoUrl")
+                if (safePhoto != null && !hasExplicitPhotoUrlField && obj?.photoBase64.isNullOrBlank()) {
+                    updates["photoUrl"] = safePhoto
+                }
                 if (existingUsername != null &&
                     existingNormalized != null &&
                     obj?.normalizedUsername.isNullOrBlank() &&
@@ -339,10 +355,6 @@ open class AuthRepository(
                 }
                 privateRef.update(updates).await()
             }
-
-            val dirRef = db.collection("directory").document(uid)
-            val existingDir = FirestoreProvider.getDocumentServerFirst(dirRef, timeoutMs = 8_000L)
-                ?: return Result.failure(IllegalStateException("تعذر مزامنة دليل الحساب، تحقق من الاتصال بالإنترنت ثم حاول مجدداً"))
 
             val validatedUsername = existingUsername?.let { UsernamePolicy.validate(it) as? UsernameValidationResult.Valid }
             val usernameOwnedInRegistry = if (validatedUsername != null) {
@@ -363,8 +375,9 @@ open class AuthRepository(
             val resolvedProfileName = (existingObj?.displayName?.trim()?.takeIf { it.isNotEmpty() } ?: safeName).take(60)
             val resolvedSearchName = resolvedProfileName.lowercase().ifBlank { "user" }.take(60)
             val resolvedAbout = (existingObj?.about?.trim()?.takeIf { it.isNotEmpty() } ?: "متاح على وصال").take(140)
-            val resolvedPhotoUrl = existingObj?.photoUrl?.takeIf { it.isNotBlank() } ?: safePhoto
             val resolvedPhotoBase64 = existingObj?.photoBase64?.takeIf { it.isNotBlank() }
+            val resolvedPhotoUrl = existingObj?.photoUrl?.takeIf { it.isNotBlank() }
+                ?: safePhoto?.takeIf { !existingPrivate.contains("photoUrl") && resolvedPhotoBase64 == null }
             val resolvedDirOnline = showOnline && resolvedPresence.showsOnlineDot
 
             if (!existingDir.exists()) {
@@ -437,7 +450,10 @@ open class AuthRepository(
                         dirUpdates["searchUsername"] = validatedUsername.normalizedUsername
                     }
                 }
-                if (resolvedPhotoUrl != null && existingDir.getString("photoUrl").isNullOrBlank()) {
+                if (resolvedPhotoUrl != null &&
+                    !existingDir.contains("photoUrl") &&
+                    existingDir.getString("photoBase64").isNullOrBlank()
+                ) {
                     dirUpdates["photoUrl"] = resolvedPhotoUrl
                 }
                 dirRef.update(dirUpdates).await()
@@ -458,12 +474,15 @@ open class AuthRepository(
         val dirCached = runCatching { dirRef.get(Source.CACHE).await() }.getOrNull()?.exists() == true
         if (userCached && dirCached) return
 
-        val userExists = userCached || (
-            FirestoreProvider.getDocumentServerFirst(userRef, timeoutMs = 2_500L)?.exists() == true
-            )
-        val dirExists = dirCached || (
-            FirestoreProvider.getDocumentServerFirst(dirRef, timeoutMs = 2_500L)?.exists() == true
-            )
+        val (userExists, dirExists) = coroutineScope {
+            val uDef = async {
+                userCached || (FirestoreProvider.getDocumentServerFirst(userRef, timeoutMs = 2_500L)?.exists() == true)
+            }
+            val dDef = async {
+                dirCached || (FirestoreProvider.getDocumentServerFirst(dirRef, timeoutMs = 2_500L)?.exists() == true)
+            }
+            uDef.await() to dDef.await()
+        }
         if (!userExists || !dirExists) {
             val currentUser = auth.currentUser
                 ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
@@ -607,11 +626,14 @@ open class AuthRepository(
                     if (cleanEmail != null) userUpdates["email"] = cleanEmail
                     if (clearPhoto) {
                         userUpdates["photoBase64"] = ""
+                        userUpdates["photoUrl"] = ""
                     } else if (!photoBase64.isNullOrBlank()) {
                         userUpdates["photoBase64"] = photoBase64.take(180_000)
+                        userUpdates["photoUrl"] = ""
                     }
                     transaction.update(userRef, userUpdates)
                 } else {
+                    val effectiveNewPhotoUrl = if (clearPhoto || !photoBase64.isNullOrBlank()) null else safePhotoUrl
                     val newUserPayload = mutableMapOf<String, Any?>(
                         "uid" to uid,
                         "displayName" to safeEffectiveName,
@@ -619,7 +641,7 @@ open class AuthRepository(
                         "normalizedUsername" to valid.normalizedUsername,
                         "email" to safeEmail,
                         "about" to effectiveAbout,
-                        "photoUrl" to safePhotoUrl,
+                        "photoUrl" to effectiveNewPhotoUrl,
                         "photoBase64" to if (!clearPhoto && !photoBase64.isNullOrBlank()) photoBase64.take(180_000) else null,
                         "pinnedChatIds" to emptyList<String>(),
                         "archivedChatIds" to emptyList<String>(),
@@ -657,11 +679,14 @@ open class AuthRepository(
                     if (cleanAbout != null) dirUpdates["about"] = effectiveAbout
                     if (clearPhoto) {
                         dirUpdates["photoBase64"] = ""
+                        dirUpdates["photoUrl"] = ""
                     } else if (!photoBase64.isNullOrBlank()) {
                         dirUpdates["photoBase64"] = photoBase64.take(180_000)
+                        dirUpdates["photoUrl"] = ""
                     }
                     transaction.update(dirRef, dirUpdates)
                 } else {
+                    val effectiveNewPhotoUrl = if (clearPhoto || !photoBase64.isNullOrBlank()) null else safePhotoUrl
                     val newDirPayload = mutableMapOf<String, Any?>(
                         "uid" to uid,
                         "displayName" to safeEffectiveName,
@@ -671,7 +696,7 @@ open class AuthRepository(
                         "searchUsername" to valid.normalizedUsername,
                         "about" to effectiveAbout,
                         "avatarColorIndex" to colorIdx,
-                        "photoUrl" to safePhotoUrl,
+                        "photoUrl" to effectiveNewPhotoUrl,
                         "photoBase64" to if (!clearPhoto && !photoBase64.isNullOrBlank()) photoBase64.take(180_000) else null,
                         "online" to showOnline,
                         "discoverable" to true,
@@ -821,8 +846,10 @@ open class AuthRepository(
             }
             if (clearPhoto) {
                 userUpdates["photoBase64"] = ""
+                userUpdates["photoUrl"] = ""
             } else if (!photoBase64.isNullOrBlank()) {
                 userUpdates["photoBase64"] = photoBase64.take(180_000)
+                userUpdates["photoUrl"] = ""
             }
             userRef.update(userUpdates).await()
 
@@ -834,8 +861,10 @@ open class AuthRepository(
             )
             if (clearPhoto) {
                 dirUpdates["photoBase64"] = ""
+                dirUpdates["photoUrl"] = ""
             } else if (!photoBase64.isNullOrBlank()) {
                 dirUpdates["photoBase64"] = photoBase64.take(180_000)
+                dirUpdates["photoUrl"] = ""
             }
             dirRef.update(dirUpdates).await()
             Result.success(Unit)
@@ -974,8 +1003,12 @@ open class AuthRepository(
                 }
             }
 
-            userRef.update(userUpdates).await()
-            dirRef.update(dirUpdates).await()
+            coroutineScope {
+                listOf(
+                    async { userRef.update(userUpdates).await() },
+                    async { dirRef.update(dirUpdates).await() },
+                ).awaitAll()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1126,25 +1159,33 @@ open class AuthRepository(
         return try {
             val uid = requireUserId()
             ensureProfileDocsReadyForUpdate(uid)
-            db.collection("users").document(uid).update(
-                mapOf(
-                    "lastSeenPrivacy" to lastSeenPrivacy.name,
-                    "profilePhotoPrivacy" to profilePhotoPrivacy.name,
-                    "storyPrivacyDefault" to storyPrivacyDefault.name,
-                    "readReceiptsEnabled" to readReceiptsEnabled,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
             val showOnline = lastSeenPrivacy != VisibilityLevel.NOBODY
             val showPhoto = profilePhotoPrivacy != VisibilityLevel.NOBODY
-            db.collection("directory").document(uid).update(
-                mapOf(
-                    "online" to showOnline,
-                    "showOnlineStatus" to showOnline,
-                    "showPhoto" to showPhoto,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
+            coroutineScope {
+                listOf(
+                    async {
+                        db.collection("users").document(uid).update(
+                            mapOf(
+                                "lastSeenPrivacy" to lastSeenPrivacy.name,
+                                "profilePhotoPrivacy" to profilePhotoPrivacy.name,
+                                "storyPrivacyDefault" to storyPrivacyDefault.name,
+                                "readReceiptsEnabled" to readReceiptsEnabled,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        ).await()
+                    },
+                    async {
+                        db.collection("directory").document(uid).update(
+                            mapOf(
+                                "online" to showOnline,
+                                "showOnlineStatus" to showOnline,
+                                "showPhoto" to showPhoto,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        ).await()
+                    },
+                ).awaitAll()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1569,26 +1610,34 @@ open class AuthRepository(
             onProgress("قراءة الرسائل الفعلية من المحادثات…", 2, 5)
             val messagesByChat = LinkedHashMap<String, List<Message>>()
             var totalMessages = 0
-            chats.forEach { chat ->
-                if (chat.id.isBlank()) return@forEach
-                val msgs = runCatching {
-                    val msgSnap = FirestoreProvider.getQueryWithCacheFallback(
-                        db.collection("chats").document(chat.id)
-                            .collection("messages")
-                            .orderBy("createdAt", Query.Direction.DESCENDING)
-                            .limit(250L),
-                        timeoutMs = 2_500L,
-                    )
-                    msgSnap?.toObjects(
-                        Message::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).orEmpty().sortedWith(
-                        compareBy<Message> { it.createdAt?.toDate()?.time ?: 0L }.thenBy { it.id }
-                    )
-                }.getOrDefault(emptyList())
-                if (msgs.isNotEmpty()) {
-                    messagesByChat[chat.id] = msgs
-                    totalMessages += msgs.size
+            chats.filter { it.id.isNotBlank() }.chunked(8).forEach { batch ->
+                val batchResults = coroutineScope {
+                    batch.map { chat ->
+                        async {
+                            val msgs = runCatching {
+                                val msgSnap = FirestoreProvider.getQueryWithCacheFallback(
+                                    db.collection("chats").document(chat.id)
+                                        .collection("messages")
+                                        .orderBy("createdAt", Query.Direction.DESCENDING)
+                                        .limit(250L),
+                                    timeoutMs = 2_500L,
+                                )
+                                msgSnap?.toObjects(
+                                    Message::class.java,
+                                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                ).orEmpty().sortedWith(
+                                    compareBy<Message> { it.createdAt?.toDate()?.time ?: 0L }.thenBy { it.id }
+                                )
+                            }.getOrDefault(emptyList())
+                            chat.id to msgs
+                        }
+                    }.awaitAll()
+                }
+                batchResults.forEach { (chatId, msgs) ->
+                    if (msgs.isNotEmpty()) {
+                        messagesByChat[chatId] = msgs
+                        totalMessages += msgs.size
+                    }
                 }
             }
 
@@ -1613,16 +1662,22 @@ open class AuthRepository(
 
             onProgress("رفع النسخة الاحتياطية إلى السحابة…", 4, 5)
             val docRef = db.collection("users").document(uid).collection("backups").document()
-            chunks.forEach { chunk ->
-                val chunkRef = docRef.collection("chunks").document("chunk_${chunk.chunkIndex}")
-                chunkRef.set(
-                    mapOf(
-                        "chunkIndex" to chunk.chunkIndex.toLong(),
-                        "itemCount" to chunk.itemCount.toLong(),
-                        "payloadJson" to chunk.payloadJson,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
+            chunks.chunked(6).forEach { batch ->
+                coroutineScope {
+                    batch.map { chunk ->
+                        async {
+                            val chunkRef = docRef.collection("chunks").document("chunk_${chunk.chunkIndex}")
+                            chunkRef.set(
+                                mapOf(
+                                    "chunkIndex" to chunk.chunkIndex.toLong(),
+                                    "itemCount" to chunk.itemCount.toLong(),
+                                    "payloadJson" to chunk.payloadJson,
+                                    "createdAt" to FieldValue.serverTimestamp(),
+                                )
+                            ).await()
+                        }
+                    }.awaitAll()
+                }
             }
 
             val effectiveChatCount = maxOf(chats.size, if (chats.isEmpty()) chatCountHint else chats.size)

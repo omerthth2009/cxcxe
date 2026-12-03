@@ -140,6 +140,7 @@ fun ContactsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val glass = LocalWesalColors.current
     val appName = stringResource(id = R.string.app_name)
+    val shareFailedFallback = stringResource(id = R.string.share_app_apk_failed)
 
     val directoryState by viewModel.directoryUsers.collectAsStateWithLifecycle()
     val directoryMap by viewModel.directoryMap.collectAsStateWithLifecycle()
@@ -308,7 +309,7 @@ fun ContactsScreen(
                             scope.launch {
                                 ApkShareHelper.shareAppApk(context).onFailure { err ->
                                     snackbarHostState.showSnackbar(
-                                        err.localizedMessage ?: context.getString(R.string.share_app_apk_failed)
+                                        err.localizedMessage ?: shareFailedFallback
                                     )
                                 }
                             }

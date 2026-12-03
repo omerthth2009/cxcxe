@@ -6,16 +6,61 @@ import com.example.data.model.Message
 import com.example.data.model.MessageType
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 private const val TAG = "SmartAiRepository"
+private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
+private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded",
+)
+
+internal fun isTransientFirebaseAiServerMessage(rawMessage: String?): Boolean {
+    val message = rawMessage.orEmpty().lowercase()
+    if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+        return false
+    }
+    return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+        TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+}
+
+internal fun isTransientFirebaseAiFailure(error: Throwable): Boolean {
+    if (error is RequestTimeoutException || error is QuotaExceededException) {
+        return true
+    }
+    if (error is ServerException) {
+        return isTransientFirebaseAiServerMessage(error.message)
+    }
+    return false
+}
 
 data class SmartThreadToolsResult(
     val summary: String,
@@ -34,12 +79,26 @@ interface AiRepository {
 }
 
 class FirebaseAiRepository : AiRepository {
-    private val textModel by lazy {
-        Firebase.ai.generativeModel("gemini-3.8-flash")
+    private fun createTextModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+        )
+
+    private val primaryTextModel by lazy {
+        createTextModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW)
     }
 
-    private val smartRepliesModel by lazy {
-        val schema = Schema.obj(
+    private val fallbackTextModel by lazy {
+        createTextModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL)
+    }
+
+    private val threadToolsSchema by lazy {
+        Schema.obj(
             properties = mapOf(
                 "summary" to Schema.string(description = "ملخص واضح ومختصر باللغة العربية"),
                 "keyPoints" to Schema.array(
@@ -57,13 +116,48 @@ class FirebaseAiRepository : AiRepository {
             ),
             optionalProperties = listOf("topics"),
         )
+    }
+
+    private fun createStructuredModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
+            modelName = modelName,
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
-                responseSchema = schema
+                responseSchema = threadToolsSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
             },
         )
+
+    private val primaryStructuredModel by lazy {
+        createStructuredModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW)
+    }
+
+    private val fallbackStructuredModel by lazy {
+        createStructuredModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL)
+    }
+
+    private suspend fun <T> runWithFallback(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        block: suspend (GenerativeModel) -> T,
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back to $FALLBACK_MODEL_NAME", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientFirebaseAiFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Primary model hit transient error; falling back to $FALLBACK_MODEL_NAME", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
     override suspend fun translateMessage(text: String, targetLanguageAr: String): String {
@@ -77,10 +171,16 @@ class FirebaseAiRepository : AiRepository {
             $clean
         """.trimIndent()
         return try {
-            val response = withTimeout(45_000L) {
-                textModel.generateContent(prompt)
+            val result = runWithFallback(primaryTextModel, fallbackTextModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                    }
+                }
+                buffer.toString().trim()
             }
-            val result = response.text?.trim().orEmpty()
             if (result.isBlank()) {
                 throw IllegalStateException("لم يُرجِع النموذج نصاً مترجماً.")
             }
@@ -122,15 +222,15 @@ class FirebaseAiRepository : AiRepository {
             throw IllegalArgumentException("حجم الصوت غير مدعوم للتفريغ المباشر.")
         }
         return try {
-            val response = withTimeout(60_000L) {
-                textModel.generateContent(
+            val transcript = runWithFallback(primaryTextModel, fallbackTextModel) { model ->
+                val response = model.generateContent(
                     content {
                         inlineData(bytes, mimeType)
                         text("فرّغ الكلام المنطوق في هذا المقطع الصوتي بدقة وبنفس لغته دون إضافات أو مقدمات. إذا لم يوجد كلام واضح اكتب: (لا يوجد كلام واضح في التسجيل).")
                     }
                 )
+                response.text?.trim().orEmpty()
             }
-            val transcript = response.text?.trim().orEmpty()
             if (transcript.isBlank()) {
                 throw IllegalStateException("لم يُرجِع النموذج نصاً مفرّغاً.")
             }
@@ -189,10 +289,16 @@ class FirebaseAiRepository : AiRepository {
 
     private suspend fun executeStructuredAnalysis(prompt: String, fallbackError: String): SmartThreadToolsResult {
         return try {
-            val response = withTimeout(55_000L) {
-                smartRepliesModel.generateContent(prompt)
+            val rawJson = runWithFallback(primaryStructuredModel, fallbackStructuredModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                    }
+                }
+                buffer.toString().trim()
             }
-            val rawJson = response.text?.trim().orEmpty()
             if (rawJson.isBlank()) {
                 throw IllegalStateException("أعاد المساعد الذكي استجابة فارغة.")
             }
@@ -213,52 +319,8 @@ class FirebaseAiRepository : AiRepository {
     }
 }
 
-class PlaceholderAiRepository : AiRepository {
-    override suspend fun translateMessage(text: String, targetLanguageAr: String): String {
-        val clean = text.trim()
-        require(clean.isNotEmpty()) { "النص فارغ ولا يمكن ترجمته." }
-        return "[نموذج تجريبي — تتطلب الترجمة الذكية عبر Gemini تفعيل Firebase AI Logic]\n($targetLanguageAr): ${clean.take(120)}"
-    }
-
-    override suspend fun summarizeSingleMessage(text: String): SmartThreadToolsResult {
-        val clean = text.trim()
-        require(clean.isNotEmpty()) { "النص فارغ ولا يمكن تلخيصه." }
-        return SmartThreadToolsResult(
-            summary = "ملخص تجريبي: ${clean.take(140)}${if (clean.length > 140) "…" else ""}",
-            keyPoints = listOf("يتطلب التحليل الذكي الفعلي عبر Gemini تفعيل Firebase."),
-            topics = listOf("معاينة محلية"),
-            smartReplies = listOf("تم الاستلام، شكراً لك", "سأراجع التفاصيل قريباً", "مفهوم، بالتوفيق!"),
-            isPlaceholder = true,
-        )
-    }
-
-    override suspend fun transcribeAudioNote(base64Audio: String): String {
-        require(base64Audio.isNotBlank()) { "الملف الصوتي فارغ." }
-        return "[نص تجريبي] يتطلب تفريغ الرسائل الصوتية عبر Gemini تفعيل Firebase."
-    }
-
-    override suspend fun transcribeAudioBytes(bytes: ByteArray, mimeType: String): String {
-        if (bytes.isEmpty()) throw IllegalArgumentException("حجم الصوت غير مدعوم للتفريغ المباشر.")
-        return "[نص تجريبي] يتطلب تفريغ الرسائل الصوتية عبر Gemini تفعيل Firebase."
-    }
-
-    override suspend fun analyzeThread(messages: List<Message>, currentUserId: String): SmartThreadToolsResult {
-        return SmartThreadToolsResult(
-            summary = "ملخص تجريبي للمحادثة (${messages.size} رسالة). فعّل Firebase لتشغيل التحليل عبر Gemini.",
-            keyPoints = listOf("الاستجابة الحالية تجريبية لأن Firebase غير مُفعّل في هذه النسخة."),
-            topics = listOf("معاينة تجريبية"),
-            smartReplies = listOf("شكراً لك!", "حسناً، سأتابع معك", "ممتاز، نواصل لاحقاً"),
-            isPlaceholder = true,
-        )
-    }
-}
-
 class SmartAiRepository(
-    private val delegate: AiRepository = if (isFirebaseAiAvailable()) {
-        FirebaseAiRepository()
-    } else {
-        PlaceholderAiRepository()
-    },
+    private val delegate: AiRepository = FirebaseAiRepository(),
 ) : AiRepository by delegate {
 
     companion object {

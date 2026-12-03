@@ -1178,6 +1178,7 @@ fun StorageAndDataScreen(
 fun AboutAndLanguageScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val shareFailedFallback = stringResource(id = R.string.share_app_apk_failed)
     val glass = LocalWesalColors.current
     var isSharingApk by remember { mutableStateOf(false) }
     BackHandler(onBack = onBack)
@@ -1280,7 +1281,7 @@ fun AboutAndLanguageScreen(onBack: () -> Unit) {
                                         .onFailure { err ->
                                             Toast.makeText(
                                                 context,
-                                                err.localizedMessage ?: context.getString(R.string.share_app_apk_failed),
+                                                err.localizedMessage ?: shareFailedFallback,
                                                 Toast.LENGTH_SHORT,
                                             ).show()
                                         }

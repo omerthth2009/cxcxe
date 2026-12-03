@@ -42,6 +42,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -193,15 +196,27 @@ open class ChatRepository(
     suspend fun getDirectoryUsersByIds(uids: List<String>): Map<String, DirectoryUser> {
         val cleanIds = uids.filter { it.isNotBlank() }.distinct().take(60)
         if (cleanIds.isEmpty()) return emptyMap()
-        val result = mutableMapOf<String, DirectoryUser>()
-        for (targetUid in cleanIds) {
-            runCatching {
-                val snap = FirestoreProvider.getDocumentWithCacheFallback(
-                    db.collection("directory").document(targetUid),
-                    timeoutMs = 1_800L,
-                )
-                val user = snap?.toObject(DirectoryUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                if (user != null) result[targetUid] = user
+        val result = LinkedHashMap<String, DirectoryUser>(cleanIds.size)
+        cleanIds.chunked(10).forEach { batch ->
+            val resolved = coroutineScope {
+                batch.map { targetUid ->
+                    async {
+                        runCatching {
+                            val snap = FirestoreProvider.getDocumentWithCacheFallback(
+                                db.collection("directory").document(targetUid),
+                                timeoutMs = 1_800L,
+                            )
+                            val user = snap?.toObject(
+                                DirectoryUser::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                            )
+                            if (user != null) targetUid to user else null
+                        }.getOrNull()
+                    }
+                }.awaitAll()
+            }
+            resolved.forEach { entry ->
+                if (entry != null) result[entry.first] = entry.second
             }
         }
         return result
@@ -445,34 +460,43 @@ open class ChatRepository(
         val uid = auth.currentUser?.uid ?: return emptyList()
         val nowMillis = System.currentTimeMillis()
         val results = mutableListOf<Pair<Chat, Message>>()
-        for (chat in chats.take(25)) {
-            runCatching {
-                val baseCollection = db.collection("chats").document(chat.id).collection("messages")
-                val targetQuery = if (
-                    (chat.resolvedType() == ChatType.DIRECT || chat.pendingSync) &&
-                    uid in chat.participantIds
-                ) {
-                    baseCollection.whereArrayContains("participantIds", uid)
-                } else {
-                    baseCollection
-                }
-                val snap = FirestoreProvider.getQueryWithCacheFallback(
-                    targetQuery,
-                    timeoutMs = 1_500L,
-                )
-                val msgs = snap?.documents?.mapNotNull { doc ->
-                    doc.toObject(Message::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        ?.copy(pendingSync = doc.metadata.hasPendingWrites())
-                }.orEmpty()
-                msgs.filter { msg ->
-                    !msg.deleted && !msg.isExpired(nowMillis) && (
-                        msg.text.lowercase().contains(clean) ||
-                            msg.senderName.lowercase().contains(clean) ||
-                            msg.fileName?.lowercase()?.contains(clean) == true ||
-                            msg.pollQuestion?.lowercase()?.contains(clean) == true
-                        )
-                }.forEach { results.add(chat to it) }
+        chats.take(25).chunked(6).forEach { batch ->
+            val batchHits = coroutineScope {
+                batch.map { chat ->
+                    async {
+                        runCatching {
+                            val baseCollection = db.collection("chats").document(chat.id).collection("messages")
+                            val targetQuery = if (
+                                (chat.resolvedType() == ChatType.DIRECT || chat.pendingSync) &&
+                                uid in chat.participantIds
+                            ) {
+                                baseCollection.whereArrayContains("participantIds", uid)
+                            } else {
+                                baseCollection
+                            }
+                            val snap = FirestoreProvider.getQueryWithCacheFallback(
+                                targetQuery
+                                    .orderBy("createdAt", Query.Direction.ASCENDING)
+                                    .limitToLast(120L),
+                                timeoutMs = 1_500L,
+                            )
+                            val msgs = snap?.documents?.mapNotNull { doc ->
+                                doc.toObject(Message::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                    ?.copy(pendingSync = doc.metadata.hasPendingWrites())
+                            }.orEmpty()
+                            msgs.filter { msg ->
+                                !msg.deleted && !msg.isExpired(nowMillis) && (
+                                    msg.text.lowercase().contains(clean) ||
+                                        msg.senderName.lowercase().contains(clean) ||
+                                        msg.fileName?.lowercase()?.contains(clean) == true ||
+                                        msg.pollQuestion?.lowercase()?.contains(clean) == true
+                                    )
+                            }.map { chat to it }
+                        }.getOrDefault(emptyList())
+                    }
+                }.awaitAll()
             }
+            batchHits.forEach { results.addAll(it) }
         }
         return results.sortedByDescending { it.second.createdAt?.toDate()?.time ?: 0L }
     }
@@ -1488,7 +1512,7 @@ open class ChatRepository(
         }
     }
 
-    suspend fun markChatAsRead(
+    open suspend fun markChatAsRead(
         chat: Chat,
         unreadMessages: List<Message>,
         sendReadReceipts: Boolean = true,
@@ -1539,7 +1563,7 @@ open class ChatRepository(
         }
     }
 
-    suspend fun markMessagesDelivered(
+    open suspend fun markMessagesDelivered(
         chatId: String,
         messages: List<Message>,
     ): Result<Unit> {

@@ -60,7 +60,7 @@ class WesalOptimizationAndBrandRegressionTest {
             FirebaseApp.initializeApp(
                 appContext,
                 FirebaseOptions.Builder()
-                    .setApplicationId("1:88281940418:android:ca69a2dbd770ee9b5f965b")
+                    .setApplicationId("1:88281940418:android:09cc7d6eff5f30b85f965b")
                     .setApiKey("AIzaSyTestKeyForRobolectricUnitTests0000")
                     .setProjectId("wesal-ff549")
                     .build(),

@@ -210,6 +210,7 @@ fun GuestAppShell(
     val scope = rememberCoroutineScope()
     val credentialManagerLazy = remember(context) { lazy { CredentialManager.create(context) } }
     val snackbarHostState = remember { SnackbarHostState() }
+    val shareFailedFallback = stringResource(id = R.string.share_app_apk_failed)
     val glass = LocalWesalColors.current
     val wallpaperPreset by themePreferencesRepository.wallpaperPresetFlow.collectAsStateWithLifecycle(
         initialValue = WallpaperPreset.OBSIDIAN_EMERALD
@@ -610,9 +611,9 @@ fun GuestAppShell(
                                         TopBarOverflowAction(stringResource(R.string.share_app_apk_short), Icons.Rounded.Share) {
                                             scope.launch {
                                                 ApkShareHelper.shareAppApk(context).onFailure { err ->
-                                                    snackbarHostState.showSnackbar(
-                                                        err.localizedMessage ?: context.getString(R.string.share_app_apk_failed)
-                                                    )
+                                                snackbarHostState.showSnackbar(
+                                                    err.localizedMessage ?: shareFailedFallback
+                                                )
                                                 }
                                             }
                                         },
@@ -1313,7 +1314,7 @@ fun GuestAppShell(
                                     scope.launch {
                                         ApkShareHelper.shareAppApk(context).onFailure { err ->
                                             snackbarHostState.showSnackbar(
-                                                err.localizedMessage ?: context.getString(R.string.share_app_apk_failed)
+                                                err.localizedMessage ?: shareFailedFallback
                                             )
                                         }
                                     }

@@ -155,6 +155,7 @@ fun SettingsTabScreen(
     val haptics = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
     val appName = stringResource(id = R.string.app_name)
+    val shareFailedFallback = stringResource(id = R.string.share_app_apk_failed)
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val tokens = WesalThemeTokens.colors
@@ -640,7 +641,7 @@ fun SettingsTabScreen(
                             scope.launch {
                                 ApkShareHelper.shareAppApk(context)
                                     .onFailure { err ->
-                                        onShowMessage(err.localizedMessage ?: context.getString(R.string.share_app_apk_failed))
+                                        onShowMessage(err.localizedMessage ?: shareFailedFallback)
                                     }
                                 isSharingApk = false
                             }

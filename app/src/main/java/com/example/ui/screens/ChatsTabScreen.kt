@@ -176,6 +176,7 @@ fun ChatsTabScreen(
     val pendingSyncChatCount = remember(allChats) { allChats.count { it.pendingSync } }
     val tokens = WesalThemeTokens.colors
     val context = LocalContext.current
+    val shareFailedFallback = stringResource(id = R.string.share_app_apk_failed)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -220,9 +221,9 @@ fun ChatsTabScreen(
         }
     }
 
-    val pinnedIds = profile?.pinnedChatIds?.toSet() ?: emptySet()
-    val mutedIds = profile?.mutedChatIds?.toSet() ?: emptySet()
-    val archivedIds = profile?.archivedChatIds?.toSet() ?: emptySet()
+    val pinnedIds = remember(profile?.pinnedChatIds) { profile?.pinnedChatIds?.toSet() ?: emptySet() }
+    val mutedIds = remember(profile?.mutedChatIds) { profile?.mutedChatIds?.toSet() ?: emptySet() }
+    val archivedIds = remember(profile?.archivedChatIds) { profile?.archivedChatIds?.toSet() ?: emptySet() }
 
     Box(modifier = modifier.fillMaxSize()) {
     Column(
@@ -308,7 +309,7 @@ fun ChatsTabScreen(
                     scope.launch {
                         ApkShareHelper.shareAppApk(context).onFailure { err ->
                             snackbarHostState.showSnackbar(
-                                err.localizedMessage ?: context.getString(R.string.share_app_apk_failed)
+                                err.localizedMessage ?: shareFailedFallback
                             )
                         }
                     }
@@ -654,10 +655,22 @@ fun ChatsTabScreen(
                                                 }
                                             },
                                         ) {
+                                            val typingDirectory = remember(chat.typingUsers, directoryMap) {
+                                                if (chat.typingUsers.isEmpty()) {
+                                                    emptyMap()
+                                                } else {
+                                                    buildMap {
+                                                        chat.typingUsers.keys.forEach { uid ->
+                                                            directoryMap[uid]?.let { put(uid, it) }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                             GlassChatRowCard(
                                                 chat = chat,
                                                 currentUserId = viewModel.currentUserId,
-                                                directoryMap = directoryMap,
+                                                peerDir = peer,
+                                                typingDirectory = typingDirectory,
                                                 draftText = draftsMap[chat.id].orEmpty(),
                                                 scheduledCount = scheduledCounts[chat.id] ?: 0,
                                                 photoBase64 = peer?.visiblePhotoBase64(),
@@ -977,7 +990,8 @@ private fun ChatActionSheetRow(
 private fun GlassChatRowCard(
     chat: Chat,
     currentUserId: String,
-    directoryMap: Map<String, DirectoryUser> = emptyMap(),
+    peerDir: DirectoryUser? = null,
+    typingDirectory: Map<String, DirectoryUser> = emptyMap(),
     draftText: String = "",
     scheduledCount: Int = 0,
     photoBase64: String? = null,
@@ -990,19 +1004,25 @@ private fun GlassChatRowCard(
     onLongClick: () -> Unit,
 ) {
     val tokens = WesalThemeTokens.colors
-    val title = remember(chat, currentUserId, directoryMap) {
-        chat.displayTitle(currentUserId, directoryMap)
+    val chatType = remember(chat.type) { chat.resolvedType() }
+    val title = remember(chat, currentUserId, peerDir?.displayName, chatType, isSavedMessages) {
+        if (chatType == ChatType.DIRECT && !isSavedMessages) {
+            peerDir?.displayName?.takeIf { it.isNotBlank() }
+                ?: chat.displayTitle(currentUserId, emptyMap())
+        } else {
+            chat.displayTitle(currentUserId, emptyMap())
+        }
     }
     val unread = remember(chat.unreadCounts, currentUserId) {
         chat.unreadCountFor(currentUserId)
     }
-    val chatType = remember(chat.type) { chat.resolvedType() }
     val isGroup = chatType == ChatType.GROUP
     val isChannel = chatType == ChatType.CHANNEL
     val isSentByMe = chat.lastMessageSenderId == currentUserId
     var typingTick by remember { mutableLongStateOf(0L) }
-    val typingNames = remember(chat.typingUsers, directoryMap, typingTick) {
-        chat.activeTypingNames(currentUserId, directoryMap = directoryMap)
+    val typingNames = remember(chat.typingUsers, typingDirectory, typingTick) {
+        if (chat.typingUsers.isEmpty()) emptyList()
+        else chat.activeTypingNames(currentUserId, directoryMap = typingDirectory)
     }
     LaunchedEffect(chat.typingUsers, typingTick) {
         val nextDelay = chat.nextTypingExpiryDelayMillis(currentUserId)
@@ -1010,11 +1030,6 @@ private fun GlassChatRowCard(
             delay(nextDelay)
             typingTick = System.currentTimeMillis()
         }
-    }
-    val peerDir = remember(chat, currentUserId, directoryMap, chatType, isSavedMessages) {
-        if (chatType == ChatType.DIRECT && !isSavedMessages) {
-            chat.peerId(currentUserId)?.let { directoryMap[it] }
-        } else null
     }
     val peerPresence = peerDir?.visiblePresenceStatus()
 

@@ -1715,7 +1715,8 @@ fun StatusStoryViewerDialog(
                 },
         ) {
             AnimatedContent(
-                targetState = currentStatus.id,
+                targetState = currentStatus,
+                contentKey = { it.id },
                 transitionSpec = {
                     ContentTransform(
                         targetContentEnter = fadeIn(tween(260)) + scaleIn(initialScale = 0.96f, animationSpec = tween(260)),
@@ -1723,10 +1724,10 @@ fun StatusStoryViewerDialog(
                     )
                 },
                 label = "StoryMediaStage",
-            ) { _ ->
-                when (currentStatus.resolvedType()) {
+            ) { animatedStatus ->
+                when (animatedStatus.resolvedType()) {
                     StatusType.TEXT -> {
-                        val gradientColors = statusPresetGradientColors(StatusBackgroundPreset.fromId(currentStatus.backgroundPreset))
+                        val gradientColors = statusPresetGradientColors(StatusBackgroundPreset.fromId(animatedStatus.backgroundPreset))
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1735,7 +1736,7 @@ fun StatusStoryViewerDialog(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = currentStatus.caption.orEmpty(),
+                                text = animatedStatus.caption.orEmpty(),
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
@@ -1745,20 +1746,20 @@ fun StatusStoryViewerDialog(
                         }
                     }
                     StatusType.IMAGE -> {
-                        if (!currentStatus.mediaUrl.isNullOrBlank() || !currentStatus.storagePath.isNullOrBlank()) {
+                        if (!animatedStatus.mediaUrl.isNullOrBlank() || !animatedStatus.storagePath.isNullOrBlank()) {
                             SupabaseStorageAsyncImage(
-                                mediaUrl = currentStatus.mediaUrl,
-                                storagePath = currentStatus.storagePath,
+                                mediaUrl = animatedStatus.mediaUrl,
+                                storagePath = animatedStatus.storagePath,
                                 contentDescription = "صورة القصة",
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
                             val bmp by produceState(
-                                initialValue = MediaCompressor.getCachedBitmap(currentStatus.mediaBase64),
-                                currentStatus.mediaBase64,
+                                initialValue = MediaCompressor.getCachedBitmap(animatedStatus.mediaBase64),
+                                animatedStatus.mediaBase64,
                             ) {
-                                value = MediaCompressor.decodeBase64ToBitmapAsync(currentStatus.mediaBase64)
+                                value = MediaCompressor.decodeBase64ToBitmapAsync(animatedStatus.mediaBase64)
                             }
                             val readyBmp = bmp
                             if (readyBmp != null) {
@@ -1772,20 +1773,20 @@ fun StatusStoryViewerDialog(
                         }
                     }
                     StatusType.VIDEO -> {
-                        var tempVideoFile by remember(currentStatus.id) { mutableStateOf<File?>(null) }
-                        var isLoadingVideo by remember(currentStatus.id) { mutableStateOf(false) }
-                        var videoLoadError by remember(currentStatus.id) { mutableStateOf<String?>(null) }
-                        var videoRetryCounter by remember(currentStatus.id) { mutableIntStateOf(0) }
+                        var tempVideoFile by remember(animatedStatus.id) { mutableStateOf<File?>(null) }
+                        var isLoadingVideo by remember(animatedStatus.id) { mutableStateOf(false) }
+                        var videoLoadError by remember(animatedStatus.id) { mutableStateOf<String?>(null) }
+                        var videoRetryCounter by remember(animatedStatus.id) { mutableIntStateOf(0) }
                         LaunchedEffect(
-                            currentStatus.id,
-                            currentStatus.mediaUrl,
-                            currentStatus.storagePath,
-                            currentStatus.mediaBase64,
+                            animatedStatus.id,
+                            animatedStatus.mediaUrl,
+                            animatedStatus.storagePath,
+                            animatedStatus.mediaBase64,
                             videoRetryCounter,
                         ) {
-                            val url = currentStatus.mediaUrl
-                            val path = currentStatus.storagePath
-                            val b64 = currentStatus.mediaBase64
+                            val url = animatedStatus.mediaUrl
+                            val path = animatedStatus.storagePath
+                            val b64 = animatedStatus.mediaBase64
                             isLoadingVideo = true
                             videoLoadError = null
                             val resolved = when {
@@ -1793,13 +1794,13 @@ fun StatusStoryViewerDialog(
                                     context = context,
                                     mediaUrl = url,
                                     storagePath = path,
-                                    cacheKey = "story_${currentStatus.id}",
+                                    cacheKey = "story_${animatedStatus.id}",
                                     extension = "mp4",
                                 )
                                 !b64.isNullOrBlank() -> MediaCompressor.writeBase64VideoToTempFile(
                                     context = context,
                                     base64 = b64,
-                                    cacheKey = "story_${currentStatus.id}",
+                                    cacheKey = "story_${animatedStatus.id}",
                                 )
                                 else -> null
                             }
@@ -1811,10 +1812,10 @@ fun StatusStoryViewerDialog(
                         }
 
                         val thumb by produceState(
-                            initialValue = MediaCompressor.getCachedBitmap(currentStatus.thumbnailBase64),
-                            currentStatus.thumbnailBase64,
+                            initialValue = MediaCompressor.getCachedBitmap(animatedStatus.thumbnailBase64),
+                            animatedStatus.thumbnailBase64,
                         ) {
-                            value = MediaCompressor.decodeBase64ToBitmapAsync(currentStatus.thumbnailBase64)
+                            value = MediaCompressor.decodeBase64ToBitmapAsync(animatedStatus.thumbnailBase64)
                         }
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             val vFile = tempVideoFile

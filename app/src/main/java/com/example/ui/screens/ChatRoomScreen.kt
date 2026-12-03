@@ -83,6 +83,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -318,16 +319,15 @@ fun ChatRoomScreen(
         }
     }
 
-    LaunchedEffect(chatState, messagesState) {
-        val chat = (chatState as? UiState.Success)?.data
-        val msgs = (messagesState as? UiState.Success)?.data
-        if (chat != null && msgs != null) {
-            viewModel.markMessagesDelivered(chat, msgs)
-            viewModel.markMessagesAsRead(chat, msgs)
+    val rawMessages = (messagesState as? UiState.Success)?.data ?: emptyList()
+    val currentChat = (chatState as? UiState.Success)?.data
+    val currentUnreadCount = currentChat?.unreadCountFor(viewModel.currentUserId) ?: 0
+    LaunchedEffect(currentChat?.id, currentUnreadCount, rawMessages.lastOrNull()?.id, rawMessages.size) {
+        if (currentChat != null && messagesState is UiState.Success) {
+            viewModel.markMessagesDelivered(currentChat, rawMessages)
+            viewModel.markMessagesAsRead(currentChat, rawMessages)
         }
     }
-
-    val rawMessages = (messagesState as? UiState.Success)?.data ?: emptyList()
     var seenIncomingInitialized by remember(viewModel.chatId) { mutableStateOf(false) }
     var lastKnownIncomingTailId by remember(viewModel.chatId) { mutableStateOf<String?>(null) }
     LaunchedEffect(rawMessages.lastOrNull()?.id, messagesState is UiState.Success) {
@@ -412,25 +412,38 @@ fun ChatRoomScreen(
                 it.senderId != viewModel.currentUserId && viewModel.currentUserId !in it.readBy
             }?.id
         }
-        val tailId = displayedMessages.lastOrNull()?.id
+        val tail = displayedMessages.lastOrNull()
+        val tailId = tail?.id
         if (displayedMessages.isNotEmpty() && !showInChatSearch && focusHandled && tailId != lastTailId) {
-            lastTailId = tailId
+            val isInitialScroll = lastTailId == null
+            val isOwnNewMessage = tail?.senderId == viewModel.currentUserId
             val offset = if (hasOlderMessages) 1 else 0
-            listState.animateScrollToItem(displayedMessages.lastIndex + offset)
+            val lastVisibleIdx = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val isNearBottom = lastVisibleIdx >= (displayedMessages.lastIndex + offset - 3)
+            lastTailId = tailId
+            if (isInitialScroll || isOwnNewMessage || isNearBottom) {
+                listState.animateScrollToItem(displayedMessages.lastIndex + offset)
+            }
         }
     }
 
-    val showScrollToBottom by remember(displayedMessages.size) {
+    val latestDisplayedMessages by rememberUpdatedState(displayedMessages)
+    val latestHasOlder by rememberUpdatedState(hasOlderMessages)
+    val latestShowInChatSearch by rememberUpdatedState(showInChatSearch)
+
+    val showScrollToBottom by remember {
         derivedStateOf {
+            val total = latestDisplayedMessages.size
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            displayedMessages.size > 4 && lastVisible < displayedMessages.lastIndex - 1
+            total > 4 && lastVisible < (total - 2)
         }
     }
 
-    val floatingDateLabel by remember(displayedMessages) {
+    val floatingDateLabel by remember {
         derivedStateOf {
-            val firstIdx = listState.firstVisibleItemIndex
-            displayedMessages.getOrNull(firstIdx)?.let { formatDateSeparator(it.createdAt) } ?: ""
+            val offset = if (latestHasOlder && !latestShowInChatSearch) 1 else 0
+            val firstMsgIdx = (listState.firstVisibleItemIndex - offset).coerceAtLeast(0)
+            latestDisplayedMessages.getOrNull(firstMsgIdx)?.let { formatDateSeparator(it.createdAt) } ?: ""
         }
     }
 

@@ -3,25 +3,27 @@
 ## 0. Permanent Backend Configuration & Agent Switching Rules (Single Source of Truth)
 GitHub is the single source of truth for Wesal's client and backend source configuration:
 - **Firebase Project ID:** `wesal-ff549` (Project Number: `88281940418`)
+- **Firebase Android App ID:** `1:88281940418:android:09cc7d6eff5f30b85f965b`
+- **Google Sign-In Web OAuth Client ID:** `88281940418-s96d4im4tfvbt0am8tgjr333ohu6q3eu.apps.googleusercontent.com`
 - **Firestore Database ID:** `(default)` (configured in `app/src/main/res/values/firebase_applet_config.xml` and `firebase.json`)
 - **Android Application ID:** `com.wesal.messaging.wesalff549` (Kotlin `namespace` remains `com.example`)
 - **Supabase Project Reference:** `fdljfaohfwlqdcroxpen` (`https://fdljfaohfwlqdcroxpen.supabase.co` in `backend-config.properties` and `supabase/config.toml`)
 - **Supabase Server-Side Edge Function Secrets (`media-gate`):** `FIREBASE_PROJECT_ID=wesal-ff549`, `FIRESTORE_DATABASE_ID=(default)` (kept strictly on Supabase, never committed to GitHub)
 
 **Mandatory Rules for AI Agents & Development Environments:**
-1. Inspect the committed GitHub configuration first (`app/google-services.json`, `app/src/main/res/values/firebase_applet_config.xml`, `firebase.json`, `backend-config.properties`, `supabase/config.toml`).
+1. Inspect the committed GitHub configuration first (`app/google-services.json`, `app/src/main/res/values/firebase_applet_config.xml`, `firebase.json`, `backend-config.properties`, `supabase/config.toml`) and run `gradle verifyCleanImport`.
 2. Never run `ProvisionFirebase`, never create a new Firebase project, and never create another Firestore database.
 3. Never replace `app/google-services.json` with an applet-generated file and never change `applicationId` without explicit authorization.
 4. Never replace Supabase project `fdljfaohfwlqdcroxpen` or overwrite production Edge Function secrets with guessed values.
 5. Never rebuild the backend architecture from scratch; preserve all existing authentication, data, security rules, and account isolation.
-6. If any configuration appears missing, report the exact missing item instead of generating a replacement.
-7. Never commit Service Role Keys, Supabase Secret Keys, Firebase Admin credentials, private signing keys (`.jks`/`.keystore`), or debug App Check tokens. (For local debug builds from a fresh GitHub clone, decode `debug.keystore` from tracked `debug.keystore.base64` via `base64 -d debug.keystore.base64 > debug.keystore`.)
+6. If any configuration appears missing, report the exact missing item instead of generating a replacement (`gradle validateBackendConfig` fails builds automatically on drift).
+7. Never commit Service Role Keys, Supabase Secret Keys, Firebase Admin credentials, private signing keys (`.jks`/`.keystore`), or debug App Check tokens. (For local debug builds from a fresh GitHub clone, decode `debug.keystore` from tracked `debug.keystore.base64` via `base64 -d debug.keystore.base64 > debug.keystore` — see `CLEAN_IMPORT_VERIFICATION.md`.)
 
 ## 1. Provisioned Runtime Backend
 This project (`wesal-ff549`) connects to Firebase Authentication (Google Sign-In via Jetpack Credential Manager), Cloud Firestore using database ID `(default)` (configured in `app/src/main/res/values/firebase_applet_config.xml`), Firebase AI Logic + App Check, Firebase Cloud Messaging (`WesalMessagingService`), and Supabase Storage (`wesal-voice`, `wesal-chat-media`, `wesal-statuses`, `wesal-avatars`) gated by the `media-gate` Edge Function.
 
 > **Environment & Storage Notes:**
-> - Tracked client backend configuration lives in `app/google-services.json`, `app/src/main/res/values/firebase_applet_config.xml`, and `backend-config.properties` (with optional `.env` local overrides). Server-only secrets such as `SUPABASE_SERVICE_ROLE_KEY` must remain exclusively in Supabase Edge Function secrets.
+> - Authoritative tracked client backend configuration lives strictly in `app/google-services.json`, `app/src/main/res/values/firebase_applet_config.xml`, and `backend-config.properties` (Gradle `validateBackendConfig` rejects conflicting overrides). Server-only secrets such as `SUPABASE_SERVICE_ROLE_KEY` must remain exclusively in Supabase Edge Function secrets.
 > - Voice messages up to 120 seconds record to `.m4a` and upload to Supabase Storage (`wesal-voice` at `voice_messages/{conversationId}/{messageId}.m4a` via `media-gate` signed URLs) through durable WorkManager retries (`MessageOutboxWorker`), storing metadata and `storagePath`/`mediaUrl` in Firestore.
 > - Text Status stories (`TEXT`) operate end-to-end via Firestore (`statuses/{statusId}`) with backend-enforced `audienceUids` privacy (`CONTACTS` default, `CUSTOM`, `EXCLUDE`, `EVERYONE`); photo/video story creation and voice/video calling UI workflows are temporarily disabled while keeping their architecture intact for a future phase.
 > - FCM push notifications suppress foreground banners when the user is already viewing the target conversation (`WesalNotificationHelper.activeChatId`).
