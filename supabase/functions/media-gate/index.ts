@@ -60,6 +60,8 @@ interface GateRequest {
   contentType?: string;
   fileSizeBytes?: number;
   durationMs?: number;
+  chatId?: string;
+  messageId?: string;
 }
 
 type PathTarget =
@@ -215,6 +217,7 @@ async function fetchFirestoreDocument(
 async function authorizeRequest(
   action: GateAction,
   target: PathTarget,
+  cleanPath: string,
   uid: string,
   firebaseToken: string,
   reqBody: GateRequest,
@@ -224,15 +227,59 @@ async function authorizeRequest(
 
   if (target.kind === "voice" || target.kind === "chat_media" || target.kind === "chat_file") {
     const chatRes = await fetchFirestoreDocument(`chats/${target.chatId}`, firebaseToken);
-    if (chatRes.status === 401 || chatRes.status === 403 || chatRes.status === 404 || !chatRes.doc?.fields) {
-      return { ok: false, status: 403, message: "Not authorized to access this conversation" };
-    }
-    const fields = chatRes.doc.fields;
+    const fields = chatRes.doc?.fields;
     const chatType = getString(fields, "type");
     const isPublicChannel = chatType === "CHANNEL" && getBoolean(fields, "publicChannel", false);
     const participantIds = getStringArray(fields, "participantIds");
-    if (!participantIds.includes(uid) && !(action === "sign-download" && isPublicChannel)) {
+    const hasOriginAccess =
+      chatRes.status === 200 &&
+      !!fields &&
+      (participantIds.includes(uid) || (action === "sign-download" && isPublicChannel));
+
+    if (!hasOriginAccess) {
+      // Allow zero-trust forwarded media downloads when the caller presents a destination
+      // chatId + messageId they can read in Firestore whose message literally points to cleanPath.
+      const fwdChatId = (reqBody.chatId ?? "").trim();
+      const fwdMessageId = (reqBody.messageId ?? "").trim();
+      if (
+        action === "sign-download" &&
+        isValidId(fwdChatId) &&
+        isValidId(fwdMessageId) &&
+        fwdChatId !== target.chatId
+      ) {
+        const destChatRes = await fetchFirestoreDocument(`chats/${fwdChatId}`, firebaseToken);
+        const destFields = destChatRes.doc?.fields;
+        const destType = getString(destFields, "type");
+        const destPublic = destType === "CHANNEL" && getBoolean(destFields, "publicChannel", false);
+        const destParticipants = getStringArray(destFields, "participantIds");
+        const canReadDestChat =
+          destChatRes.status === 200 &&
+          !!destFields &&
+          (destParticipants.includes(uid) || destPublic);
+        if (canReadDestChat) {
+          const destMsgRes = await fetchFirestoreDocument(
+            `chats/${fwdChatId}/messages/${fwdMessageId}`,
+            firebaseToken,
+          );
+          const msgFields = destMsgRes.doc?.fields;
+          const isDeleted = getBoolean(msgFields, "deleted", false);
+          const msgStoragePath = getString(msgFields, "storagePath");
+          const msgThumbStoragePath = getString(msgFields, "thumbnailStoragePath");
+          if (
+            destMsgRes.status === 200 &&
+            !!msgFields &&
+            !isDeleted &&
+            (msgStoragePath === cleanPath || msgThumbStoragePath === cleanPath)
+          ) {
+            return { ok: true };
+          }
+        }
+      }
       return { ok: false, status: 403, message: "Caller is not a conversation participant" };
+    }
+
+    if (!fields) {
+      return { ok: false, status: 403, message: "Not authorized to access this conversation" };
     }
 
     if (action === "sign-upload") {
@@ -409,6 +456,7 @@ Deno.serve(async (req: Request) => {
   const authz = await authorizeRequest(
     action,
     parsed.target,
+    parsed.cleanPath,
     verified.uid,
     verified.token,
     body,

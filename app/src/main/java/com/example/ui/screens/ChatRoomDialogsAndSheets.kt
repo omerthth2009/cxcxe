@@ -693,6 +693,8 @@ internal fun ChatRoomDialogsAndSheets(
             fileName = vidMsg.fileName,
             mimeType = vidMsg.mimeType,
             fileSizeBytes = vidMsg.fileSizeBytes,
+            chatId = vidMsg.chatId,
+            messageId = vidMsg.effectiveMessageId(),
             onDismiss = { fullscreenVideoMessageState.value = null },
             onShowSnackbar = onShowSnackbar,
         )

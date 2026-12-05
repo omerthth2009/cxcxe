@@ -570,6 +570,8 @@ object ChatMediaManager {
         mimeType: String? = null,
         fallbackKind: MediaAttachmentKind = MediaAttachmentKind.IMAGE,
         storageRepository: SupabaseStorageRepository = SupabaseStorageRepository.getInstance(),
+        chatId: String? = null,
+        messageId: String? = null,
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val ext = extensionForMime(mimeType, fallbackKind)
@@ -586,6 +588,8 @@ object ChatMediaManager {
                     storagePath = storagePath,
                     mediaUrl = mediaUrl,
                     destFile = targetFile,
+                    chatId = chatId,
+                    messageId = messageId,
                 )
                 val downloaded = downloadResult.getOrNull()
                 if (downloaded != null && downloaded.exists() && downloaded.length() > 0L) {
@@ -618,11 +622,18 @@ object ChatMediaManager {
         storagePath: String?,
         forceRefresh: Boolean = false,
         storageRepository: SupabaseStorageRepository = SupabaseStorageRepository.getInstance(),
+        chatId: String? = null,
+        messageId: String? = null,
     ): String? = withContext(Dispatchers.IO) {
         if (!forceRefresh && !mediaUrl.isNullOrBlank()) return@withContext mediaUrl
         val cleanPath = storagePath?.trim()?.takeIf { it.isNotBlank() }
         if (cleanPath != null) {
-            return@withContext storageRepository.createSignedDownloadUrl(cleanPath, forceRefresh = true).getOrNull()
+            return@withContext storageRepository.createSignedDownloadUrl(
+                storagePath = cleanPath,
+                forceRefresh = true,
+                chatId = chatId,
+                messageId = messageId,
+            ).getOrNull()
         }
         mediaUrl?.takeIf { it.isNotBlank() }
     }
@@ -643,6 +654,8 @@ object ChatMediaManager {
                 fallbackBase64 = message.mediaBase64,
                 mimeType = message.mimeType,
                 fallbackKind = kind,
+                chatId = message.chatId,
+                messageId = message.effectiveMessageId(),
             ).getOrThrow()
 
             val ext = extensionForMime(message.mimeType, kind)
@@ -721,6 +734,8 @@ object ChatMediaManager {
                 fallbackBase64 = message.mediaBase64,
                 mimeType = message.mimeType,
                 fallbackKind = kind,
+                chatId = message.chatId,
+                messageId = message.effectiveMessageId(),
             ).getOrThrow()
 
             val ext = extensionForMime(message.mimeType, kind)
@@ -919,6 +934,8 @@ object ChatMediaManager {
                         storagePath = message.storagePath,
                         mediaUrl = message.mediaUrl,
                         destFile = cacheFile,
+                        chatId = message.chatId,
+                        messageId = message.effectiveMessageId(),
                     )
                     resolved = downloadResult.isSuccess && cacheFile.exists() && cacheFile.length() > 0L
                     remoteError = downloadResult.exceptionOrNull()

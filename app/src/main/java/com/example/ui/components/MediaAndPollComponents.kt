@@ -280,6 +280,8 @@ fun VideoMessageContent(
                         contentScale = ContentScale.Crop,
                         sizePx = 720,
                         modifier = Modifier.fillMaxSize(),
+                        chatId = message.chatId,
+                        messageId = message.effectiveMessageId(),
                         loading = {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(
@@ -421,6 +423,8 @@ fun FullscreenVideoPlayerDialog(
     fileName: String? = null,
     mimeType: String? = null,
     fileSizeBytes: Long? = null,
+    chatId: String? = null,
+    messageId: String? = null,
     onDismiss: () -> Unit,
     onShowSnackbar: (String) -> Unit = {},
 ) {
@@ -433,6 +437,8 @@ fun FullscreenVideoPlayerDialog(
         fileName = fileName,
         mimeType = mimeType,
         fileSizeBytes = fileSizeBytes,
+        chatId = chatId,
+        messageId = messageId,
         onDismiss = onDismiss,
         onShowSnackbar = onShowSnackbar,
     )

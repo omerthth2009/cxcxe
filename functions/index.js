@@ -123,6 +123,7 @@ exports.notifyOnNewMessage = onDocumentCreated(
           channelId: "wesal_messages",
           data: {
             type: "MESSAGE",
+            recipientUid: String(uid),
             chatId: String(chatId),
             messageId: String(event.params.messageId),
             peerId: String(message.senderId || ""),
@@ -180,6 +181,7 @@ exports.notifyOnIncomingCall = onDocumentCreated(
       channelId: "wesal_calls",
       data: {
         type: "CALL",
+        recipientUid: String(call.calleeId),
         callId: String(event.params.callId),
         peerId: String(call.callerId || ""),
       },
@@ -228,11 +230,39 @@ exports.notifyOnContactRequest = onDocumentCreated(
       channelId: "wesal_messages",
       data: {
         type: "CONTACT_REQUEST",
+        recipientUid: String(req.toUid),
         peerId: String(req.fromUid || ""),
       },
     });
   }
 );
+
+async function deleteExpiredStatusObject(storagePath) {
+  const cleanPath = String(storagePath || "").trim().replace(/^\/+/, "");
+  if (!cleanPath) return;
+
+  const supabaseUrl = (process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
+  const supabaseServiceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  if (cleanPath.startsWith("statuses/")) {
+    if (supabaseUrl && supabaseServiceKey) {
+      const encodedPath = cleanPath
+        .split("/")
+        .map((segment) => encodeURIComponent(segment))
+        .join("/");
+      await fetch(`${supabaseUrl}/storage/v1/object/wesal-statuses/${encodedPath}`, {
+        method: "DELETE",
+        headers: {
+          apikey: supabaseServiceKey,
+          Authorization: `Bearer ${supabaseServiceKey}`,
+        },
+      }).catch(() => {});
+    }
+    return;
+  }
+
+  const bucket = admin.storage().bucket();
+  await bucket.file(cleanPath).delete().catch(() => {});
+}
 
 exports.expireOldStories = onSchedule("every 30 minutes", async () => {
   const now = admin.firestore.Timestamp.now();
@@ -244,13 +274,12 @@ exports.expireOldStories = onSchedule("every 30 minutes", async () => {
     .get();
 
   if (expiredSnap.empty) return;
-  const bucket = admin.storage().bucket();
   const batch = db.batch();
   await Promise.all(
     expiredSnap.docs.map(async (doc) => {
       const data = doc.data();
       if (data && typeof data.storagePath === "string" && data.storagePath.trim()) {
-        await bucket.file(data.storagePath.trim()).delete().catch(() => {});
+        await deleteExpiredStatusObject(data.storagePath);
       }
       batch.update(doc.ref, {
         active: false,

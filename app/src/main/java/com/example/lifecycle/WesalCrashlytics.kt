@@ -26,7 +26,8 @@ object WesalCrashlytics {
     const val TAG = "WesalCrashlytics"
     private const val MAX_EVENTS = 64
 
-    private val initialized = AtomicBoolean(false)
+    private val eventsInitialized = AtomicBoolean(false)
+    private val crashlyticsConfigured = AtomicBoolean(false)
     private val lock = Any()
     private val recordedEvents = ArrayDeque<CrashlyticsRecordedEvent>(MAX_EVENTS)
 
@@ -36,25 +37,32 @@ object WesalCrashlytics {
     fun initialize(context: Context) {
         val appCtx = context.applicationContext ?: context
         appContextRef = appCtx
-        if (!initialized.compareAndSet(false, true)) return
 
-        crashlyticsOrNull(appCtx)?.let { crashlytics ->
-            runCatching {
-                crashlytics.isCrashlyticsCollectionEnabled = true
-                crashlytics.setCustomKey("app_version_name", BuildConfig.VERSION_NAME)
-                crashlytics.setCustomKey("app_version_code", BuildConfig.VERSION_CODE)
-                crashlytics.setCustomKey("build_type", if (BuildConfig.DEBUG) "debug" else "release")
-                crashlytics.setCustomKey("device_sdk_int", Build.VERSION.SDK_INT)
-                crashlytics.log("WesalCrashlytics initialized")
-            }.onFailure { err ->
-                Log.w(TAG, "Crashlytics setup skipped: ${err.message}")
+        if (!crashlyticsConfigured.get()) {
+            crashlyticsOrNull(appCtx)?.let { crashlytics ->
+                if (crashlyticsConfigured.compareAndSet(false, true)) {
+                    runCatching {
+                        crashlytics.isCrashlyticsCollectionEnabled = true
+                        crashlytics.setCustomKey("app_version_name", BuildConfig.VERSION_NAME)
+                        crashlytics.setCustomKey("app_version_code", BuildConfig.VERSION_CODE)
+                        crashlytics.setCustomKey("build_type", if (BuildConfig.DEBUG) "debug" else "release")
+                        crashlytics.setCustomKey("device_sdk_int", Build.VERSION.SDK_INT)
+                        crashlytics.log("WesalCrashlytics initialized")
+                    }.onFailure { err ->
+                        crashlyticsConfigured.set(false)
+                        Log.w(TAG, "Crashlytics setup skipped: ${err.message}")
+                    }
+                }
             }
         }
-        appendEvent(
-            type = "INIT",
-            stage = "application",
-            message = "Crashlytics initialized (debug=${BuildConfig.DEBUG})",
-        )
+
+        if (eventsInitialized.compareAndSet(false, true)) {
+            appendEvent(
+                type = "INIT",
+                stage = "application",
+                message = "Crashlytics initialized (debug=${BuildConfig.DEBUG})",
+            )
+        }
     }
 
     fun logBreadcrumb(message: String) {

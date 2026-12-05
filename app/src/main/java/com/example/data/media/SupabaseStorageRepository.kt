@@ -202,6 +202,8 @@ class SupabaseStorageRepository(
     suspend fun createSignedDownloadUrl(
         storagePath: String,
         forceRefresh: Boolean = false,
+        chatId: String? = null,
+        messageId: String? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val cfg = requireConfig()
@@ -215,6 +217,8 @@ class SupabaseStorageRepository(
                 uid = uid,
                 storagePath = cleanPath,
                 forceRefresh = forceRefresh,
+                chatId = chatId,
+                messageId = messageId,
             )
             Result.success(url)
         } catch (e: CancellationException) {
@@ -229,6 +233,8 @@ class SupabaseStorageRepository(
         mediaUrl: String?,
         destFile: File,
         operationId: String? = null,
+        chatId: String? = null,
+        messageId: String? = null,
     ): Result<File> = withContext(Dispatchers.IO) {
         try {
             if (destFile.exists() && destFile.length() > 0L) {
@@ -252,7 +258,12 @@ class SupabaseStorageRepository(
 
             val cleanPath = storagePath?.trim()?.takeIf { it.isNotBlank() }
             if (cleanPath != null) {
-                val freshUrl = createSignedDownloadUrl(cleanPath, forceRefresh = true).getOrElse { err ->
+                val freshUrl = createSignedDownloadUrl(
+                    storagePath = cleanPath,
+                    forceRefresh = true,
+                    chatId = chatId,
+                    messageId = messageId,
+                ).getOrElse { err ->
                     throw (lastError ?: err)
                 }
                 streamGetToFile(freshUrl, destFile, operationId)
@@ -328,6 +339,8 @@ class SupabaseStorageRepository(
         uid: String,
         storagePath: String,
         forceRefresh: Boolean,
+        chatId: String? = null,
+        messageId: String? = null,
     ): String {
         val cacheKey = uid to storagePath
         val now = clockMillis()
@@ -341,6 +354,12 @@ class SupabaseStorageRepository(
         val payload = JSONObject().apply {
             put("action", "sign-download")
             put("storagePath", storagePath)
+            val cleanChatId = chatId?.trim()?.takeIf { it.isNotBlank() }
+            val cleanMessageId = messageId?.trim()?.takeIf { it.isNotBlank() }
+            if (cleanChatId != null && cleanMessageId != null) {
+                put("chatId", cleanChatId)
+                put("messageId", cleanMessageId)
+            }
         }
         val json = callMediaGate(cfg, payload)
         val rawUrl = json.optString("signedUrl").trim()

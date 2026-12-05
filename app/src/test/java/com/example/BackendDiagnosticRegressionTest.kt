@@ -194,4 +194,49 @@ class BackendDiagnosticRegressionTest {
         assertFalse(BackendConfigValidator.validateSnapshot(valid.copy(supabaseUrl = "https://other.supabase.co")).isValid)
         assertFalse(BackendConfigValidator.validateSnapshot(valid.copy(supabaseAnonKey = "sb_secret_forbidden")).isValid)
     }
+
+    @Test
+    fun `firestore indexes and cloud functions include pagination indexes, recipientUid isolation, and Supabase story cleanup`() {
+        val repoRoot = listOf(java.io.File("."), java.io.File(".."))
+            .firstOrNull { java.io.File(it, "firestore.indexes.json").exists() }
+            ?: error("Could not locate repository root for firestore.indexes.json")
+
+        val indexesJson = JSONObject(java.io.File(repoRoot, "firestore.indexes.json").readText())
+        val indexes = indexesJson.getJSONArray("indexes")
+        var hasMessagesDesc = false
+        var hasStatusesAuthor = false
+        for (i in 0 until indexes.length()) {
+            val idx = indexes.getJSONObject(i)
+            val group = idx.getString("collectionGroup")
+            val fields = idx.getJSONArray("fields")
+            if (group == "messages" && fields.length() == 2) {
+                val f0 = fields.getJSONObject(0)
+                val f1 = fields.getJSONObject(1)
+                if (f0.optString("fieldPath") == "participantIds" &&
+                    f0.optString("arrayConfig") == "CONTAINS" &&
+                    f1.optString("fieldPath") == "createdAt" &&
+                    f1.optString("order") == "DESCENDING"
+                ) {
+                    hasMessagesDesc = true
+                }
+            }
+            if (group == "statuses" && fields.length() == 2) {
+                val f0 = fields.getJSONObject(0)
+                val f1 = fields.getJSONObject(1)
+                if (f0.optString("fieldPath") == "active" &&
+                    f1.optString("fieldPath") == "authorId"
+                ) {
+                    hasStatusesAuthor = true
+                }
+            }
+        }
+        assertTrue("Missing composite index on messages (participantIds CONTAINS, createdAt DESCENDING)", hasMessagesDesc)
+        assertTrue("Missing composite index on statuses (active ASCENDING, authorId ASCENDING)", hasStatusesAuthor)
+
+        val functionsSrc = java.io.File(repoRoot, "functions/index.js").readText()
+        val recipientUidMatches = Regex("recipientUid:\\s*String\\(").findAll(functionsSrc).count()
+        assertTrue("Expected recipientUid in notifyOnNewMessage, notifyOnIncomingCall, notifyOnContactRequest", recipientUidMatches >= 3)
+        assertTrue(functionsSrc.contains("wesal-statuses"))
+        assertTrue(functionsSrc.contains("deleteExpiredStatusObject"))
+    }
 }

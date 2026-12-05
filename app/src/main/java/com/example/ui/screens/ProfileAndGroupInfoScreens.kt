@@ -1756,6 +1756,8 @@ private fun SharedContentSection(
                                                     contentDescription = "صورة مشتركة",
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),
+                                                    chatId = msg.chatId,
+                                                    messageId = msg.effectiveMessageId(),
                                                 )
                                             } else if (readyBmp != null) {
                                                 Image(
@@ -1817,6 +1819,8 @@ private fun SharedContentSection(
                                                     contentDescription = "فيديو مشترك",
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),
+                                                    chatId = vid.chatId,
+                                                    messageId = vid.effectiveMessageId(),
                                                 )
                                             }
                                             Icon(Icons.Rounded.PlayArrow, contentDescription = "تشغيل", tint = Color.White, modifier = Modifier.size(34.dp))

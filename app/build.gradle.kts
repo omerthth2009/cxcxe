@@ -94,12 +94,8 @@ android {
     }
   }
 
-  val requestedTasks = gradle.startParameter.taskNames.joinToString(" ").lowercase()
-  val enableReleaseApkSplits =
-    requestedTasks.contains("release") && !requestedTasks.contains("bundle")
   val enableAbiSplits =
-    enableReleaseApkSplits ||
-      (project.findProperty("wesalAbiSplits")?.toString()?.toBooleanStrictOrNull() == true)
+    project.findProperty("wesalAbiSplits")?.toString()?.toBooleanStrictOrNull() == true
   if (enableAbiSplits) {
     splits {
       abi {

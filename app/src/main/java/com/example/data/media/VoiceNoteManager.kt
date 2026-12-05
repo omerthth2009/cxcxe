@@ -462,6 +462,7 @@ class VoiceNoteManager(
                     base64 = base64,
                     storagePath = storagePath,
                     localFilePath = localFilePath,
+                    chatId = chatId,
                 )
                 if (audioFile == null || !audioFile.exists() || audioFile.length() <= 0L) {
                     _playbackState.value = PlaybackState(
@@ -586,6 +587,7 @@ class VoiceNoteManager(
         base64: String?,
         storagePath: String? = null,
         localFilePath: String? = null,
+        chatId: String? = null,
     ): Pair<File?, String?> = withContext(Dispatchers.IO) {
         if (!localFilePath.isNullOrBlank()) {
             val local = File(localFilePath)
@@ -611,6 +613,8 @@ class VoiceNoteManager(
                 storagePath = storagePath,
                 mediaUrl = mediaUrl,
                 destFile = cached,
+                chatId = chatId,
+                messageId = messageId,
             )
             val resolvedFile = downloadResult.getOrNull()
             if (resolvedFile != null && resolvedFile.exists() && resolvedFile.length() > 0L) {

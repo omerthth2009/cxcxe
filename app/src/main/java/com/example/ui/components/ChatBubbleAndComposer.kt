@@ -787,6 +787,8 @@ fun GlassMessageBubble(
                                                         contentScale = ContentScale.Crop,
                                                         sizePx = 720,
                                                         modifier = Modifier.fillMaxSize(),
+                                                        chatId = message.chatId,
+                                                        messageId = message.effectiveMessageId(),
                                                         loading = {
                                                             Box(
                                                                 modifier = Modifier.fillMaxSize(),

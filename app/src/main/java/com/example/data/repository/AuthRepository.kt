@@ -2294,6 +2294,12 @@ open class AuthRepository(
     suspend fun deleteAccount(credentialManager: CredentialManager): Result<Unit> {
         return try {
             val user = auth.currentUser ?: return Result.failure(IllegalStateException("لا يوجد حساب مسجل"))
+            val lastSignInMs = user.metadata?.lastSignInTimestamp ?: 0L
+            if (lastSignInMs > 0L && (System.currentTimeMillis() - lastSignInMs) > 4L * 60_000L) {
+                return Result.failure(
+                    IllegalStateException("لأسباب أمنية، يرجى تسجيل الخروج وإعادة تسجيل الدخول مجدداً ثم المحاولة لحذف الحساب")
+                )
+            }
             val uid = user.uid
             // Clean username mapping, backups, sessions, bookmarks, notifications then user docs
             runCatching {

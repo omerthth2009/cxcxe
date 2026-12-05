@@ -326,6 +326,8 @@ fun ZoomableFullscreenImageDialog(
                 fallbackBase64 = message.mediaBase64,
                 mimeType = message.mimeType,
                 fallbackKind = MediaAttachmentKind.IMAGE,
+                chatId = message.chatId,
+                messageId = message.effectiveMessageId(),
             ).onSuccess { file ->
                 resolvedModel = file
             }
@@ -338,6 +340,8 @@ fun ZoomableFullscreenImageDialog(
                 fallbackBase64 = message.mediaBase64,
                 mimeType = message.mimeType,
                 fallbackKind = MediaAttachmentKind.IMAGE,
+                chatId = message.chatId,
+                messageId = message.effectiveMessageId(),
             ).onSuccess { file ->
                 resolvedModel = file
             }.onFailure {
@@ -424,6 +428,8 @@ fun ZoomableFullscreenImageDialog(
                                             mediaUrl = null,
                                             storagePath = message.storagePath,
                                             forceRefresh = true,
+                                            chatId = message.chatId,
+                                            messageId = message.effectiveMessageId(),
                                         )
                                         if (!fresh.isNullOrBlank()) {
                                             resolvedModel = fresh
@@ -460,6 +466,8 @@ fun ZoomableFullscreenImageDialog(
                                                         mediaUrl = null,
                                                         storagePath = message.storagePath,
                                                         forceRefresh = true,
+                                                        chatId = message.chatId,
+                                                        messageId = message.effectiveMessageId(),
                                                     )
                                                     if (!fresh.isNullOrBlank()) {
                                                         resolvedModel = fresh
@@ -658,11 +666,14 @@ fun Media3VideoPlayerDialog(
     fileName: String? = null,
     mimeType: String? = null,
     fileSizeBytes: Long? = null,
+    chatId: String? = null,
+    messageId: String? = null,
     onDismiss: () -> Unit,
     onShowSnackbar: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val effectiveMsgId = messageId?.takeIf { it.isNotBlank() } ?: cacheKey.removePrefix("msg_")
 
     var playbackUri by remember(cacheKey) { mutableStateOf<Uri?>(null) }
     var sourceError by remember(cacheKey) { mutableStateOf<String?>(null) }
@@ -676,10 +687,11 @@ fun Media3VideoPlayerDialog(
     var isSaving by remember { mutableStateOf(false) }
     var isSharing by remember { mutableStateOf(false) }
 
-    val syntheticMessage = remember(cacheKey, videoUrl, storagePath, videoBase64, fileName, mimeType, fileSizeBytes, caption) {
+    val syntheticMessage = remember(cacheKey, videoUrl, storagePath, videoBase64, fileName, mimeType, fileSizeBytes, caption, chatId, effectiveMsgId) {
         Message(
-            id = cacheKey.removePrefix("msg_"),
-            messageId = cacheKey.removePrefix("msg_"),
+            id = effectiveMsgId,
+            messageId = effectiveMsgId,
+            chatId = chatId.orEmpty(),
             type = "VIDEO",
             text = caption,
             mediaUrl = videoUrl,
@@ -719,6 +731,8 @@ fun Media3VideoPlayerDialog(
                 fallbackBase64 = videoBase64.takeIf { it.isNotBlank() },
                 mimeType = mimeType ?: "video/mp4",
                 fallbackKind = MediaAttachmentKind.VIDEO,
+                chatId = chatId,
+                messageId = effectiveMsgId,
             )
             return@LaunchedEffect
         }
@@ -731,6 +745,8 @@ fun Media3VideoPlayerDialog(
             fallbackBase64 = videoBase64.takeIf { it.isNotBlank() },
             mimeType = mimeType ?: "video/mp4",
             fallbackKind = MediaAttachmentKind.VIDEO,
+            chatId = chatId,
+            messageId = effectiveMsgId,
         ).onSuccess { file ->
             playbackUri = Uri.fromFile(file)
         }.onFailure { err ->
@@ -772,6 +788,8 @@ fun Media3VideoPlayerDialog(
                         fallbackBase64 = videoBase64.takeIf { it.isNotBlank() },
                         mimeType = mimeType ?: "video/mp4",
                         fallbackKind = MediaAttachmentKind.VIDEO,
+                        chatId = chatId,
+                        messageId = effectiveMsgId,
                     )
                     recovered.onSuccess { file ->
                         sourceError = null
@@ -1056,6 +1074,8 @@ fun SupabaseStorageAsyncImage(
     contentScale: ContentScale = ContentScale.Crop,
     sizePx: Int? = null,
     modifier: Modifier = Modifier,
+    chatId: String? = null,
+    messageId: String? = null,
     loading: @Composable (() -> Unit)? = null,
     error: @Composable ((onRetry: () -> Unit) -> Unit)? = null,
 ) {
@@ -1066,10 +1086,16 @@ fun SupabaseStorageAsyncImage(
     var refreshBusy by remember(mediaUrl, storagePath) { mutableStateOf(false) }
     var retryCounter by remember(mediaUrl, storagePath) { mutableIntStateOf(0) }
 
-    LaunchedEffect(mediaUrl, storagePath) {
+    LaunchedEffect(mediaUrl, storagePath, chatId, messageId) {
         if (activeUrl.isNullOrBlank() && !storagePath.isNullOrBlank()) {
             refreshBusy = true
-            activeUrl = ChatMediaManager.resolveFreshDownloadUrl(null, storagePath, forceRefresh = true)
+            activeUrl = ChatMediaManager.resolveFreshDownloadUrl(
+                mediaUrl = null,
+                storagePath = storagePath,
+                forceRefresh = true,
+                chatId = chatId,
+                messageId = messageId,
+            )
             attemptedRefresh = true
             refreshBusy = false
         }
@@ -1083,7 +1109,13 @@ fun SupabaseStorageAsyncImage(
             error {
                 scope.launch {
                     refreshBusy = true
-                    activeUrl = ChatMediaManager.resolveFreshDownloadUrl(null, storagePath, forceRefresh = true)
+                    activeUrl = ChatMediaManager.resolveFreshDownloadUrl(
+                        mediaUrl = null,
+                        storagePath = storagePath,
+                        forceRefresh = true,
+                        chatId = chatId,
+                        messageId = messageId,
+                    )
                     refreshBusy = false
                     retryCounter++
                 }
@@ -1109,7 +1141,13 @@ fun SupabaseStorageAsyncImage(
             if (!attemptedRefresh && !storagePath.isNullOrBlank()) {
                 attemptedRefresh = true
                 scope.launch {
-                    val fresh = ChatMediaManager.resolveFreshDownloadUrl(null, storagePath, forceRefresh = true)
+                    val fresh = ChatMediaManager.resolveFreshDownloadUrl(
+                        mediaUrl = null,
+                        storagePath = storagePath,
+                        forceRefresh = true,
+                        chatId = chatId,
+                        messageId = messageId,
+                    )
                     if (!fresh.isNullOrBlank()) {
                         activeUrl = fresh
                         retryCounter++
@@ -1124,7 +1162,13 @@ fun SupabaseStorageAsyncImage(
             if (attemptedRefresh || storagePath.isNullOrBlank()) {
                 error?.invoke {
                     scope.launch {
-                        val fresh = ChatMediaManager.resolveFreshDownloadUrl(null, storagePath, forceRefresh = true)
+                        val fresh = ChatMediaManager.resolveFreshDownloadUrl(
+                            mediaUrl = null,
+                            storagePath = storagePath,
+                            forceRefresh = true,
+                            chatId = chatId,
+                            messageId = messageId,
+                        )
                         if (!fresh.isNullOrBlank()) activeUrl = fresh
                         retryCounter++
                     }

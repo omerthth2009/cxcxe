@@ -59,6 +59,7 @@ class SupabaseStorageAndMediaTest {
         private val chatParticipants: Map<String, Set<String>> = mapOf(
             "chat_alice_bob" to setOf("uid_alice", "uid_bob"),
         ),
+        private val forwardedMessageRefs: Map<Pair<String, String>, String> = emptyMap(),
     ) : Interceptor {
 
         val objects = ConcurrentHashMap<String, ByteArray>()
@@ -116,7 +117,15 @@ class SupabaseStorageAndMediaTest {
             if (bucket == SupabaseStorageRepository.BUCKET_VOICE || bucket == SupabaseStorageRepository.BUCKET_CHAT_MEDIA) {
                 val chatId = segments.getOrNull(1).orEmpty()
                 val allowedUids = chatParticipants[chatId] ?: emptySet()
-                if (callerUid !in allowedUids) {
+                val hasOriginAccess = callerUid in allowedUids
+                val fwdChatId = bodyJson.optString("chatId")
+                val fwdMsgId = bodyJson.optString("messageId")
+                val hasForwardedAccess = action == "sign-download" &&
+                    fwdChatId.isNotBlank() &&
+                    fwdMsgId.isNotBlank() &&
+                    callerUid in (chatParticipants[fwdChatId] ?: emptySet()) &&
+                    forwardedMessageRefs[fwdChatId to fwdMsgId] == storagePath
+                if (!hasOriginAccess && !hasForwardedAccess) {
                     return jsonResponse(
                         req,
                         403,
@@ -476,5 +485,58 @@ class SupabaseStorageAndMediaTest {
             "https://www.openstreetmap.org/?mlat=33.315200&mlon=44.366100#map=16/33.315200/44.366100",
             buildOsmWebMapUrl(33.3152, 44.3661, 16),
         )
+    }
+
+    @Test
+    fun `cross-chat forwarded media sends destination chatId and messageId for recipient authorization while blocking unauthorized callers`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val origPath = "chat_media/chat_alice_bob/uid_alice/forwarded_pic.jpg"
+        val backend = FakeSupabaseBackend(
+            chatParticipants = mapOf(
+                "chat_alice_bob" to setOf("uid_alice", "uid_bob"),
+                "chat_bob_charlie" to setOf("uid_bob", "uid_charlie"),
+            ),
+            forwardedMessageRefs = mapOf(("chat_bob_charlie" to "msg_fwd_1") to origPath),
+        )
+        val activeUid = AtomicReference<String?>("uid_alice")
+        val repo = createRepo(backend, activeUid)
+
+        val payload = "forwarded_photo_bytes".toByteArray()
+        val srcFile = File(context.cacheDir, "fwd_src.jpg").apply { writeBytes(payload) }
+        assertTrue(repo.uploadFile(origPath, srcFile, "image/jpeg").isSuccess)
+
+        // Charlie is only in chat_bob_charlie (not chat_alice_bob): direct download without forwarded ref fails (403)
+        activeUid.set("uid_charlie")
+        val noContextRes = repo.createSignedDownloadUrl(origPath, forceRefresh = true)
+        assertTrue(noContextRes.isFailure)
+        assertTrue(noContextRes.exceptionOrNull() is SupabaseAccessDeniedException)
+
+        // With forwarded destination chatId + messageId, Charlie can download via ChatMediaManager
+        val charlieFileRes = ChatMediaManager.resolvePlayableOrViewableFile(
+            context = context,
+            cacheKey = "fwd_charlie_test",
+            mediaUrl = null,
+            storagePath = origPath,
+            mimeType = "image/jpeg",
+            storageRepository = repo,
+            chatId = "chat_bob_charlie",
+            messageId = "msg_fwd_1",
+        )
+        assertTrue("Expected Charlie forwarded media download success: ${charlieFileRes.exceptionOrNull()}", charlieFileRes.isSuccess)
+        assertArrayEquals(payload, charlieFileRes.getOrThrow().readBytes())
+
+        // Unauthorized Eve spoofing destination chatId/messageId still fails (403)
+        activeUid.set("uid_eve")
+        val eveRes = repo.createSignedDownloadUrl(
+            storagePath = origPath,
+            forceRefresh = true,
+            chatId = "chat_bob_charlie",
+            messageId = "msg_fwd_1",
+        )
+        assertTrue(eveRes.isFailure)
+        assertTrue(eveRes.exceptionOrNull() is SupabaseAccessDeniedException)
+
+        srcFile.delete()
+        charlieFileRes.getOrNull()?.delete()
     }
 }
