@@ -14,8 +14,11 @@ import com.example.data.firestore.FirestoreProvider
 import com.example.data.model.ScheduledMessage
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.ChatRepository
+import com.example.lifecycle.ErrorDomain
+import com.example.lifecycle.WesalCrashlytics
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import java.util.concurrent.TimeUnit
 
@@ -47,8 +50,26 @@ class ScheduledMessageWorker(
         return try {
             chatRepository.dispatchDueScheduledMessages(emptyList(), senderName)
             Result.success()
-        } catch (_: Exception) {
-            if (runAttemptCount < 4) Result.retry() else Result.failure()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (runAttemptCount < 4) {
+                WesalCrashlytics.logWarning(
+                    domain = ErrorDomain.WORKER,
+                    stage = "scheduled_message_retry",
+                    message = "Scheduled message worker retrying (attempt=$runAttemptCount)",
+                    throwable = e,
+                )
+                Result.retry()
+            } else {
+                WesalCrashlytics.reportError(
+                    domain = ErrorDomain.WORKER,
+                    stage = "scheduled_message_worker",
+                    throwable = e,
+                    extras = mapOf("attempt" to runAttemptCount.toString()),
+                )
+                Result.failure()
+            }
         }
     }
 

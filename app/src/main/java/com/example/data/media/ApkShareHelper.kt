@@ -11,6 +11,8 @@ import androidx.core.app.ShareCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import com.example.R
+import com.example.lifecycle.ErrorDomain
+import com.example.lifecycle.WesalCrashlytics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -85,6 +87,11 @@ object ApkShareHelper {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to prepare APK for sharing", e)
+            WesalCrashlytics.reportError(
+                domain = ErrorDomain.SYSTEM,
+                stage = "apk_share_prepare",
+                throwable = e,
+            )
             Result.failure(e)
         }
     }
@@ -131,6 +138,11 @@ object ApkShareHelper {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to open Android Sharesheet for APK", e)
+            WesalCrashlytics.reportError(
+                domain = ErrorDomain.SYSTEM,
+                stage = "apk_share_launch",
+                throwable = e,
+            )
             Result.failure(e)
         }
     }

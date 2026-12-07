@@ -1,6 +1,7 @@
 package com.example.data.model
 
 import androidx.annotation.Keep
+import androidx.compose.runtime.Immutable
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.Exclude
@@ -395,6 +396,7 @@ data class CustomFolder(
     }
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class PrivateUser(
@@ -571,6 +573,7 @@ data class SessionRecord(
     @ServerTimestamp val createdAt: Timestamp? = null,
 )
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class DirectoryUser(
@@ -710,6 +713,7 @@ enum class NotificationTonePreset(
     }
 }
 
+@Immutable
 data class MessageTranslationUiState(
     val targetLang: String = "العربية",
     val translatedText: String = "",
@@ -717,6 +721,7 @@ data class MessageTranslationUiState(
     val error: String? = null,
 )
 
+@Immutable
 data class VoiceTranscriptUiState(
     val transcript: String = "",
     val isLoading: Boolean = false,
@@ -769,6 +774,7 @@ enum class OutboxStatus(val labelAr: String) {
     }
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class OutboxMessage(
@@ -849,6 +855,7 @@ data class OutboxMessage(
     }
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class Chat(
@@ -977,6 +984,7 @@ data class Chat(
     }
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class Message(
@@ -1086,6 +1094,7 @@ data class Message(
     }
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class StatusItem(
@@ -1133,6 +1142,7 @@ data class StatusItem(
     }
 }
 
+@Immutable
 data class AuthorStatusGroup(
     val authorId: String,
     val authorName: String,

@@ -1103,6 +1103,14 @@ object MediaCompressor {
             (value.allocationByteCount / 1024).coerceAtLeast(1)
     }
 
+    fun clearBitmapCache() {
+        runCatching { bitmapCache.evictAll() }
+    }
+
+    fun trimBitmapCache() {
+        runCatching { bitmapCache.trimToSize(bitmapCache.maxSize() / 2) }
+    }
+
     private fun cacheKeyFor(base64: String): String =
         "${base64.length}:${base64.hashCode()}"
 

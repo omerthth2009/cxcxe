@@ -2133,14 +2133,20 @@ open class ChatRepository(
     suspend fun cancelActiveUpload(item: OutboxMessage): Result<Unit> {
         cancelledUploadIds.add(item.id)
         storageRepository.cancelTransfer(item.id)
-        activeUploadJobs.remove(item.id)?.cancel()
+        val activeJob = activeUploadJobs.remove(item.id)
+        activeJob?.cancel()
+        // Wait briefly for in-flight dispatch cancellation cleanup to delete any uncommitted
+        // Storage blob while the outboxMessages document still exists for media-gate authz.
+        withTimeoutOrNull(1_500L) { activeJob?.join() }
         _uploadProgressFlow.update { it - item.id }
         ChatMediaManager.cleanupStagedFiles(item.localFilePath, item.localThumbnailPath)
-        if (!item.storagePath.isNullOrBlank()) {
-            runCatching { storageRepository.deleteObject(item.storagePath) }
-        }
-        if (!item.thumbnailStoragePath.isNullOrBlank()) {
-            runCatching { storageRepository.deleteObject(item.thumbnailStoragePath) }
+        withContext(NonCancellable) {
+            if (!item.storagePath.isNullOrBlank()) {
+                runCatching { storageRepository.deleteObject(item.storagePath) }
+            }
+            if (!item.thumbnailStoragePath.isNullOrBlank()) {
+                runCatching { storageRepository.deleteObject(item.thumbnailStoragePath) }
+            }
         }
         return deleteOutboxMessage(item.id)
     }
@@ -2251,8 +2257,9 @@ open class ChatRepository(
                 val path = resolvedStoragePath ?: "voice_messages/${targetChat.id}/${item.id}.m4a"
                 val mime = item.mimeType?.takeIf { it.isNotBlank() } ?: "audio/mp4"
                 _uploadProgressFlow.update {
-                    it + (item.id to MediaUploadProgress(item.id, 0.05f, 0L, actualBytes, "جارٍ رفع البصمة الصوتية…"))
+                    it + (item.id to MediaUploadProgress.handshake(item.id, actualBytes, "جارٍ تجهيز رفع البصمة الصوتية…"))
                 }
+                withTimeoutOrNull(1_200L) { runCatching { db.waitForPendingWrites().await() } }
                 activeUploadJobs[item.id] = kotlin.coroutines.coroutineContext.job
                 val uploadResult = try {
                     storageRepository.uploadFile(
@@ -2261,11 +2268,23 @@ open class ChatRepository(
                         contentType = mime,
                         durationMs = item.durationMs?.takeIf { it > 0L },
                         operationId = item.id,
+                        chatId = targetChat.id,
+                        messageId = item.id,
+                        onPhaseChange = { phase ->
+                            when (phase) {
+                                com.example.data.media.UploadPhase.HANDSHAKE -> _uploadProgressFlow.update {
+                                    it + (item.id to MediaUploadProgress.handshake(item.id, actualBytes, "جارٍ تجهيز رفع البصمة الصوتية…"))
+                                }
+                                com.example.data.media.UploadPhase.FINALIZING -> _uploadProgressFlow.update {
+                                    it + (item.id to MediaUploadProgress.finalizing(item.id, actualBytes, "جارٍ تأكيد إرسال الصوت…"))
+                                }
+                                else -> Unit
+                            }
+                        },
                         onProgress = { uploaded, total ->
                             val safeTotal = total.takeIf { it > 0L } ?: actualBytes
-                            val fraction = (uploaded.toFloat() / safeTotal.toFloat()).coerceIn(0.05f, 0.96f)
                             _uploadProgressFlow.update {
-                                it + (item.id to MediaUploadProgress(item.id, fraction, uploaded, safeTotal, "جارٍ رفع البصمة الصوتية…"))
+                                it + (item.id to MediaUploadProgress.uploading(item.id, uploaded, safeTotal, "جارٍ رفع البصمة الصوتية…"))
                             }
                         },
                     ).getOrThrow()
@@ -2273,7 +2292,9 @@ open class ChatRepository(
                     activeUploadJobs.remove(item.id)
                 }
                 if (item.id in cancelledUploadIds) {
-                    runCatching { storageRepository.deleteObject(uploadResult.storagePath) }
+                    withContext(NonCancellable) {
+                        runCatching { storageRepository.deleteObject(uploadResult.storagePath) }
+                    }
                     throw CancellationException("تم إلغاء رفع البصمة الصوتية")
                 }
                 resolvedMediaUrl = uploadResult.mediaUrl
@@ -2326,8 +2347,9 @@ open class ChatRepository(
             val resolvedMime = item.mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
             try {
                 _uploadProgressFlow.update {
-                    it + (item.id to MediaUploadProgress(item.id, 0.05f, 0L, actualBytes, "جارٍ رفع المستند…"))
+                    it + (item.id to MediaUploadProgress.handshake(item.id, actualBytes, "جارٍ تجهيز رفع المستند…"))
                 }
+                withTimeoutOrNull(1_200L) { runCatching { db.waitForPendingWrites().await() } }
                 activeUploadJobs[item.id] = kotlin.coroutines.coroutineContext.job
                 val uploadResult = try {
                     storageRepository.uploadFile(
@@ -2335,11 +2357,23 @@ open class ChatRepository(
                         file = localFile,
                         contentType = resolvedMime,
                         operationId = item.id,
+                        chatId = targetChat.id,
+                        messageId = item.id,
+                        onPhaseChange = { phase ->
+                            when (phase) {
+                                com.example.data.media.UploadPhase.HANDSHAKE -> _uploadProgressFlow.update {
+                                    it + (item.id to MediaUploadProgress.handshake(item.id, actualBytes, "جارٍ تجهيز رفع المستند…"))
+                                }
+                                com.example.data.media.UploadPhase.FINALIZING -> _uploadProgressFlow.update {
+                                    it + (item.id to MediaUploadProgress.finalizing(item.id, actualBytes))
+                                }
+                                else -> Unit
+                            }
+                        },
                         onProgress = { uploaded, total ->
                             val safeTotal = total.takeIf { it > 0L } ?: actualBytes
-                            val fraction = (uploaded.toFloat() / safeTotal.toFloat()).coerceIn(0.05f, 0.96f)
                             _uploadProgressFlow.update {
-                                it + (item.id to MediaUploadProgress(item.id, fraction, uploaded, safeTotal, "جارٍ رفع المستند…"))
+                                it + (item.id to MediaUploadProgress.uploading(item.id, uploaded, safeTotal, "جارٍ رفع المستند…"))
                             }
                         },
                     ).getOrThrow()
@@ -2347,7 +2381,9 @@ open class ChatRepository(
                     activeUploadJobs.remove(item.id)
                 }
                 if (item.id in cancelledUploadIds) {
-                    runCatching { storageRepository.deleteObject(uploadResult.storagePath) }
+                    withContext(NonCancellable) {
+                        runCatching { storageRepository.deleteObject(uploadResult.storagePath) }
+                    }
                     throw CancellationException("تم إلغاء رفع الملف")
                 }
                 resolvedMediaUrl = uploadResult.mediaUrl
@@ -2411,8 +2447,9 @@ open class ChatRepository(
                     val thumbFile = File(localThumbPath)
                     if (thumbFile.exists() && thumbFile.length() in 1L..ChatMediaManager.MAX_CHAT_MEDIA_BYTES) {
                         _uploadProgressFlow.update {
-                            it + (item.id to MediaUploadProgress(item.id, 0.03f, 0L, actualBytes, "جارٍ تجهيز المعاينة…"))
+                            it + (item.id to MediaUploadProgress.handshake(item.id, actualBytes, "جارٍ تجهيز المعاينة…"))
                         }
+                        withTimeoutOrNull(1_200L) { runCatching { db.waitForPendingWrites().await() } }
                         activeUploadJobs[item.id] = kotlin.coroutines.coroutineContext.job
                         val thumbUpload = try {
                             storageRepository.uploadFile(
@@ -2420,12 +2457,16 @@ open class ChatRepository(
                                 file = thumbFile,
                                 contentType = "image/jpeg",
                                 operationId = item.id,
+                                chatId = targetChat.id,
+                                messageId = item.id,
                             ).getOrThrow()
                         } finally {
                             activeUploadJobs.remove(item.id)
                         }
                         if (item.id in cancelledUploadIds) {
-                            runCatching { storageRepository.deleteObject(thumbUpload.storagePath) }
+                            withContext(NonCancellable) {
+                                runCatching { storageRepository.deleteObject(thumbUpload.storagePath) }
+                            }
                             throw CancellationException("تم إلغاء رفع المرفق")
                         }
                         resolvedThumbUrl = thumbUpload.mediaUrl
@@ -2448,13 +2489,14 @@ open class ChatRepository(
                     throw CancellationException("تم إلغاء رفع المرفق")
                 }
 
-                // 2) Upload main media file with real progress callbacks
+                // 2) Upload main media file with truthful phase + byte progress callbacks
                 val resolvedMime = item.mimeType?.takeIf { it.isNotBlank() }
                     ?: if (msgType == MessageType.VIDEO) "video/mp4" else "image/jpeg"
 
                 _uploadProgressFlow.update {
-                    it + (item.id to MediaUploadProgress(item.id, 0.05f, 0L, actualBytes, "جارٍ رفع الوسائط…"))
+                    it + (item.id to MediaUploadProgress.handshake(item.id, actualBytes, "جارٍ بدء رفع الوسائط…"))
                 }
+                withTimeoutOrNull(1_200L) { runCatching { db.waitForPendingWrites().await() } }
                 activeUploadJobs[item.id] = kotlin.coroutines.coroutineContext.job
                 val mediaUpload = try {
                     storageRepository.uploadFile(
@@ -2462,17 +2504,23 @@ open class ChatRepository(
                         file = localFile,
                         contentType = resolvedMime,
                         operationId = item.id,
+                        chatId = targetChat.id,
+                        messageId = item.id,
+                        onPhaseChange = { phase ->
+                            when (phase) {
+                                com.example.data.media.UploadPhase.HANDSHAKE -> _uploadProgressFlow.update {
+                                    it + (item.id to MediaUploadProgress.handshake(item.id, actualBytes, "جارٍ تجهيز رابط الرفع…"))
+                                }
+                                com.example.data.media.UploadPhase.FINALIZING -> _uploadProgressFlow.update {
+                                    it + (item.id to MediaUploadProgress.finalizing(item.id, actualBytes))
+                                }
+                                else -> Unit
+                            }
+                        },
                         onProgress = { uploaded, total ->
                             val safeTotal = total.takeIf { it > 0L } ?: actualBytes
-                            val fraction = (uploaded.toFloat() / safeTotal.toFloat()).coerceIn(0.05f, 0.96f)
                             _uploadProgressFlow.update {
-                                it + (item.id to MediaUploadProgress(
-                                    outboxId = item.id,
-                                    fraction = fraction,
-                                    bytesTransferred = uploaded,
-                                    totalBytes = safeTotal,
-                                    phaseLabel = "جارٍ رفع الوسائط…",
-                                ))
+                                it + (item.id to MediaUploadProgress.uploading(item.id, uploaded, safeTotal, "جارٍ رفع الوسائط…"))
                             }
                         },
                     ).getOrThrow()
@@ -2481,9 +2529,11 @@ open class ChatRepository(
                 }
 
                 if (item.id in cancelledUploadIds) {
-                    runCatching { storageRepository.deleteObject(mediaUpload.storagePath) }
-                    if (!resolvedThumbStoragePath.isNullOrBlank()) {
-                        runCatching { storageRepository.deleteObject(resolvedThumbStoragePath) }
+                    withContext(NonCancellable) {
+                        runCatching { storageRepository.deleteObject(mediaUpload.storagePath) }
+                        if (!resolvedThumbStoragePath.isNullOrBlank()) {
+                            runCatching { storageRepository.deleteObject(resolvedThumbStoragePath) }
+                        }
                     }
                     throw CancellationException("تم إلغاء رفع المرفق")
                 }
@@ -2493,7 +2543,7 @@ open class ChatRepository(
                 }
 
                 _uploadProgressFlow.update {
-                    it + (item.id to MediaUploadProgress(item.id, 0.98f, actualBytes, actualBytes, "جارٍ تأكيد الإرسال…"))
+                    it + (item.id to MediaUploadProgress.finalizing(item.id, actualBytes))
                 }
                 resolvedMediaUrl = mediaUpload.mediaUrl
                 resolvedStoragePath = mediaUpload.storagePath

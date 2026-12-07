@@ -494,7 +494,7 @@ fun GlassMessageBubble(
                 ),
             contentAlignment = alignment,
         ) {
-            val bubbleMaxWidth = (maxWidth * if (maxWidth >= 520.dp) 0.62f else 0.82f)
+            val bubbleMaxWidth = (maxWidth * if (maxWidth >= 520.dp) 0.62f else 0.78f)
                 .coerceIn(220.dp, 384.dp)
             val audioMinWidth = minOf(216.dp, bubbleMaxWidth)
             val audioMaxWidth = minOf(296.dp, bubbleMaxWidth)
@@ -539,9 +539,15 @@ fun GlassMessageBubble(
                 val innerTextPad = if (isMediaFrame) Modifier.padding(horizontal = 9.dp) else Modifier
 
                 val isAudioFrame = resolvedMsgType == MessageType.AUDIO && !message.deleted && !(isEphemeralMedia && !isMine)
+                val minBubbleWidth = when {
+                    isAudioFrame -> audioMinWidth
+                    resolvedMsgType in listOf(MessageType.POLL, MessageType.LOCATION, MessageType.FILE) -> 184.dp
+                    isMediaFrame -> 160.dp
+                    else -> 64.dp
+                }
                 Box(
                     modifier = bubbleModifier
-                        .widthIn(min = if (isAudioFrame) audioMinWidth else 104.dp, max = bubbleMaxWidth)
+                        .widthIn(min = minBubbleWidth, max = bubbleMaxWidth)
                         .combinedClickable(
                             interactionSource = bubbleInteraction,
                             indication = LocalIndication.current,
@@ -1979,10 +1985,11 @@ fun FloatingGlassComposer(
         label = "sendActionScale",
     )
     val composerBorderColor by animateColorAsState(
-        targetValue = if (canSend || isEditing) {
-            tokens.accentInk.copy(alpha = 0.45f)
-        } else {
-            tokens.borderHairline
+        targetValue = when {
+            isEditing -> tokens.accentInk.copy(alpha = 0.60f)
+            canSend -> tokens.accentInk.copy(alpha = 0.42f)
+            tokens.isDark -> tokens.rimHighlight.copy(alpha = 0.55f)
+            else -> tokens.borderHairline
         },
         animationSpec = WesalMotion.fastTween(),
         label = "composerBorderTint",

@@ -16,6 +16,8 @@ import com.example.data.firestore.FirestoreProvider
 import com.example.data.model.PrivateUser
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AuthRepository
+import com.example.lifecycle.ErrorDomain
+import com.example.lifecycle.WesalCrashlytics
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -58,8 +60,20 @@ class CloudBackupWorker(
             )
             val saved = result.getOrElse { err ->
                 return if (OutboxRetryClassifier.isRetryableFailure(err) && runAttemptCount < MAX_RETRY_ATTEMPTS) {
+                    WesalCrashlytics.logWarning(
+                        domain = ErrorDomain.WORKER,
+                        stage = "cloud_backup_retry",
+                        message = "Cloud backup retrying (attempt=$runAttemptCount)",
+                        throwable = err,
+                    )
                     Result.retry()
                 } else {
+                    WesalCrashlytics.reportError(
+                        domain = ErrorDomain.WORKER,
+                        stage = "cloud_backup_worker",
+                        throwable = err,
+                        extras = mapOf("attempt" to runAttemptCount.toString()),
+                    )
                     Result.failure()
                 }
             }
@@ -74,8 +88,20 @@ class CloudBackupWorker(
             throw e
         } catch (e: Exception) {
             if (OutboxRetryClassifier.isRetryableFailure(e) && runAttemptCount < MAX_RETRY_ATTEMPTS) {
+                WesalCrashlytics.logWarning(
+                    domain = ErrorDomain.WORKER,
+                    stage = "cloud_backup_retry",
+                    message = "Cloud backup retrying (attempt=$runAttemptCount)",
+                    throwable = e,
+                )
                 Result.retry()
             } else {
+                WesalCrashlytics.reportError(
+                    domain = ErrorDomain.WORKER,
+                    stage = "cloud_backup_worker",
+                    throwable = e,
+                    extras = mapOf("attempt" to runAttemptCount.toString()),
+                )
                 Result.failure()
             }
         }

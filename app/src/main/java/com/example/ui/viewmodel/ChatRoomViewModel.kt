@@ -541,10 +541,11 @@ class ChatRoomViewModel(
             }
             runCatching {
                 val bytes = voiceManager.resolveAudioBytes(
-                    messageId = message.id,
+                    messageId = message.effectiveMessageId(),
                     mediaUrl = message.mediaUrl,
                     storagePath = message.storagePath,
                     base64 = message.mediaBase64,
+                    chatId = message.chatId.takeIf { it.isNotBlank() } ?: chatId,
                 ) ?: throw IllegalStateException("تعذر تنزيل المقطع الصوتي لتفريغه")
                 smartAiRepository.transcribeAudioBytes(bytes, message.mimeType ?: "audio/mp4")
             }.onSuccess { text ->

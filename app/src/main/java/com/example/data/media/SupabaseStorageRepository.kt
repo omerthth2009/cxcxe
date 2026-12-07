@@ -1,6 +1,8 @@
 package com.example.data.media
 
 import com.example.BuildConfig
+import com.example.lifecycle.ErrorDomain
+import com.example.lifecycle.WesalCrashlytics
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -112,6 +114,7 @@ class SupabaseStorageRepository(
 ) {
     private val signedDownloadCache = ConcurrentHashMap<Pair<String, String>, CachedSignedUrl>()
     private val activeCalls = ConcurrentHashMap<String, Call>()
+    private val cancelledOperations = ConcurrentHashMap.newKeySet<String>()
 
     fun isConfigured(): Boolean = configProvider().isConfigured()
 
@@ -119,12 +122,14 @@ class SupabaseStorageRepository(
         signedDownloadCache.clear()
         val pending = activeCalls.keys.toList()
         pending.forEach { key ->
+            cancelledOperations.add(key)
             activeCalls.remove(key)?.cancel()
         }
     }
 
     fun cancelTransfer(operationId: String) {
         if (operationId.isBlank()) return
+        cancelledOperations.add(operationId)
         activeCalls.remove(operationId)?.cancel()
     }
 
@@ -145,7 +150,13 @@ class SupabaseStorageRepository(
         durationMs: Long? = null,
         operationId: String? = null,
         onProgress: (bytesUploaded: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        onPhaseChange: (UploadPhase) -> Unit = {},
+        chatId: String? = null,
+        messageId: String? = null,
     ): Result<SupabaseUploadResult> = withContext(Dispatchers.IO) {
+        if (!operationId.isNullOrBlank()) {
+            cancelledOperations.remove(operationId)
+        }
         try {
             if (!file.exists() || file.length() <= 0L) {
                 return@withContext Result.failure(
@@ -160,14 +171,24 @@ class SupabaseStorageRepository(
                 )
             val totalBytes = file.length()
 
+            onPhaseChange(UploadPhase.HANDSHAKE)
             val ticket = requestSignedUploadUrl(
                 cfg = cfg,
                 storagePath = cleanPath,
                 contentType = contentType,
                 fileSizeBytes = totalBytes,
                 durationMs = durationMs,
+                operationId = operationId,
+                chatId = chatId,
+                messageId = messageId,
             )
 
+            if (!operationId.isNullOrBlank() && operationId in cancelledOperations) {
+                throw CancellationException("تم إلغاء الرفع")
+            }
+
+            onPhaseChange(UploadPhase.UPLOADING)
+            onProgress(0L, totalBytes)
             putFileToSignedUrl(
                 signedUrl = ticket.signedUrl,
                 file = file,
@@ -176,12 +197,18 @@ class SupabaseStorageRepository(
                 onProgress = onProgress,
             )
 
+            if (!operationId.isNullOrBlank() && operationId in cancelledOperations) {
+                throw CancellationException("تم إلغاء الرفع")
+            }
+
+            onPhaseChange(UploadPhase.FINALIZING)
             val resolvedDownloadUrl = ticket.publicUrl?.takeIf { it.isNotBlank() }
                 ?: fetchSignedDownloadUrlInternal(
                     cfg = cfg,
                     uid = uid,
                     storagePath = cleanPath,
                     forceRefresh = true,
+                    operationId = operationId,
                 )
 
             Result.success(
@@ -195,7 +222,25 @@ class SupabaseStorageRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Result.failure(mapToStorageException(e))
+            if (!operationId.isNullOrBlank() && operationId in cancelledOperations) {
+                throw CancellationException("تم إلغاء الرفع", e)
+            }
+            val mapped = mapToStorageException(e)
+            WesalCrashlytics.reportError(
+                domain = ErrorDomain.STORAGE,
+                stage = "storage_upload",
+                throwable = mapped,
+                extras = buildMap {
+                    put("storage_path", storagePath.substringBefore('?').take(120))
+                    (mapped as? SupabaseStorageException)?.httpCode?.let { put("http_code", it.toString()) }
+                },
+            )
+            Result.failure(mapped)
+        } finally {
+            if (!operationId.isNullOrBlank()) {
+                cancelledOperations.remove(operationId)
+                activeCalls.remove(operationId)
+            }
         }
     }
 
@@ -224,7 +269,17 @@ class SupabaseStorageRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Result.failure(mapToStorageException(e))
+            val mapped = mapToStorageException(e)
+            WesalCrashlytics.reportError(
+                domain = ErrorDomain.STORAGE,
+                stage = "storage_signed_url",
+                throwable = mapped,
+                extras = buildMap {
+                    put("storage_path", storagePath.substringBefore('?').take(120))
+                    (mapped as? SupabaseStorageException)?.httpCode?.let { put("http_code", it.toString()) }
+                },
+            )
+            Result.failure(mapped)
         }
     }
 
@@ -274,7 +329,17 @@ class SupabaseStorageRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Result.failure(mapToStorageException(e))
+            val mapped = mapToStorageException(e)
+            WesalCrashlytics.reportError(
+                domain = ErrorDomain.STORAGE,
+                stage = "storage_download",
+                throwable = mapped,
+                extras = buildMap {
+                    put("storage_path", storagePath?.substringBefore('?')?.take(120) ?: "direct_url")
+                    (mapped as? SupabaseStorageException)?.httpCode?.let { put("http_code", it.toString()) }
+                },
+            )
+            Result.failure(mapped)
         }
     }
 
@@ -296,7 +361,17 @@ class SupabaseStorageRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Result.failure(mapToStorageException(e))
+            val mapped = mapToStorageException(e)
+            WesalCrashlytics.reportError(
+                domain = ErrorDomain.STORAGE,
+                stage = "storage_delete",
+                throwable = mapped,
+                extras = buildMap {
+                    put("storage_path", storagePath.substringBefore('?').take(120))
+                    (mapped as? SupabaseStorageException)?.httpCode?.let { put("http_code", it.toString()) }
+                },
+            )
+            Result.failure(mapped)
         }
     }
 
@@ -306,6 +381,9 @@ class SupabaseStorageRepository(
         contentType: String,
         fileSizeBytes: Long,
         durationMs: Long?,
+        operationId: String? = null,
+        chatId: String? = null,
+        messageId: String? = null,
     ): SignedUploadTicket {
         val payload = JSONObject().apply {
             put("action", "sign-upload")
@@ -315,8 +393,14 @@ class SupabaseStorageRepository(
             if (durationMs != null && durationMs > 0L) {
                 put("durationMs", durationMs)
             }
+            if (!chatId.isNullOrBlank()) {
+                put("chatId", chatId.trim())
+            }
+            if (!messageId.isNullOrBlank()) {
+                put("messageId", messageId.trim())
+            }
         }
-        val json = callMediaGate(cfg, payload)
+        val json = callMediaGate(cfg, payload, operationId)
         val rawSignedUrl = json.optString("signedUrl").trim()
         if (rawSignedUrl.isBlank()) {
             throw SupabaseNetworkException(500, "تعذر الحصول على رابط الرفع الموقّع من الخادم")
@@ -341,6 +425,7 @@ class SupabaseStorageRepository(
         forceRefresh: Boolean,
         chatId: String? = null,
         messageId: String? = null,
+        operationId: String? = null,
     ): String {
         val cacheKey = uid to storagePath
         val now = clockMillis()
@@ -361,7 +446,7 @@ class SupabaseStorageRepository(
                 put("messageId", cleanMessageId)
             }
         }
-        val json = callMediaGate(cfg, payload)
+        val json = callMediaGate(cfg, payload, operationId)
         val rawUrl = json.optString("signedUrl").trim()
         if (rawUrl.isBlank()) {
             throw SupabaseNetworkException(500, "تعذر الحصول على رابط التحميل الموقّع من الخادم")
@@ -380,6 +465,7 @@ class SupabaseStorageRepository(
     private suspend fun callMediaGate(
         cfg: SupabaseStorageConfig,
         payload: JSONObject,
+        operationId: String? = null,
     ): JSONObject {
         val token = try {
             firebaseTokenProvider(false)
@@ -392,11 +478,11 @@ class SupabaseStorageRepository(
             throw SupabaseAccessDeniedException(401, "جلسة تسجيل الدخول منتهية، يرجى إعادة تسجيل الدخول")
         }
 
-        var response = executeGatePost(cfg, token, payload)
+        var response = executeGatePost(cfg, token, payload, operationId)
         if (response.first == 401) {
             val refreshedToken = runCatching { firebaseTokenProvider(true) }.getOrNull()
             if (!refreshedToken.isNullOrBlank() && refreshedToken != token) {
-                response = executeGatePost(cfg, refreshedToken, payload)
+                response = executeGatePost(cfg, refreshedToken, payload, operationId)
             }
         }
 
@@ -439,6 +525,7 @@ class SupabaseStorageRepository(
         cfg: SupabaseStorageConfig,
         firebaseToken: String,
         payload: JSONObject,
+        operationId: String? = null,
     ): Pair<Int, String> {
         val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
         val anonKey = cfg.anonKey.trim()
@@ -453,9 +540,22 @@ class SupabaseStorageRepository(
         }
         val req = reqBuilder.build()
         val call = okHttpClient.newCall(req)
-        executeCallCancellable(call).use { resp ->
-            val respBody = resp.body?.string().orEmpty()
-            return resp.code to respBody
+        if (!operationId.isNullOrBlank()) {
+            if (operationId in cancelledOperations) {
+                call.cancel()
+                throw CancellationException("تم إلغاء الطلب")
+            }
+            activeCalls[operationId] = call
+        }
+        return try {
+            executeCallCancellable(call).use { resp ->
+                val respBody = resp.body?.string().orEmpty()
+                resp.code to respBody
+            }
+        } finally {
+            if (!operationId.isNullOrBlank()) {
+                activeCalls.remove(operationId)
+            }
         }
     }
 
@@ -480,6 +580,10 @@ class SupabaseStorageRepository(
             .build()
         val call = okHttpClient.newCall(req)
         if (!operationId.isNullOrBlank()) {
+            if (operationId in cancelledOperations) {
+                call.cancel()
+                throw CancellationException("تم إلغاء الرفع")
+            }
             activeCalls[operationId] = call
         }
         try {
@@ -614,19 +718,22 @@ class SupabaseStorageRepository(
             val buffer = ByteArray(16 * 1024)
             var uploaded = 0L
             var lastReported = -1L
-            val total = contentLength().coerceAtLeast(1L)
+            val total = contentLength().coerceAtLeast(0L)
             file.inputStream().use { input ->
                 while (true) {
                     val read = input.read(buffer)
                     if (read == -1) break
                     sink.write(buffer, 0, read)
                     uploaded += read
-                    if (uploaded == total || uploaded - lastReported >= 32 * 1024L) {
+                    if (lastReported < 0L || uploaded == total || uploaded - lastReported >= 24 * 1024L) {
                         lastReported = uploaded
                         onProgress(uploaded)
                     }
                 }
                 sink.flush()
+                if (uploaded > lastReported) {
+                    onProgress(uploaded)
+                }
             }
         }
     }

@@ -8,6 +8,8 @@ import android.media.AudioManager
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.example.lifecycle.ErrorDomain
+import com.example.lifecycle.WesalCrashlytics
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -190,6 +192,12 @@ class WebRtcCallManager(
             pcFactory
         } catch (t: Throwable) {
             Log.e("WebRtcCallManager", "Initialization warning: ${t.message}")
+            WesalCrashlytics.reportError(
+                domain = ErrorDomain.WEBRTC,
+                stage = "webrtc_factory_init",
+                throwable = t,
+                extras = mapOf("is_video" to isVideoCall.toString()),
+            )
             null
         }
     }
@@ -214,7 +222,14 @@ class WebRtcCallManager(
                             _connectionState.value = WebRtcConnectionState.CONNECTED
                         PeerConnection.IceConnectionState.DISCONNECTED ->
                             _connectionState.value = WebRtcConnectionState.RECONNECTING
-                        PeerConnection.IceConnectionState.FAILED,
+                        PeerConnection.IceConnectionState.FAILED -> {
+                            WesalCrashlytics.logWarning(
+                                domain = ErrorDomain.WEBRTC,
+                                stage = "webrtc_ice_failed",
+                                message = "ICE connection transitioned to FAILED",
+                            )
+                            if (!disposed) _connectionState.value = WebRtcConnectionState.ENDED
+                        }
                         PeerConnection.IceConnectionState.CLOSED ->
                             if (!disposed) _connectionState.value = WebRtcConnectionState.ENDED
                         else -> {}
@@ -260,6 +275,11 @@ class WebRtcCallManager(
             _localVideoTrack.value?.let { pc.addTrack(it, listOf("WESAL_STREAM")) }
         } catch (t: Throwable) {
             Log.e("WebRtcCallManager", "PeerConnection creation warning: ${t.message}")
+            WesalCrashlytics.reportError(
+                domain = ErrorDomain.WEBRTC,
+                stage = "webrtc_peer_connection",
+                throwable = t,
+            )
         }
     }
 
@@ -421,6 +441,11 @@ class WebRtcCallManager(
                 }
 
                 override fun onCreateFailure(error: String?) {
+                    WesalCrashlytics.logWarning(
+                        domain = ErrorDomain.WEBRTC,
+                        stage = "webrtc_create_offer_failed",
+                        message = error ?: "Offer creation failed",
+                    )
                     if (cont.isActive) cont.resume(null)
                 }
             }, constraints)
@@ -433,6 +458,11 @@ class WebRtcCallManager(
                 }
 
                 override fun onSetFailure(error: String?) {
+                    WesalCrashlytics.logWarning(
+                        domain = ErrorDomain.WEBRTC,
+                        stage = "webrtc_set_local_offer_failed",
+                        message = error ?: "setLocalDescription(offer) failed",
+                    )
                     if (cont.isActive) cont.resume(false)
                 }
             }, offer)
@@ -452,6 +482,11 @@ class WebRtcCallManager(
                 }
 
                 override fun onCreateFailure(error: String?) {
+                    WesalCrashlytics.logWarning(
+                        domain = ErrorDomain.WEBRTC,
+                        stage = "webrtc_create_answer_failed",
+                        message = error ?: "Answer creation failed",
+                    )
                     if (cont.isActive) cont.resume(null)
                 }
             }, constraints)
@@ -464,6 +499,11 @@ class WebRtcCallManager(
                 }
 
                 override fun onSetFailure(error: String?) {
+                    WesalCrashlytics.logWarning(
+                        domain = ErrorDomain.WEBRTC,
+                        stage = "webrtc_set_local_answer_failed",
+                        message = error ?: "setLocalDescription(answer) failed",
+                    )
                     if (cont.isActive) cont.resume(false)
                 }
             }, answer)
@@ -479,6 +519,11 @@ class WebRtcCallManager(
                 }
 
                 override fun onSetFailure(error: String?) {
+                    WesalCrashlytics.logWarning(
+                        domain = ErrorDomain.WEBRTC,
+                        stage = "webrtc_set_remote_desc_failed",
+                        message = error ?: "setRemoteDescription failed",
+                    )
                     if (cont.isActive) cont.resume(false)
                 }
             }, sdp)

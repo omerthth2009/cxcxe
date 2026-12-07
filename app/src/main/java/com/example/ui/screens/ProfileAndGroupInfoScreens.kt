@@ -706,9 +706,10 @@ fun ContactProfileScreen(
                             val b64 = msg.mediaBase64.orEmpty()
                             if (!msg.mediaUrl.isNullOrBlank() || !msg.storagePath.isNullOrBlank() || b64.isNotBlank()) {
                                 voiceManager.togglePlayback(
-                                    messageId = msg.id,
+                                    messageId = msg.effectiveMessageId(),
                                     base64 = b64,
                                     scope = scope,
+                                    chatId = msg.chatId.takeIf { it.isNotBlank() },
                                     mediaUrl = msg.mediaUrl,
                                     storagePath = msg.storagePath,
                                 )
@@ -755,7 +756,7 @@ fun ContactProfileScreen(
     }
 
     val storyVid = fullscreenStoryVideo
-    if (storyVid != null && (!storyVid.mediaUrl.isNullOrBlank() || !storyVid.mediaBase64.isNullOrBlank())) {
+    if (storyVid != null && (!storyVid.mediaUrl.isNullOrBlank() || !storyVid.storagePath.isNullOrBlank() || !storyVid.mediaBase64.isNullOrBlank())) {
         FullscreenVideoPlayerDialog(
             videoBase64 = storyVid.mediaBase64.orEmpty(),
             cacheKey = "story_${storyVid.id}",
@@ -778,6 +779,8 @@ fun ContactProfileScreen(
             fileName = vidMsg.fileName,
             mimeType = vidMsg.mimeType,
             fileSizeBytes = vidMsg.fileSizeBytes,
+            chatId = vidMsg.chatId.takeIf { it.isNotBlank() },
+            messageId = vidMsg.effectiveMessageId(),
             onDismiss = { fullscreenVideoMessage = null },
             onShowSnackbar = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
         )
@@ -1283,9 +1286,10 @@ fun GroupInfoScreen(
                                 val b64 = msg.mediaBase64.orEmpty()
                                 if (!msg.mediaUrl.isNullOrBlank() || !msg.storagePath.isNullOrBlank() || b64.isNotBlank()) {
                                     voiceManager.togglePlayback(
-                                        messageId = msg.id,
+                                        messageId = msg.effectiveMessageId(),
                                         base64 = b64,
                                         scope = scope,
+                                        chatId = msg.chatId.takeIf { it.isNotBlank() } ?: viewModel.chatId,
                                         mediaUrl = msg.mediaUrl,
                                         storagePath = msg.storagePath,
                                     )
@@ -1501,6 +1505,8 @@ fun GroupInfoScreen(
             fileName = vidMsg.fileName,
             mimeType = vidMsg.mimeType,
             fileSizeBytes = vidMsg.fileSizeBytes,
+            chatId = vidMsg.chatId.takeIf { it.isNotBlank() } ?: viewModel.chatId,
+            messageId = vidMsg.effectiveMessageId(),
             onDismiss = { fullscreenVideoMessage = null },
             onShowSnackbar = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
         )

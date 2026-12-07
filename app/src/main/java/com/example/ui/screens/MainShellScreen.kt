@@ -74,6 +74,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1326,6 +1327,8 @@ internal fun HomeTabsShell(
                 ) { innerPadding ->
                     val bottomPad = innerPadding.calculateBottomPadding()
 
+                    val tabStateHolder = rememberSaveableStateHolder()
+
                     Box(
                         modifier = Modifier.fillMaxSize(),
                     ) {
@@ -1337,61 +1340,63 @@ internal fun HomeTabsShell(
                             },
                             label = "homeTabSwitch",
                         ) { activeTab ->
-                            when (activeTab) {
-                                0 -> ChatsTabScreen(
-                                    viewModel = homeViewModel,
-                                    onOpenChat = onOpenChat,
-                                    bottomPadding = bottomPad,
-                                    newChatTrigger = newChatTrigger,
-                                    onOpenGlobalSearch = onOpenGlobalSearch,
-                                    openFoldersTrigger = openFoldersTrigger,
-                                    openChannelsTrigger = openChannelsTrigger,
-                                    onOpenContactInfo = onOpenContactInfo,
-                                    onOpenContacts = onOpenContacts,
-                                    onOpenBookmarks = onOpenBookmarks,
-                                    onCreateGroupClick = {
-                                        selectedTabIndex = 2
-                                        createCommunityTrigger++
-                                    },
-                                    onOpenRealtimeChat = onOpenRealtimeChat,
-                                )
-                                1 -> StatusTabScreen(
-                                    viewModel = statusViewModel,
-                                    bottomPadding = bottomPad,
-                                    addPhotoTrigger = photoStatusTrigger,
-                                    onShowMessage = showMessage,
-                                    onOpenArchive = onOpenStoryArchive,
-                                    onOpenPrivacySecurity = onOpenPrivacySecurity,
-                                    onOpenChat = onOpenChat,
-                                    onOpenContactInfo = onOpenContactInfo,
-                                    followedChannels = followedChannels,
-                                    onOpenCommunities = { selectedTabIndex = 2 },
-                                )
-                                2 -> CommunitiesTabScreen(
-                                    viewModel = homeViewModel,
-                                    onOpenChat = onOpenChat,
-                                    bottomPadding = bottomPad,
-                                    createCommunityTrigger = createCommunityTrigger,
-                                    joinInviteTrigger = joinInviteTrigger,
-                                    toggleSearchTrigger = communitiesSearchTrigger,
-                                )
-                                3 -> SettingsTabScreen(
-                                    viewModel = settingsViewModel,
-                                    authRepository = authRepository,
-                                    onOpenChat = onOpenChat,
-                                    bottomPadding = bottomPad,
-                                    onShowMessage = showMessage,
-                                    onOpenAccountBackup = onOpenAccountBackup,
-                                    onOpenPrivacySecurity = onOpenPrivacySecurity,
-                                    onOpenStorageData = onOpenStorageData,
-                                    onOpenAboutLanguage = onOpenAboutLanguage,
-                                    onOpenBookmarks = onOpenBookmarks,
-                                    onOpenNotifications = onOpenNotifications,
-                                    onOpenQrIdentity = onOpenQrIdentity,
-                                    onOpenQrScanner = onOpenQrScanner,
-                                    onOpenUserProfile = onOpenUserProfile,
-                                    onBack = null,
-                                )
+                            tabStateHolder.SaveableStateProvider(key = activeTab) {
+                                when (activeTab) {
+                                    0 -> ChatsTabScreen(
+                                        viewModel = homeViewModel,
+                                        onOpenChat = onOpenChat,
+                                        bottomPadding = bottomPad,
+                                        newChatTrigger = newChatTrigger,
+                                        onOpenGlobalSearch = onOpenGlobalSearch,
+                                        openFoldersTrigger = openFoldersTrigger,
+                                        openChannelsTrigger = openChannelsTrigger,
+                                        onOpenContactInfo = onOpenContactInfo,
+                                        onOpenContacts = onOpenContacts,
+                                        onOpenBookmarks = onOpenBookmarks,
+                                        onCreateGroupClick = {
+                                            selectedTabIndex = 2
+                                            createCommunityTrigger++
+                                        },
+                                        onOpenRealtimeChat = onOpenRealtimeChat,
+                                    )
+                                    1 -> StatusTabScreen(
+                                        viewModel = statusViewModel,
+                                        bottomPadding = bottomPad,
+                                        addPhotoTrigger = photoStatusTrigger,
+                                        onShowMessage = showMessage,
+                                        onOpenArchive = onOpenStoryArchive,
+                                        onOpenPrivacySecurity = onOpenPrivacySecurity,
+                                        onOpenChat = onOpenChat,
+                                        onOpenContactInfo = onOpenContactInfo,
+                                        followedChannels = followedChannels,
+                                        onOpenCommunities = { selectedTabIndex = 2 },
+                                    )
+                                    2 -> CommunitiesTabScreen(
+                                        viewModel = homeViewModel,
+                                        onOpenChat = onOpenChat,
+                                        bottomPadding = bottomPad,
+                                        createCommunityTrigger = createCommunityTrigger,
+                                        joinInviteTrigger = joinInviteTrigger,
+                                        toggleSearchTrigger = communitiesSearchTrigger,
+                                    )
+                                    3 -> SettingsTabScreen(
+                                        viewModel = settingsViewModel,
+                                        authRepository = authRepository,
+                                        onOpenChat = onOpenChat,
+                                        bottomPadding = bottomPad,
+                                        onShowMessage = showMessage,
+                                        onOpenAccountBackup = onOpenAccountBackup,
+                                        onOpenPrivacySecurity = onOpenPrivacySecurity,
+                                        onOpenStorageData = onOpenStorageData,
+                                        onOpenAboutLanguage = onOpenAboutLanguage,
+                                        onOpenBookmarks = onOpenBookmarks,
+                                        onOpenNotifications = onOpenNotifications,
+                                        onOpenQrIdentity = onOpenQrIdentity,
+                                        onOpenQrScanner = onOpenQrScanner,
+                                        onOpenUserProfile = onOpenUserProfile,
+                                        onBack = null,
+                                    )
+                                }
                             }
                         }
 
@@ -1407,29 +1412,15 @@ internal fun HomeTabsShell(
                             )
                         }
 
-                        val sharedPlayback = sharedVoiceManager?.playbackState?.collectAsStateWithLifecycle()?.value
-                        if (sharedPlayback != null && sharedPlayback.playingMessageId != null) {
-                            Box(
+                        if (sharedVoiceManager != null) {
+                            SharedVoicePlayerSlot(
+                                sharedVoiceManager = sharedVoiceManager,
+                                onOpenChat = onOpenChat,
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
                                     .statusBarsPadding()
                                     .padding(top = 4.dp),
-                            ) {
-                                MiniVoicePlayerBanner(
-                                    playbackState = sharedPlayback,
-                                    onTogglePlay = {
-                                        val msgId = sharedPlayback.playingMessageId
-                                        if (msgId != null) {
-                                            sharedVoiceManager.togglePlayback(msgId, "", scope, sharedPlayback.title, sharedPlayback.chatId)
-                                        }
-                                    },
-                                    onCycleSpeed = { sharedVoiceManager.cyclePlaybackSpeed() },
-                                    onStop = { sharedVoiceManager.stopPlayback() },
-                                    onOpenChat = sharedPlayback.chatId?.let { cid ->
-                                        { onOpenChat(cid) }
-                                    },
-                                )
-                            }
+                            )
                         }
 
                         androidx.compose.animation.AnimatedVisibility(
@@ -1454,6 +1445,41 @@ internal fun HomeTabsShell(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SharedVoicePlayerSlot(
+    sharedVoiceManager: VoiceNoteManager,
+    onOpenChat: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val sharedPlayback by sharedVoiceManager.playbackState.collectAsStateWithLifecycle()
+    val msgId = sharedPlayback.playingMessageId
+    if (msgId != null) {
+        Box(modifier = modifier) {
+            MiniVoicePlayerBanner(
+                playbackState = sharedPlayback,
+                onTogglePlay = {
+                    sharedVoiceManager.togglePlayback(
+                        messageId = msgId,
+                        base64 = "",
+                        scope = scope,
+                        title = sharedPlayback.title,
+                        chatId = sharedPlayback.chatId,
+                        mediaUrl = sharedPlayback.mediaUrl,
+                        storagePath = sharedPlayback.storagePath,
+                        localFilePath = sharedPlayback.localFilePath,
+                    )
+                },
+                onCycleSpeed = { sharedVoiceManager.cyclePlaybackSpeed() },
+                onStop = { sharedVoiceManager.stopPlayback() },
+                onOpenChat = sharedPlayback.chatId?.let { cid ->
+                    { onOpenChat(cid) }
+                },
+            )
         }
     }
 }

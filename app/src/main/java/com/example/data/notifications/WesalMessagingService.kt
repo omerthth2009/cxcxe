@@ -3,6 +3,8 @@ package com.example.data.notifications
 import android.util.Log
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.repository.AuthRepository
+import com.example.lifecycle.ErrorDomain
+import com.example.lifecycle.WesalCrashlytics
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
@@ -17,7 +19,12 @@ import kotlinx.coroutines.launch
 
 class WesalMessagingService : FirebaseMessagingService() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + WesalCrashlytics.coroutineExceptionHandler(
+            domain = ErrorDomain.NOTIFICATION,
+            stage = "fcm_service_scope",
+        )
+    )
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
@@ -32,6 +39,11 @@ class WesalMessagingService : FirebaseMessagingService() {
             }.onFailure { err ->
                 if (err is CancellationException) throw err
                 Log.w(TAG, "Failed to update refreshed FCM token: ${err.message}")
+                WesalCrashlytics.reportError(
+                    domain = ErrorDomain.NOTIFICATION,
+                    stage = "fcm_token_sync",
+                    throwable = err,
+                )
             }
         }
     }

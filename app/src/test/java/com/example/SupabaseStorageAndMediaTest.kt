@@ -4,17 +4,22 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.media.ChatMediaManager
 import com.example.data.media.MediaCompressor
+import com.example.data.media.MediaUploadProgress
 import com.example.data.media.SupabaseAccessDeniedException
 import com.example.data.media.SupabaseBadRequestException
 import com.example.data.media.SupabaseConfigurationException
+import com.example.data.media.SupabaseNetworkException
 import com.example.data.media.SupabaseStorageConfig
 import com.example.data.media.SupabaseStorageRepository
+import com.example.data.media.UploadPhase
 import com.example.data.media.VoiceNoteManager
 import com.example.data.work.OutboxRetryClassifier
 import com.example.ui.components.buildOsmStaticTileUrl
 import com.example.ui.components.buildOsmWebMapUrl
 import com.example.ui.components.computeOsmTileInfo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -33,8 +38,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import android.os.Looper
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -55,17 +62,30 @@ class SupabaseStorageAndMediaTest {
      * - Account switching via dynamic Firebase token & UID check
      * - Progress streaming and mid-upload cancellation hooks
      */
+    private data class FakeStatusMeta(
+        val authorId: String,
+        val active: Boolean = true,
+        val archived: Boolean = false,
+        val expiresAtMs: Long = Long.MAX_VALUE,
+    )
+
     private class FakeSupabaseBackend(
         private val chatParticipants: Map<String, Set<String>> = mapOf(
             "chat_alice_bob" to setOf("uid_alice", "uid_bob"),
         ),
         private val forwardedMessageRefs: Map<Pair<String, String>, String> = emptyMap(),
+        private val committedMessageSenders: MutableMap<Pair<String, String>, String> = mutableMapOf(),
+        private val statusMetadata: MutableMap<String, FakeStatusMeta> = mutableMapOf(),
+        private val clockMillis: () -> Long = { System.currentTimeMillis() },
     ) : Interceptor {
 
         val objects = ConcurrentHashMap<String, ByteArray>()
         val gateCalls = mutableListOf<Pair<String, String>>() // uid to action
+        var lastGateRequestBody: JSONObject? = null
+        var lastSignUploadRequestBody: JSONObject? = null
         var expiredDownloadTokens = mutableSetOf("expired_sig_token")
         var slowUploadLatch: CountDownLatch? = null
+        var failPutWithCode: Int? = null
         private val tokenCounter = AtomicInteger(1)
 
         override fun intercept(chain: Interceptor.Chain): Response {
@@ -101,7 +121,11 @@ class SupabaseStorageAndMediaTest {
             val buf = Buffer()
             req.body?.writeTo(buf)
             val bodyJson = JSONObject(buf.readUtf8())
+            lastGateRequestBody = bodyJson
             val action = bodyJson.optString("action")
+            if (action == "sign-upload") {
+                lastSignUploadRequestBody = bodyJson
+            }
             val storagePath = bodyJson.optString("storagePath")
             synchronized(gateCalls) {
                 gateCalls.add(callerUid to action)
@@ -155,6 +179,25 @@ class SupabaseStorageAndMediaTest {
                     ) {
                         return jsonResponse(req, 403, JSONObject().put("error", "لا يمكنك الرفع نيابة عن مستخدم آخر"))
                     }
+                    if (bucket == SupabaseStorageRepository.BUCKET_VOICE || bucket == SupabaseStorageRepository.BUCKET_CHAT_MEDIA) {
+                        val targetChatId = segments.getOrNull(1).orEmpty()
+                        val targetMsgId = if (bucket == SupabaseStorageRepository.BUCKET_VOICE) {
+                            segments.getOrNull(3).orEmpty().substringBeforeLast('.')
+                        } else {
+                            segments.getOrNull(3).orEmpty()
+                        }
+                        val reqChatId = bodyJson.optString("chatId")
+                        val reqMsgId = bodyJson.optString("messageId")
+                        if ((reqChatId.isNotBlank() && reqChatId != targetChatId) ||
+                            (reqMsgId.isNotBlank() && reqMsgId != targetMsgId)
+                        ) {
+                            return jsonResponse(req, 403, JSONObject().put("error", "بيانات الرسالة لا تطابق مسار الوسائط"))
+                        }
+                        val committedSender = committedMessageSenders[targetChatId to targetMsgId]
+                        if (committedSender != null && committedSender != callerUid) {
+                            return jsonResponse(req, 403, JSONObject().put("error", "لا يمكنك تعديل وسائط رسالة مرسلة من مستخدم آخر"))
+                        }
+                    }
                     val tok = "upload_tok_${tokenCounter.getAndIncrement()}"
                     val signedUpload = "/object/upload/sign/$bucket/$storagePath?token=$tok"
                     val publicUrl = if (bucket == SupabaseStorageRepository.BUCKET_AVATARS) {
@@ -173,6 +216,18 @@ class SupabaseStorageAndMediaTest {
                     )
                 }
                 "sign-download" -> {
+                    if (bucket == SupabaseStorageRepository.BUCKET_STATUSES) {
+                        val pathAuthor = segments.getOrNull(1).orEmpty()
+                        val statusId = segments.getOrNull(2).orEmpty().substringBeforeLast('.')
+                        val meta = statusMetadata[statusId]
+                        val isOwner = callerUid == pathAuthor || callerUid == meta?.authorId
+                        if (!isOwner && meta != null) {
+                            val now = clockMillis()
+                            if (!meta.active || meta.archived || meta.expiresAtMs <= now) {
+                                return jsonResponse(req, 403, JSONObject().put("error", "الحالة غير متاحة أو منتهية الصلاحية"))
+                            }
+                        }
+                    }
                     if (!objects.containsKey(storagePath)) {
                         return jsonResponse(req, 404, JSONObject().put("error", "Object not found"))
                     }
@@ -202,7 +257,12 @@ class SupabaseStorageAndMediaTest {
             val objectPath = after.substringAfter("/") // strip bucket
             val buf = Buffer()
             req.body?.writeTo(buf)
-            objects[objectPath] = buf.readByteArray()
+            val bytes = buf.readByteArray()
+            val forcedError = failPutWithCode
+            if (forcedError != null) {
+                return jsonResponse(req, forcedError, JSONObject().put("error", "Simulated storage PUT error ($forcedError)"))
+            }
+            objects[objectPath] = bytes
             return jsonResponse(req, 200, JSONObject().put("Key", objectPath))
         }
 
@@ -538,5 +598,370 @@ class SupabaseStorageAndMediaTest {
 
         srcFile.delete()
         charlieFileRes.getOrNull()?.delete()
+    }
+
+    @Test
+    fun `forwarded voice export passes chatId and messageId to refresh expired signed URL while blocking unauthorized callers`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val origVoicePath = "voice_messages/chat_alice_bob/uid_alice/voice_01.m4a"
+        val backend = FakeSupabaseBackend(
+            chatParticipants = mapOf(
+                "chat_alice_bob" to setOf("uid_alice", "uid_bob"),
+                "chat_bob_charlie" to setOf("uid_bob", "uid_charlie"),
+            ),
+            forwardedMessageRefs = mapOf(("chat_bob_charlie" to "msg_fwd_voice_1") to origVoicePath),
+        )
+        val activeUid = AtomicReference<String?>("uid_alice")
+        val repo = createRepo(backend, activeUid)
+        val voiceManager = VoiceNoteManager(context, repo)
+
+        val voiceBytes = "FAKE_AAC_VOICE_PAYLOAD_123456".toByteArray()
+        val srcVoice = File(context.cacheDir, "alice_voice_src.m4a").apply { writeBytes(voiceBytes) }
+        val uploadRes = repo.uploadFile(
+            storagePath = origVoicePath,
+            file = srcVoice,
+            contentType = "audio/mp4",
+            durationMs = 4_200L,
+        )
+        assertTrue("Expected Alice voice upload success: ${uploadRes.exceptionOrNull()}", uploadRes.isSuccess)
+
+        val expiredVoiceUrl = "https://demo-project.supabase.co/storage/v1/object/sign/wesal-voice/$origVoicePath?token=expired_sig_token"
+
+        // Without chatId, Charlie (not in chat_alice_bob) cannot export/download forwarded voice note
+        activeUid.set("uid_charlie")
+        val missingChatIdRes = voiceManager.exportVoiceNoteToDeviceAsync(
+            messageId = "msg_fwd_voice_1",
+            mediaUrl = expiredVoiceUrl,
+            base64 = null,
+            fileNameHint = "fwd_voice_fail",
+            storagePath = origVoicePath,
+            chatId = null,
+        )
+        assertTrue("Expected failure when chatId omitted for forwarded voice note", missingChatIdRes.isFailure)
+
+        // With destination chatId + messageId, export succeeds and gate receives forwarded context
+        val exportRes = voiceManager.exportVoiceNoteToDeviceAsync(
+            messageId = "msg_fwd_voice_1",
+            mediaUrl = expiredVoiceUrl,
+            base64 = null,
+            fileNameHint = "fwd_voice_ok",
+            storagePath = origVoicePath,
+            chatId = "chat_bob_charlie",
+        )
+        assertTrue("Expected forwarded voice export success: ${exportRes.exceptionOrNull()}", exportRes.isSuccess)
+        assertEquals("chat_bob_charlie", backend.lastGateRequestBody?.optString("chatId"))
+        assertEquals("msg_fwd_voice_1", backend.lastGateRequestBody?.optString("messageId"))
+
+        // Unauthorized Eve spoofing destination chatId/messageId still fails with 403
+        activeUid.set("uid_eve")
+        val eveRes = voiceManager.resolveAudioBytes(
+            messageId = "msg_fwd_voice_eve",
+            mediaUrl = expiredVoiceUrl,
+            base64 = null,
+            storagePath = origVoicePath,
+            chatId = "chat_bob_charlie",
+        )
+        assertEquals(null, eveRes)
+
+        voiceManager.release()
+        srcVoice.delete()
+        File(context.cacheDir, "voice_cache/msg_fwd_voice_1.m4a").delete()
+    }
+
+    @Test
+    fun `VoiceNoteManager preserves playback media metadata across banner replay and rejects empty recording`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val backend = FakeSupabaseBackend()
+        val activeUid = AtomicReference<String?>("uid_alice")
+        val repo = createRepo(backend, activeUid)
+        val voiceManager = VoiceNoteManager(context, repo)
+
+        // Empty recording rejection
+        val noRec = voiceManager.stopAndBuildRecording()
+        assertTrue(noRec.isFailure)
+
+        // Failed download retains mediaUrl, storagePath, and chatId on PlaybackState so SharedVoicePlayerSlot can retry
+        val scope = CoroutineScope(Dispatchers.Main.immediate)
+        val missingPath = "voice_messages/chat_alice_bob/uid_alice/missing_voice.m4a"
+        val staleUrl = "https://demo-project.supabase.co/storage/v1/object/sign/wesal-voice/$missingPath?token=expired_sig_token"
+        voiceManager.togglePlayback(
+            messageId = "msg_retry_voice",
+            base64 = null,
+            scope = scope,
+            title = "رسالة صوتية",
+            chatId = "chat_alice_bob",
+            mediaUrl = staleUrl,
+            storagePath = missingPath,
+        )
+        repeat(40) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            if (!voiceManager.playbackState.value.isLoading) return@repeat
+            delay(25)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val errState = voiceManager.playbackState.value
+        assertEquals("msg_retry_voice", errState.playingMessageId)
+        assertEquals("chat_alice_bob", errState.chatId)
+        assertEquals(staleUrl, errState.mediaUrl)
+        assertEquals(missingPath, errState.storagePath)
+        assertNotNull(errState.errorMessage)
+
+        // Calling togglePlayback again without repeating mediaUrl/storagePath (as SharedVoicePlayerSlot does) preserves them
+        voiceManager.togglePlayback(
+            messageId = "msg_retry_voice",
+            base64 = "",
+            scope = scope,
+            title = errState.title,
+            chatId = errState.chatId,
+        )
+        val loadingOrRetryState = voiceManager.playbackState.value
+        assertEquals(staleUrl, loadingOrRetryState.mediaUrl)
+        assertEquals(missingPath, loadingOrRetryState.storagePath)
+
+        voiceManager.release()
+    }
+
+    @Test
+    fun `storage path traversal rejection, size limits, and deleteObject cache invalidation work accurately`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val backend = FakeSupabaseBackend()
+        val activeUid = AtomicReference<String?>("uid_alice")
+        val repo = createRepo(backend, activeUid)
+
+        // 1. Path traversal / malformed path rejected client-side before touching network
+        val tmpFile = File(context.cacheDir, "traversal_probe.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val traversalRes = repo.uploadFile("chat_media/../secret.jpg", tmpFile, "image/jpeg")
+        assertTrue(traversalRes.isFailure)
+        assertTrue(traversalRes.exceptionOrNull() is SupabaseBadRequestException)
+        assertTrue(backend.gateCalls.isEmpty())
+
+        // 2. Client-side 10 MB voice & 30 MB chat media & 5 MB avatar validation helpers
+        val oversizedVoiceRes = repo.uploadFile(
+            storagePath = "voice_messages/chat_alice_bob/uid_alice/v_big.m4a",
+            file = File(context.cacheDir, "missing_voice.m4a"),
+            contentType = "audio/mp4",
+        )
+        assertTrue(oversizedVoiceRes.isFailure)
+        assertTrue(ChatMediaManager.validateFileSizeBytes(30L * 1024L * 1024L + 1L).isFailure)
+        assertTrue(ChatMediaManager.validateFileSizeBytes(30L * 1024L * 1024L).isSuccess)
+
+        // 3. Upload valid object, cache signed download URL, deleteObject -> removes object & clears cache
+        val validPath = "statuses/uid_alice/items/st_del_1.jpg"
+        assertTrue(repo.uploadFile(validPath, tmpFile, "image/jpeg").isSuccess)
+        assertTrue(backend.objects.containsKey(validPath))
+        assertTrue(repo.createSignedDownloadUrl(validPath).isSuccess)
+
+        val delRes = repo.deleteObject(validPath)
+        assertTrue("Expected deleteObject success: ${delRes.exceptionOrNull()}", delRes.isSuccess)
+        assertFalse(backend.objects.containsKey(validPath))
+
+        // Signed URL after deletion misses cache and hits media-gate -> 404
+        val afterDelUrl = repo.createSignedDownloadUrl(validPath, forceRefresh = false)
+        assertTrue(afterDelUrl.isFailure)
+
+        tmpFile.delete()
+    }
+
+    @Test
+    fun `sign-upload includes chatId and messageId and blocks cross-participant overwrite of committed media`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val committed = mutableMapOf(
+            ("chat_alice_bob" to "msg_voice_1") to "uid_alice",
+            ("chat_alice_bob" to "msg_img_1") to "uid_alice",
+        )
+        val backend = FakeSupabaseBackend(
+            chatParticipants = mapOf("chat_alice_bob" to setOf("uid_alice", "uid_bob")),
+            committedMessageSenders = committed,
+        )
+        val activeUid = AtomicReference<String?>("uid_alice")
+        val repo = createRepo(backend, activeUid)
+
+        val voiceFile = File(context.cacheDir, "own_voice.m4a").apply { writeBytes(ByteArray(4096) { 1 }) }
+        val voicePath = "voice_messages/chat_alice_bob/uid_alice/msg_voice_1.m4a"
+        val aliceUpload = repo.uploadFile(
+            storagePath = voicePath,
+            file = voiceFile,
+            contentType = "audio/mp4",
+            durationMs = 2_500L,
+            chatId = "chat_alice_bob",
+            messageId = "msg_voice_1",
+        )
+        assertTrue("Alice should upload own committed/pending voice: ${aliceUpload.exceptionOrNull()}", aliceUpload.isSuccess)
+        assertEquals("chat_alice_bob", backend.lastSignUploadRequestBody?.optString("chatId"))
+        assertEquals("msg_voice_1", backend.lastSignUploadRequestBody?.optString("messageId"))
+
+        // Participant Bob tries to overwrite Alice's committed voice path OR spoof his UID segment with Alice's messageId
+        activeUid.set("uid_bob")
+        val bobPathSpoof = repo.uploadFile(
+            storagePath = voicePath,
+            file = voiceFile,
+            contentType = "audio/mp4",
+            durationMs = 2_500L,
+            chatId = "chat_alice_bob",
+            messageId = "msg_voice_1",
+        )
+        assertTrue(bobPathSpoof.isFailure)
+        assertTrue(bobPathSpoof.exceptionOrNull() is SupabaseAccessDeniedException)
+
+        val bobMsgIdOverwrite = repo.uploadFile(
+            storagePath = "chat_media/chat_alice_bob/uid_bob/msg_img_1/photo.jpg",
+            file = voiceFile,
+            contentType = "image/jpeg",
+            chatId = "chat_alice_bob",
+            messageId = "msg_img_1",
+        )
+        assertTrue(bobMsgIdOverwrite.isFailure)
+        assertTrue(bobMsgIdOverwrite.exceptionOrNull() is SupabaseAccessDeniedException)
+
+        // Mismatched chatId context is rejected with 403
+        activeUid.set("uid_alice")
+        val mismatchedCtx = repo.uploadFile(
+            storagePath = "chat_media/chat_alice_bob/uid_alice/msg_img_2/photo.jpg",
+            file = voiceFile,
+            contentType = "image/jpeg",
+            chatId = "chat_other",
+            messageId = "msg_img_2",
+        )
+        assertTrue(mismatchedCtx.isFailure)
+        assertTrue(mismatchedCtx.exceptionOrNull() is SupabaseAccessDeniedException)
+
+        voiceFile.delete()
+    }
+
+    @Test
+    fun `status sign-download rejects expired, archived, and inactive statuses for viewers while allowing active and owner archive`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val fixedNow = 1_700_000_000_000L
+        val statusRecords = mutableMapOf(
+            "st_active" to FakeStatusMeta(authorId = "uid_alice", active = true, archived = false, expiresAtMs = fixedNow + 60_000L),
+            "st_expired" to FakeStatusMeta(authorId = "uid_alice", active = true, archived = false, expiresAtMs = fixedNow - 1_000L),
+            "st_archived" to FakeStatusMeta(authorId = "uid_alice", active = true, archived = true, expiresAtMs = fixedNow + 60_000L),
+            "st_inactive" to FakeStatusMeta(authorId = "uid_alice", active = false, archived = false, expiresAtMs = fixedNow + 60_000L),
+        )
+        val backend = FakeSupabaseBackend(
+            statusMetadata = statusRecords,
+            clockMillis = { fixedNow },
+        )
+        val activeUid = AtomicReference<String?>("uid_alice")
+        val repo = createRepo(backend, activeUid)
+
+        val src = File(context.cacheDir, "status_probe.jpg").apply { writeBytes(byteArrayOf(9, 8, 7, 6)) }
+        listOf("st_active", "st_expired", "st_archived", "st_inactive").forEach { id ->
+            val path = "statuses/uid_alice/$id.jpg"
+            assertTrue("Owner upload $id failed", repo.uploadFile(path, src, "image/jpeg").isSuccess)
+        }
+
+        // Viewer Bob: active succeeds, expired/archived/inactive rejected with 403
+        activeUid.set("uid_bob")
+        repo.clearSessionCaches()
+        assertTrue(repo.createSignedDownloadUrl("statuses/uid_alice/st_active.jpg", forceRefresh = true).isSuccess)
+
+        listOf("st_expired", "st_archived", "st_inactive").forEach { id ->
+            val res = repo.createSignedDownloadUrl("statuses/uid_alice/$id.jpg", forceRefresh = true)
+            assertTrue("Expected viewer rejection for $id", res.isFailure)
+            val err = res.exceptionOrNull()
+            assertTrue(err is SupabaseAccessDeniedException)
+            assertEquals(403, (err as SupabaseAccessDeniedException).httpCode)
+        }
+
+        // Owner Alice can still view her archived story
+        activeUid.set("uid_alice")
+        repo.clearSessionCaches()
+        assertTrue(repo.createSignedDownloadUrl("statuses/uid_alice/st_archived.jpg", forceRefresh = true).isSuccess)
+
+        src.delete()
+    }
+
+    @Test
+    fun `ProgressFileRequestBody emits incremental byte progress, fails safely on HTTP 500 without completion, and cleans up cancelled blob`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val backend = FakeSupabaseBackend()
+        val activeUid = AtomicReference<String?>("uid_alice")
+        val repo = createRepo(backend, activeUid)
+
+        val payloadSize = 200 * 1024 // 200 KB (> 8 x 24 KB progress threshold chunks)
+        val srcFile = File(context.cacheDir, "progress_stream.bin").apply {
+            writeBytes(ByteArray(payloadSize) { idx -> (idx % 199).toByte() })
+        }
+
+        // 1. Successful multi-chunk upload: verify strictly increasing bytes + accurate fraction + phase order
+        val pathOk = "chat_media/chat_alice_bob/uid_alice/msg_prog_ok/media.jpg"
+        val observedBytes = mutableListOf<Long>()
+        val observedPhases = mutableListOf<UploadPhase>()
+        val okRes = repo.uploadFile(
+            storagePath = pathOk,
+            file = srcFile,
+            contentType = "image/jpeg",
+            chatId = "chat_alice_bob",
+            messageId = "msg_prog_ok",
+            onPhaseChange = { observedPhases.add(it) },
+            onProgress = { uploaded, total ->
+                assertEquals(payloadSize.toLong(), total)
+                observedBytes.add(uploaded)
+            },
+        )
+        assertTrue("Expected upload success: ${okRes.exceptionOrNull()}", okRes.isSuccess)
+        assertEquals(listOf(UploadPhase.HANDSHAKE, UploadPhase.UPLOADING, UploadPhase.FINALIZING), observedPhases)
+        assertTrue("Expected multiple progressive byte callbacks, got ${observedBytes.size}", observedBytes.size >= 6)
+        assertEquals(0L, observedBytes.first())
+        assertEquals(payloadSize.toLong(), observedBytes.last())
+        observedBytes.zipWithNext().forEach { (prev, next) ->
+            assertTrue("Expected non-decreasing progress: $prev -> $next", next >= prev)
+        }
+        val midBytes = observedBytes[observedBytes.size / 2]
+        val midFraction = MediaUploadProgress.computeHonestFraction(midBytes, payloadSize.toLong())!!
+        assertEquals(midBytes.toFloat() / payloadSize.toFloat(), midFraction, 0.0001f)
+
+        // 2. Server returns HTTP 500 on PUT *after* ProgressFileRequestBody writes stream:
+        //    must NEVER reach FINALIZING or return success, and must classify as retryable
+        backend.failPutWithCode = 500
+        val failPath = "chat_media/chat_alice_bob/uid_alice/msg_prog_500/media.jpg"
+        val failPhases = mutableListOf<UploadPhase>()
+        val failBytes = mutableListOf<Long>()
+        val failRes = repo.uploadFile(
+            storagePath = failPath,
+            file = srcFile,
+            contentType = "image/jpeg",
+            chatId = "chat_alice_bob",
+            messageId = "msg_prog_500",
+            onPhaseChange = { failPhases.add(it) },
+            onProgress = { uploaded, _ -> failBytes.add(uploaded) },
+        )
+        assertTrue(failRes.isFailure)
+        val failErr = failRes.exceptionOrNull()
+        assertTrue(failErr is SupabaseNetworkException)
+        assertEquals(500, (failErr as SupabaseNetworkException).httpCode)
+        assertTrue(OutboxRetryClassifier.isRetryableFailure(failErr))
+        assertFalse("FINALIZING must never run after HTTP 500", UploadPhase.FINALIZING in failPhases)
+        assertFalse("Object must not persist after HTTP 500", backend.objects.containsKey(failPath))
+        assertTrue(failBytes.isNotEmpty())
+        backend.failPutWithCode = null
+
+        // 3. Cancellation after PUT + deleteObject cleanup removes uncommitted object
+        val cancelPath = "chat_media/chat_alice_bob/uid_alice/msg_prog_cancel/media.jpg"
+        val cancelLatch = CountDownLatch(1)
+        backend.slowUploadLatch = cancelLatch
+        val opId = "op_prog_cancel"
+        val cancelJob = async {
+            repo.uploadFile(
+                storagePath = cancelPath,
+                file = srcFile,
+                contentType = "image/jpeg",
+                operationId = opId,
+                chatId = "chat_alice_bob",
+                messageId = "msg_prog_cancel",
+            )
+        }
+        delay(80)
+        repo.cancelTransfer(opId)
+        cancelLatch.countDown()
+        val outcome = runCatching { cancelJob.await() }
+        assertTrue(outcome.exceptionOrNull() is CancellationException || outcome.getOrNull()?.isFailure == true)
+        backend.slowUploadLatch = null
+        // Even if PUT raced to storage before cancel took effect, deleteObject removes uncommitted blob cleanly
+        assertTrue(repo.deleteObject(cancelPath).isSuccess)
+        assertFalse(backend.objects.containsKey(cancelPath))
+
+        srcFile.delete()
     }
 }

@@ -17,6 +17,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Base64
+import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.data.notifications.WesalNotificationHelper
@@ -41,6 +42,7 @@ data class RecordedVoiceNote(
     val fileSizeBytes: Long = 0L,
 )
 
+@Immutable
 data class PlaybackState(
     val playingMessageId: String? = null,
     val isPlaying: Boolean = false,
@@ -50,6 +52,9 @@ data class PlaybackState(
     val speed: Float = 1.0f,
     val title: String = "",
     val chatId: String? = null,
+    val mediaUrl: String? = null,
+    val storagePath: String? = null,
+    val localFilePath: String? = null,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
 ) {
@@ -443,6 +448,11 @@ class VoiceNoteManager(
         }
 
         val preservedSpeed = current.speed.takeIf { it in listOf(1.0f, 1.5f, 2.0f) } ?: 1.0f
+        val isRetryOrReplay = current.playingMessageId == messageId
+        val effectiveChatId = chatId?.takeIf { it.isNotBlank() } ?: if (isRetryOrReplay) current.chatId else null
+        val effectiveMediaUrl = mediaUrl?.takeIf { it.isNotBlank() } ?: if (isRetryOrReplay) current.mediaUrl else null
+        val effectiveStoragePath = storagePath?.takeIf { it.isNotBlank() } ?: if (isRetryOrReplay) current.storagePath else null
+        val effectiveLocalFilePath = localFilePath?.takeIf { it.isNotBlank() } ?: if (isRetryOrReplay) current.localFilePath else null
         stopPlayback()
         _playbackState.value = PlaybackState(
             playingMessageId = messageId,
@@ -450,7 +460,10 @@ class VoiceNoteManager(
             isLoading = true,
             speed = preservedSpeed,
             title = title,
-            chatId = chatId,
+            chatId = effectiveChatId,
+            mediaUrl = effectiveMediaUrl,
+            storagePath = effectiveStoragePath,
+            localFilePath = effectiveLocalFilePath,
             errorMessage = null,
         )
 
@@ -458,18 +471,21 @@ class VoiceNoteManager(
             try {
                 val (audioFile, resolveError) = resolveAudioFileWithError(
                     messageId = messageId,
-                    mediaUrl = mediaUrl,
+                    mediaUrl = effectiveMediaUrl,
                     base64 = base64,
-                    storagePath = storagePath,
-                    localFilePath = localFilePath,
-                    chatId = chatId,
+                    storagePath = effectiveStoragePath,
+                    localFilePath = effectiveLocalFilePath,
+                    chatId = effectiveChatId,
                 )
                 if (audioFile == null || !audioFile.exists() || audioFile.length() <= 0L) {
                     _playbackState.value = PlaybackState(
                         playingMessageId = messageId,
                         speed = preservedSpeed,
                         title = title,
-                        chatId = chatId,
+                        chatId = effectiveChatId,
+                        mediaUrl = effectiveMediaUrl,
+                        storagePath = effectiveStoragePath,
+                        localFilePath = effectiveLocalFilePath,
                         isLoading = false,
                         errorMessage = resolveError ?: "تعذر تنزيل المقطع الصوتي • انقر للمحاولة مجدداً",
                     )
@@ -490,7 +506,10 @@ class VoiceNoteManager(
                             playingMessageId = messageId,
                             speed = preservedSpeed,
                             title = title,
-                            chatId = chatId,
+                            chatId = effectiveChatId,
+                            mediaUrl = effectiveMediaUrl,
+                            storagePath = effectiveStoragePath,
+                            localFilePath = effectiveLocalFilePath,
                             isLoading = false,
                             errorMessage = "تعذر تشغيل المقطع الصوتي",
                         )
@@ -510,7 +529,10 @@ class VoiceNoteManager(
                     durationMs = mp.duration.coerceAtLeast(0).toLong(),
                     speed = preservedSpeed,
                     title = title,
-                    chatId = chatId,
+                    chatId = effectiveChatId,
+                    mediaUrl = effectiveMediaUrl,
+                    storagePath = effectiveStoragePath,
+                    localFilePath = effectiveLocalFilePath,
                     isLoading = false,
                     errorMessage = null,
                 )
@@ -540,7 +562,10 @@ class VoiceNoteManager(
                     playingMessageId = messageId,
                     speed = preservedSpeed,
                     title = title,
-                    chatId = chatId,
+                    chatId = effectiveChatId,
+                    mediaUrl = effectiveMediaUrl,
+                    storagePath = effectiveStoragePath,
+                    localFilePath = effectiveLocalFilePath,
                     isLoading = false,
                     errorMessage = e.localizedMessage ?: "تعذر تحميل الرسالة الصوتية",
                 )
@@ -554,6 +579,7 @@ class VoiceNoteManager(
         base64: String?,
         storagePath: String? = null,
         localFilePath: String? = null,
+        chatId: String? = null,
     ): ByteArray? {
         val file = resolveAudioFile(
             messageId = messageId,
@@ -561,6 +587,7 @@ class VoiceNoteManager(
             base64 = base64,
             storagePath = storagePath,
             localFilePath = localFilePath,
+            chatId = chatId,
         ) ?: return null
         return withContext(Dispatchers.IO) {
             runCatching { file.readBytes() }.getOrNull()
@@ -573,12 +600,14 @@ class VoiceNoteManager(
         base64: String?,
         storagePath: String? = null,
         localFilePath: String? = null,
+        chatId: String? = null,
     ): File? = resolveAudioFileWithError(
         messageId = messageId,
         mediaUrl = mediaUrl,
         base64 = base64,
         storagePath = storagePath,
         localFilePath = localFilePath,
+        chatId = chatId,
     ).first
 
     private suspend fun resolveAudioFileWithError(
@@ -721,12 +750,14 @@ class VoiceNoteManager(
         base64: String?,
         fileNameHint: String,
         storagePath: String? = null,
+        chatId: String? = null,
     ): Result<VoiceExportResult> {
         val bytes = resolveAudioBytes(
             messageId = messageId,
             mediaUrl = mediaUrl,
             base64 = base64,
             storagePath = storagePath,
+            chatId = chatId,
         ) ?: return Result.failure(IllegalStateException("تعذر تنزيل المقطع الصوتي للحفظ"))
         return writeAudioBytesToDevice(bytes, fileNameHint)
     }

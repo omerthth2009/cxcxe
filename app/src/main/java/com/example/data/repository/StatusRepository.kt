@@ -21,11 +21,13 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Date
 import kotlin.math.abs
@@ -127,6 +129,7 @@ class StatusRepository(
             return Result.failure(IllegalArgumentException("تعذر قراءة ملف الوسائط"))
         }
         val cleanCaption = caption.trim().take(300)
+        var uploadedStoragePath: String? = null
         return try {
             val uid = requireUserId()
             val docRef = db.collection("statuses").document()
@@ -135,7 +138,7 @@ class StatusRepository(
             val mime = if (type == StatusType.VIDEO) "video/mp4" else "image/jpeg"
             val storagePath = "statuses/$uid/items/$statusId.$ext"
 
-            onProgress(0.05f)
+            onProgress(0.02f)
             val uploadResult = storageRepository.uploadFile(
                 storagePath = storagePath,
                 file = mediaFile,
@@ -143,13 +146,13 @@ class StatusRepository(
                 operationId = operationId ?: "status_$statusId",
                 onProgress = { uploaded, total ->
                     if (total > 0L) {
-                        onProgress((uploaded.toFloat() / total.toFloat()).coerceIn(0.05f, 0.95f))
+                        onProgress((uploaded.toFloat() / total.toFloat()).coerceIn(0.02f, 0.98f))
                     }
                 },
             ).getOrThrow()
 
             val mediaUrl = uploadResult.mediaUrl
-            val uploadedStoragePath = uploadResult.storagePath
+            uploadedStoragePath = uploadResult.storagePath
             onProgress(1f)
 
             val colorIdx = (abs(uid.hashCode()) % 16).toLong()
@@ -189,8 +192,18 @@ class StatusRepository(
             runCatching { mediaFile.delete() }
             Result.success(Unit)
         } catch (e: CancellationException) {
+            uploadedStoragePath?.let { orphanPath ->
+                withContext(NonCancellable) {
+                    runCatching { storageRepository.deleteObject(orphanPath) }
+                }
+            }
             throw e
         } catch (e: Exception) {
+            uploadedStoragePath?.let { orphanPath ->
+                withContext(NonCancellable) {
+                    runCatching { storageRepository.deleteObject(orphanPath) }
+                }
+            }
             handleFirestoreError(e, OperationType.CREATE, "statuses")
             Result.failure(e)
         }

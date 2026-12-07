@@ -13,7 +13,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
+import com.example.lifecycle.ErrorDomain
 import com.example.lifecycle.WesalActivityLifecycleLogger
+import com.example.lifecycle.WesalCrashlytics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -156,7 +158,10 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         if (intent.hasExtra("FIREBASE_APPCHECK_DEBUG_TOKEN")) {
             runCatching { configureAppCheck(this, intent) }
-                .onFailure { Log.e(TAG, "AppCheck setup failed in onNewIntent", it) }
+                .onFailure { err ->
+                    Log.e(TAG, "AppCheck setup failed in onNewIntent", err)
+                    WesalActivityLifecycleLogger.logCompositionError("app_check_new_intent", err)
+                }
         }
         launchTargetConsumed = false
         extractLaunchTarget(intent, nonce = launchTargetState.requestNonce + 1)?.let {
@@ -206,6 +211,12 @@ class MainActivity : ComponentActivity() {
                 enterPictureInPictureMode(params)
             }.onFailure { err ->
                 Log.w(TAG, "Failed to enter PiP mode: ${err.message}", err)
+                WesalCrashlytics.logWarning(
+                    domain = ErrorDomain.UI,
+                    stage = "pip_enter",
+                    message = "Failed to enter PiP mode",
+                    throwable = err,
+                )
             }
         }
     }

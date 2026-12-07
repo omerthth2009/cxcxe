@@ -43,6 +43,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -314,7 +315,9 @@ fun StatusTabScreen(
                     }
                 }
 
+                val statusListState = rememberLazyListState()
                 LazyColumn(
+                    state = statusListState,
                     modifier = Modifier
                         .fillMaxHeight()
                         .widthIn(max = 720.dp)

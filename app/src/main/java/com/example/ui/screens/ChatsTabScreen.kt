@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -331,15 +332,22 @@ fun ChatsTabScreen(
                 .fillMaxSize(),
         ) {
         // Unified Filter Pills (Built-in + Custom Folders + Sort & Manage)
-        val filters = listOf(
-            ChatFilter.ALL to stringResource(id = R.string.filter_all),
-            ChatFilter.UNREAD to stringResource(id = R.string.filter_unread),
-            ChatFilter.PINNED to stringResource(id = R.string.filter_pinned),
-            ChatFilter.GROUPS to stringResource(id = R.string.filter_groups),
-            ChatFilter.PERSONAL to "خاصة",
-            ChatFilter.CHANNELS to "القنوات",
-            ChatFilter.ARCHIVED to stringResource(id = R.string.filter_archived),
-        )
+        val labelAll = stringResource(id = R.string.filter_all)
+        val labelUnread = stringResource(id = R.string.filter_unread)
+        val labelPinned = stringResource(id = R.string.filter_pinned)
+        val labelGroups = stringResource(id = R.string.filter_groups)
+        val labelArchived = stringResource(id = R.string.filter_archived)
+        val filters = remember(labelAll, labelUnread, labelPinned, labelGroups, labelArchived) {
+            listOf(
+                ChatFilter.ALL to labelAll,
+                ChatFilter.UNREAD to labelUnread,
+                ChatFilter.PINNED to labelPinned,
+                ChatFilter.GROUPS to labelGroups,
+                ChatFilter.PERSONAL to "خاصة",
+                ChatFilter.CHANNELS to "القنوات",
+                ChatFilter.ARCHIVED to labelArchived,
+            )
+        }
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = WesalDimens.ScreenHorizontal, vertical = 6.dp),
@@ -568,7 +576,9 @@ fun ChatsTabScreen(
                         },
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     ) {
+                        val chatsListState = rememberLazyListState()
                         LazyColumn(
+                            state = chatsListState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
                                 start = 0.dp,
@@ -1038,10 +1048,10 @@ private fun GlassChatRowCard(
     val rowBackground = remember(isPinned, hasUnread, tokens.accentSoft) {
         when {
             isPinned -> Brush.horizontalGradient(
-                colors = listOf(tokens.accentSoft.copy(alpha = 0.42f), Color.Transparent)
+                colors = listOf(tokens.accentSoft.copy(alpha = 0.24f), Color.Transparent)
             )
             hasUnread -> Brush.horizontalGradient(
-                colors = listOf(tokens.accentSoft.copy(alpha = 0.22f), Color.Transparent)
+                colors = listOf(tokens.accentSoft.copy(alpha = 0.13f), Color.Transparent)
             )
             else -> null
         }

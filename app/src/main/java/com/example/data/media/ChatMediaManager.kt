@@ -15,6 +15,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.webkit.MimeTypeMap
+import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import com.example.data.model.Message
 import com.example.data.model.MessageType
@@ -56,13 +57,80 @@ data class StagedChatFile(
     val fileSizeBytes: Long,
 )
 
+enum class UploadPhase {
+    PREPARING,
+    HANDSHAKE,
+    UPLOADING,
+    FINALIZING,
+}
+
+@Immutable
 data class MediaUploadProgress(
     val outboxId: String,
     val fraction: Float,
     val bytesTransferred: Long,
     val totalBytes: Long,
     val phaseLabel: String,
-)
+    val isIndeterminate: Boolean = false,
+    val phase: UploadPhase = UploadPhase.UPLOADING,
+) {
+    companion object {
+        fun computeHonestFraction(bytesTransferred: Long, totalBytes: Long): Float? {
+            if (totalBytes <= 0L) return null
+            return (bytesTransferred.toDouble() / totalBytes.toDouble())
+                .toFloat()
+                .coerceIn(0f, 1f)
+        }
+
+        fun handshake(
+            outboxId: String,
+            totalBytes: Long,
+            phaseLabel: String,
+        ): MediaUploadProgress = MediaUploadProgress(
+            outboxId = outboxId,
+            fraction = 0f,
+            bytesTransferred = 0L,
+            totalBytes = totalBytes.coerceAtLeast(0L),
+            phaseLabel = phaseLabel,
+            isIndeterminate = true,
+            phase = UploadPhase.HANDSHAKE,
+        )
+
+        fun uploading(
+            outboxId: String,
+            bytesTransferred: Long,
+            totalBytes: Long,
+            phaseLabel: String,
+        ): MediaUploadProgress {
+            val safeTransferred = bytesTransferred.coerceAtLeast(0L)
+            val safeTotal = totalBytes.coerceAtLeast(0L)
+            val computed = computeHonestFraction(safeTransferred, safeTotal)
+            return MediaUploadProgress(
+                outboxId = outboxId,
+                fraction = computed ?: 0f,
+                bytesTransferred = safeTransferred,
+                totalBytes = safeTotal,
+                phaseLabel = phaseLabel,
+                isIndeterminate = computed == null,
+                phase = UploadPhase.UPLOADING,
+            )
+        }
+
+        fun finalizing(
+            outboxId: String,
+            totalBytes: Long,
+            phaseLabel: String = "جارٍ تأكيد الإرسال…",
+        ): MediaUploadProgress = MediaUploadProgress(
+            outboxId = outboxId,
+            fraction = 1f,
+            bytesTransferred = totalBytes.coerceAtLeast(0L),
+            totalBytes = totalBytes.coerceAtLeast(0L),
+            phaseLabel = phaseLabel,
+            isIndeterminate = true,
+            phase = UploadPhase.FINALIZING,
+        )
+    }
+}
 
 object ChatMediaManager {
 

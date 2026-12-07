@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.example.BuildConfig
+import com.example.lifecycle.ErrorDomain
+import com.example.lifecycle.WesalCrashlytics
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
@@ -71,13 +73,28 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                         Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
                     } else {
                         Log.e(TAG, "recaptcha_site_key resource string is blank.")
+                        WesalCrashlytics.logWarning(
+                            domain = ErrorDomain.SYSTEM,
+                            stage = "app_check_init",
+                            message = "recaptcha_site_key resource string is blank in release build",
+                        )
                     }
                 } else {
                     Log.e(TAG, "recaptcha_site_key string resource not found in package.")
+                    WesalCrashlytics.logWarning(
+                        domain = ErrorDomain.SYSTEM,
+                        stage = "app_check_init",
+                        message = "recaptcha_site_key string resource not found in package",
+                    )
                 }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to initialize Firebase App Check", e)
+            WesalCrashlytics.reportError(
+                domain = ErrorDomain.SYSTEM,
+                stage = "app_check_init",
+                throwable = e,
+            )
         }
     }
 }

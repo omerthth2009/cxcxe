@@ -21,6 +21,8 @@ import com.example.data.model.OutboxMessage
 import com.example.data.model.OutboxStatus
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.ChatRepository
+import com.example.lifecycle.ErrorDomain
+import com.example.lifecycle.WesalCrashlytics
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -176,8 +178,20 @@ class MessageOutboxWorker(
             throw e
         } catch (e: Exception) {
             if (OutboxRetryClassifier.isRetryableFailure(e) && runAttemptCount < MAX_WORKER_ATTEMPTS) {
+                WesalCrashlytics.logWarning(
+                    domain = ErrorDomain.WORKER,
+                    stage = "message_outbox_retry",
+                    message = "Message outbox worker retrying (attempt=$runAttemptCount)",
+                    throwable = e,
+                )
                 Result.retry()
             } else {
+                WesalCrashlytics.reportError(
+                    domain = ErrorDomain.WORKER,
+                    stage = "message_outbox_worker",
+                    throwable = e,
+                    extras = mapOf("attempt" to runAttemptCount.toString()),
+                )
                 Result.failure()
             }
         }

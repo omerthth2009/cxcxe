@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -167,7 +168,9 @@ fun CommunitiesTabScreen(
                 .fillMaxWidth(),
             contentAlignment = Alignment.TopCenter,
         ) {
+            val communitiesListState = rememberLazyListState()
             LazyColumn(
+                state = communitiesListState,
                 modifier = Modifier
                     .fillMaxHeight()
                     .widthIn(max = WesalDimens.MaxWideContentWidth)

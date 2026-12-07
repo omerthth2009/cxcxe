@@ -888,7 +888,7 @@ open class AuthRepository(
 
         val storagePath = "avatars/$uid/avatar_${System.currentTimeMillis()}.jpg"
         return try {
-            onProgress(0.05f)
+            onProgress(0.02f)
             val uploadResult = storageRepository.uploadFile(
                 storagePath = storagePath,
                 file = prepared.file,
@@ -896,7 +896,7 @@ open class AuthRepository(
                 operationId = "avatar_$uid",
                 onProgress = { uploaded, total ->
                     if (total > 0L) {
-                        onProgress((uploaded.toFloat() / total.toFloat()).coerceIn(0.05f, 0.95f))
+                        onProgress((uploaded.toFloat() / total.toFloat()).coerceIn(0.02f, 0.98f))
                     }
                 },
             ).getOrThrow()
@@ -1011,8 +1011,18 @@ open class AuthRepository(
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
+            if (uploadedAvatar != null && !uploadedAvatar.isInlineFallback && uploadedAvatar.storagePath.isNotBlank()) {
+                withContext(NonCancellable) {
+                    runCatching { storageRepository.deleteObject(uploadedAvatar.storagePath) }
+                }
+            }
             throw e
         } catch (e: Exception) {
+            if (uploadedAvatar != null && !uploadedAvatar.isInlineFallback && uploadedAvatar.storagePath.isNotBlank()) {
+                withContext(NonCancellable) {
+                    runCatching { storageRepository.deleteObject(uploadedAvatar.storagePath) }
+                }
+            }
             handleFirestoreError(e, OperationType.UPDATE, "users/${auth.currentUser?.uid}")
             Result.failure(e)
         }

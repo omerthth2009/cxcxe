@@ -11,8 +11,10 @@ import { createRemoteJWKSet, jwtVerify } from "https://esm.sh/jose@5.9.6";
 const EXPECTED_FIREBASE_PROJECT_ID = "wesal-ff549";
 const EXPECTED_FIRESTORE_DATABASE_ID = "(default)";
 
-const RAW_FIREBASE_PROJECT_ID = Deno.env.get("FIREBASE_PROJECT_ID")?.trim();
-const RAW_FIRESTORE_DATABASE_ID = Deno.env.get("FIRESTORE_DATABASE_ID")?.trim();
+const RAW_FIREBASE_PROJECT_ID =
+  typeof Deno !== "undefined" ? Deno.env.get("FIREBASE_PROJECT_ID")?.trim() : undefined;
+const RAW_FIRESTORE_DATABASE_ID =
+  typeof Deno !== "undefined" ? Deno.env.get("FIRESTORE_DATABASE_ID")?.trim() : undefined;
 
 const FIREBASE_PROJECT_ID =
   RAW_FIREBASE_PROJECT_ID && RAW_FIREBASE_PROJECT_ID.length > 0
@@ -81,11 +83,11 @@ function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   });
 }
 
-function isValidId(id: string): boolean {
+export function isValidId(id: string): boolean {
   return /^[a-zA-Z0-9_-]{1,128}$/.test(id);
 }
 
-function parseStoragePath(rawPath: string): { cleanPath: string; target: PathTarget } | null {
+export function parseStoragePath(rawPath: string): { cleanPath: string; target: PathTarget } | null {
   const clean = rawPath.trim().replace(/^\/+/, "");
   if (!clean || clean.length > 300 || clean.includes("..") || clean.includes("\\") || clean.includes("?") || clean.includes("#")) {
     return null;
@@ -168,15 +170,16 @@ async function verifyFirebaseToken(req: Request): Promise<{ uid: string; token: 
   }
 }
 
-interface FirestoreDocument {
+export interface FirestoreDocument {
   fields?: Record<string, FirestoreValue>;
 }
 
-interface FirestoreValue {
+export interface FirestoreValue {
   stringValue?: string;
   booleanValue?: boolean;
   integerValue?: string;
   doubleValue?: number;
+  timestampValue?: string;
   arrayValue?: { values?: FirestoreValue[] };
   mapValue?: { fields?: Record<string, FirestoreValue> };
 }
@@ -193,6 +196,28 @@ function getString(fields: Record<string, FirestoreValue> | undefined, key: stri
 function getBoolean(fields: Record<string, FirestoreValue> | undefined, key: string, defaultVal = false): boolean {
   const v = fields?.[key]?.booleanValue;
   return typeof v === "boolean" ? v : defaultVal;
+}
+
+export function getTimestampMillis(fields: Record<string, FirestoreValue> | undefined, key: string): number | null {
+  const val = fields?.[key];
+  if (!val) return null;
+  if (typeof val.timestampValue === "string" && val.timestampValue.length > 0) {
+    const parsed = Date.parse(val.timestampValue);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (val.integerValue !== undefined) {
+    const num = Number(val.integerValue);
+    return Number.isFinite(num) ? num : null;
+  }
+  return null;
+}
+
+export interface AuthorizeDeps {
+  fetchDoc?: (
+    docPath: string,
+    firebaseIdToken: string,
+  ) => Promise<{ status: number; doc: FirestoreDocument | null }>;
+  nowMs?: () => number;
 }
 
 async function fetchFirestoreDocument(
@@ -214,19 +239,22 @@ async function fetchFirestoreDocument(
   return { status: 200, doc };
 }
 
-async function authorizeRequest(
+export async function authorizeRequest(
   action: GateAction,
   target: PathTarget,
   cleanPath: string,
   uid: string,
   firebaseToken: string,
   reqBody: GateRequest,
+  deps: AuthorizeDeps = {},
 ): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  const fetchDoc = deps.fetchDoc ?? fetchFirestoreDocument;
+  const nowMs = deps.nowMs ?? (() => Date.now());
   const sizeBytes = Number(reqBody.fileSizeBytes ?? 0);
   const contentType = (reqBody.contentType ?? "").toLowerCase();
 
   if (target.kind === "voice" || target.kind === "chat_media" || target.kind === "chat_file") {
-    const chatRes = await fetchFirestoreDocument(`chats/${target.chatId}`, firebaseToken);
+    const chatRes = await fetchDoc(`chats/${target.chatId}`, firebaseToken);
     const fields = chatRes.doc?.fields;
     const chatType = getString(fields, "type");
     const isPublicChannel = chatType === "CHANNEL" && getBoolean(fields, "publicChannel", false);
@@ -247,7 +275,7 @@ async function authorizeRequest(
         isValidId(fwdMessageId) &&
         fwdChatId !== target.chatId
       ) {
-        const destChatRes = await fetchFirestoreDocument(`chats/${fwdChatId}`, firebaseToken);
+        const destChatRes = await fetchDoc(`chats/${fwdChatId}`, firebaseToken);
         const destFields = destChatRes.doc?.fields;
         const destType = getString(destFields, "type");
         const destPublic = destType === "CHANNEL" && getBoolean(destFields, "publicChannel", false);
@@ -257,7 +285,7 @@ async function authorizeRequest(
           !!destFields &&
           (destParticipants.includes(uid) || destPublic);
         if (canReadDestChat) {
-          const destMsgRes = await fetchFirestoreDocument(
+          const destMsgRes = await fetchDoc(
             `chats/${fwdChatId}/messages/${fwdMessageId}`,
             firebaseToken,
           );
@@ -299,6 +327,96 @@ async function authorizeRequest(
         return { ok: false, status: 403, message: "Cannot upload into another user's folder" };
       }
 
+      const bodyChatId = (reqBody.chatId ?? "").trim();
+      if (bodyChatId && bodyChatId !== target.chatId) {
+        return { ok: false, status: 403, message: "chatId does not match target storagePath" };
+      }
+      const bodyMessageId = (reqBody.messageId ?? "").trim();
+      if (
+        bodyMessageId &&
+        (target.kind === "voice" || target.kind === "chat_media") &&
+        bodyMessageId !== target.messageId
+      ) {
+        return { ok: false, status: 403, message: "messageId does not match target storagePath" };
+      }
+
+      if (target.kind === "voice" || target.kind === "chat_media") {
+        // Verify the caller owns either the committed message (senderId === uid)
+        // or an uncommitted pending/retry outbox item targeting this exact chat & messageId
+        // before minting an upsert-enabled signed upload URL.
+        const msgRes = await fetchDoc(
+          `chats/${target.chatId}/messages/${target.messageId}`,
+          firebaseToken,
+        );
+        if (msgRes.status === 200 && msgRes.doc?.fields) {
+          const msgFields = msgRes.doc.fields;
+          const msgSenderId = getString(msgFields, "senderId");
+          const msgChatId = getString(msgFields, "chatId");
+          const msgIdField = getString(msgFields, "messageId");
+          const isDeleted = getBoolean(msgFields, "deleted", false);
+          if (
+            msgSenderId !== uid ||
+            isDeleted ||
+            (msgChatId && msgChatId !== target.chatId) ||
+            (msgIdField && msgIdField !== target.messageId)
+          ) {
+            return {
+              ok: false,
+              status: 403,
+              message: "Cannot overwrite or upload media for another sender's message",
+            };
+          }
+        } else if (msgRes.status === 404) {
+          const outboxRes = await fetchDoc(
+            `users/${uid}/outboxMessages/${target.messageId}`,
+            firebaseToken,
+          );
+          if (outboxRes.status !== 200 || !outboxRes.doc?.fields) {
+            return {
+              ok: false,
+              status: 403,
+              message: "Pending outbox upload not found for caller",
+            };
+          }
+          const outboxFields = outboxRes.doc.fields;
+          const outboxChatId = getString(outboxFields, "chatId");
+          const outboxStatus = getString(outboxFields, "status");
+          const outboxType = getString(outboxFields, "type");
+          if (outboxChatId !== target.chatId || outboxStatus === "CANCELLED") {
+            return {
+              ok: false,
+              status: 403,
+              message: "Outbox item does not authorize upload for this chat",
+            };
+          }
+          if (target.kind === "voice" && outboxType && outboxType !== "AUDIO") {
+            return {
+              ok: false,
+              status: 403,
+              message: "Outbox item type does not permit voice upload",
+            };
+          }
+          if (
+            target.kind === "chat_media" &&
+            outboxType &&
+            outboxType !== "IMAGE" &&
+            outboxType !== "VIDEO"
+          ) {
+            return {
+              ok: false,
+              status: 403,
+              message: "Outbox item type does not permit chat media upload",
+            };
+          }
+        } else {
+          return {
+            ok: false,
+            status: 403,
+            message: "Unable to verify target message ownership",
+          };
+        }
+      }
+
       if (target.kind === "voice") {
         if (!Number.isFinite(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_VOICE_BYTES) {
           return { ok: false, status: 400, message: "Voice note exceeds 10 MB limit" };
@@ -323,13 +441,13 @@ async function authorizeRequest(
           ? { ok: true }
           : { ok: false, status: 403, message: "Only the uploader can delete this file" };
       }
-      const msgRes = await fetchFirestoreDocument(
+      const msgRes = await fetchDoc(
         `chats/${target.chatId}/messages/${target.messageId}`,
         firebaseToken,
       );
       if (msgRes.status === 404) {
         // Pre-commit outbox upload cancelled before message creation; verify outbox item belongs to caller
-        const outboxRes = await fetchFirestoreDocument(
+        const outboxRes = await fetchDoc(
           `users/${uid}/outboxMessages/${target.messageId}`,
           firebaseToken,
         );
@@ -364,11 +482,11 @@ async function authorizeRequest(
       return { ok: true };
     }
 
-    // sign-download for status: owner OR authorized viewer verified via Firestore rules
+    // sign-download for status: owner OR authorized non-expired viewer verified via Firestore rules
     if (target.ownerUid === uid) {
       return { ok: true };
     }
-    const statusRes = await fetchFirestoreDocument(`statuses/${target.statusId}`, firebaseToken);
+    const statusRes = await fetchDoc(`statuses/${target.statusId}`, firebaseToken);
     if (statusRes.status !== 200 || !statusRes.doc?.fields) {
       return { ok: false, status: 403, message: "Not authorized to view this status" };
     }
@@ -379,6 +497,8 @@ async function authorizeRequest(
     }
     const isActive = getBoolean(sFields, "active", false);
     const isArchived = getBoolean(sFields, "archived", false);
+    const expiresAtMs = getTimestampMillis(sFields, "expiresAt");
+    const currentServerMs = nowMs();
     const privacyMode = getString(sFields, "privacyMode");
     const audienceUids = getStringArray(sFields, "audienceUids");
     const allowedViewerIds = getStringArray(sFields, "allowedViewerIds");
@@ -388,8 +508,15 @@ async function authorizeRequest(
       audienceUids.includes(uid) ||
       (audienceUids.length === 0 && privacyMode === "EXCLUDE") ||
       (privacyMode === "CUSTOM" && allowedViewerIds.includes(uid));
-    if (!isActive || isArchived || excluded.includes(uid) || !allowedByMode) {
-      return { ok: false, status: 403, message: "Status is unavailable" };
+    if (
+      !isActive ||
+      isArchived ||
+      expiresAtMs === null ||
+      expiresAtMs <= currentServerMs ||
+      excluded.includes(uid) ||
+      !allowedByMode
+    ) {
+      return { ok: false, status: 403, message: "Status is unavailable or expired" };
     }
     return { ok: true };
   }
@@ -413,7 +540,8 @@ async function authorizeRequest(
   return { ok: true };
 }
 
-Deno.serve(async (req: Request) => {
+if (typeof Deno !== "undefined" && typeof Deno.serve === "function") {
+  Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: CORS_HEADERS });
   }
@@ -538,4 +666,5 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: error.message }, 500);
   }
   return jsonResponse({ deleted: true, path: parsed.cleanPath, bucket });
-});
+  });
+}

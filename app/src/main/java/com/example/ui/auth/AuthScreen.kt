@@ -62,6 +62,8 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
+import com.example.lifecycle.ErrorDomain
+import com.example.lifecycle.WesalCrashlytics
 import com.example.data.auth.AuthenticationManager
 import com.example.data.auth.GoogleSignInOutcome
 import com.example.data.model.CachedAuthSession
@@ -175,8 +177,15 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w(AUTH_TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
+            WesalCrashlytics.reportError(
+                domain = ErrorDomain.AUTH,
+                stage = "auth_screen_google_signin",
+                throwable = e,
+            )
             onAuthError(e.localizedMessage ?: "فشل تسجيل الدخول بحساب Google")
         }
     }

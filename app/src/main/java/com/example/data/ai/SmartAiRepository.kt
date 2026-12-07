@@ -4,6 +4,8 @@ import android.util.Base64
 import android.util.Log
 import com.example.data.model.Message
 import com.example.data.model.MessageType
+import com.example.lifecycle.ErrorDomain
+import com.example.lifecycle.WesalCrashlytics
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
@@ -149,6 +151,12 @@ class FirebaseAiRepository : AiRepository {
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back to $FALLBACK_MODEL_NAME", e)
+            WesalCrashlytics.logWarning(
+                domain = ErrorDomain.AI,
+                stage = "ai_primary_timeout_fallback",
+                message = "Primary AI model timed out; falling back to $FALLBACK_MODEL_NAME",
+                throwable = e,
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -156,6 +164,12 @@ class FirebaseAiRepository : AiRepository {
                 throw e
             }
             Log.w(TAG, "Primary model hit transient error; falling back to $FALLBACK_MODEL_NAME", e)
+            WesalCrashlytics.logWarning(
+                domain = ErrorDomain.AI,
+                stage = "ai_primary_transient_fallback",
+                message = "Primary AI model transient failure; falling back to $FALLBACK_MODEL_NAME",
+                throwable = e,
+            )
         }
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
@@ -187,11 +201,13 @@ class FirebaseAiRepository : AiRepository {
             result
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Translation timed out", e)
+            WesalCrashlytics.reportError(ErrorDomain.AI, "ai_translate_timeout", e)
             throw IllegalStateException("انتهت مهلة الترجمة. يرجى المحاولة مرة أخرى.", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Translation failed", e)
+            WesalCrashlytics.reportError(ErrorDomain.AI, "ai_translate", e)
             throw IllegalStateException(e.localizedMessage ?: "تعذر إتمام الترجمة الذكية.", e)
         }
     }
@@ -237,11 +253,13 @@ class FirebaseAiRepository : AiRepository {
             transcript
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Audio transcription timed out", e)
+            WesalCrashlytics.reportError(ErrorDomain.AI, "ai_transcribe_timeout", e)
             throw IllegalStateException("انتهت مهلة تفريغ الصوت. حاول مجدداً.", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Audio transcription failed", e)
+            WesalCrashlytics.reportError(ErrorDomain.AI, "ai_transcribe", e)
             throw IllegalStateException(e.localizedMessage ?: "تعذر تفريغ الرسالة الصوتية.", e)
         }
     }
@@ -309,11 +327,13 @@ class FirebaseAiRepository : AiRepository {
             parsed
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Thread analysis timed out", e)
+            WesalCrashlytics.reportError(ErrorDomain.AI, "ai_analyze_timeout", e)
             throw IllegalStateException("انتهت مهلة التحليل الذكي. حاول مجدداً.", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Thread analysis failed", e)
+            WesalCrashlytics.reportError(ErrorDomain.AI, "ai_analyze", e)
             throw IllegalStateException(e.localizedMessage ?: fallbackError, e)
         }
     }

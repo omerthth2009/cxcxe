@@ -16,6 +16,8 @@ import com.example.data.model.PrivateUser
 import com.example.data.model.UsernameAvailability
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AuthRepository
+import com.example.lifecycle.ErrorDomain
+import com.example.lifecycle.WesalCrashlytics
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -213,6 +215,11 @@ class FirebaseAuthBackendGateway(
             throw e
         } catch (e: Exception) {
             Log.e(AUTH_LOG_TAG, "Firebase credential exchange failed: ${e.message}", e)
+            WesalCrashlytics.reportError(
+                domain = ErrorDomain.AUTH,
+                stage = "firebase_google_exchange",
+                throwable = e,
+            )
             Result.failure(e)
         }
     }
@@ -279,6 +286,12 @@ class CredentialManagerGoogleSource(
             throw e
         } catch (e: Exception) {
             Log.e(AUTH_LOG_TAG, "Credential Manager Google Sign-In failed ($mode)", e)
+            WesalCrashlytics.reportError(
+                domain = ErrorDomain.AUTH,
+                stage = "credential_manager_signin",
+                throwable = e,
+                extras = mapOf("sign_in_mode" to mode.name.lowercase()),
+            )
             GoogleCredentialResult.Failure(
                 message = e.localizedMessage ?: "فشل تسجيل الدخول بحساب Google",
                 cause = e,
@@ -433,6 +446,11 @@ class AuthenticationManager(
                     }
                     .catch { err ->
                         Log.w(AUTH_LOG_TAG, "Private profile listener error for $uid: ${err.message}")
+                        WesalCrashlytics.reportError(
+                            domain = ErrorDomain.AUTH,
+                            stage = "profile_listener",
+                            throwable = err,
+                        )
                         profileListenerError.value = uid to (err.localizedMessage ?: "تعذر قراءة الملف الشخصي من السحابة")
                         emit(null)
                     }
@@ -506,6 +524,7 @@ class AuthenticationManager(
                 lastObservedUid = newUid
 
                 if (account == null) {
+                    WesalCrashlytics.setUserId(null, authStateLabel = "signed_out")
                     profileLinkStatus.value = ProfileLinkStatus()
                     profileListenerError.value = null
                     ensurePersistenceIsolatedForUid(null)
@@ -515,6 +534,7 @@ class AuthenticationManager(
                         ensureLocalStateClearedForTransition(prevUid, null)
                     }
                 } else {
+                    WesalCrashlytics.setUserId(account.uid, authStateLabel = "authenticated")
                     if (prevUid != null && prevUid != newUid) {
                         sessionWriteMutex.withLock {
                             sessionStore.clearCachedAuthSession()
@@ -777,6 +797,11 @@ class AuthenticationManager(
                 Result.success(Unit)
             },
             onFailure = { err ->
+                WesalCrashlytics.reportError(
+                    domain = ErrorDomain.AUTH,
+                    stage = "profile_link",
+                    throwable = err,
+                )
                 val msg = err.localizedMessage ?: "تعذر مزامنة بيانات حسابك"
                 profileLinkStatus.value = ProfileLinkStatus(
                     uid = account.uid,
@@ -840,10 +865,15 @@ class AuthenticationManager(
     suspend fun enterGuestMode() {
         operationFlags.value = operationFlags.value.copy(errorMessage = null)
         sessionStore.setGuestModeActive(true)
+        WesalCrashlytics.setUserId("guest", authStateLabel = "guest")
+        WesalCrashlytics.logBreadcrumb("Entered local guest mode", ErrorDomain.AUTH)
     }
 
     suspend fun exitGuestMode() {
         sessionStore.setGuestModeActive(false)
+        if (authGateway.currentAccount == null) {
+            WesalCrashlytics.setUserId(null, authStateLabel = "signed_out")
+        }
     }
 
     fun clearError() {

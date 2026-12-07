@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import com.example.lifecycle.ErrorDomain
+import com.example.lifecycle.WesalCrashlytics
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,7 +64,9 @@ object NetworkConnectivityObserver {
         return runCatching {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    flow.value = isCurrentlyOnline(appCtx)
+                    val online = isCurrentlyOnline(appCtx)
+                    flow.value = online
+                    WesalCrashlytics.setNetworkStatus(online)
                 }
 
                 override fun onCapabilitiesChanged(
@@ -71,18 +75,29 @@ object NetworkConnectivityObserver {
                 ) {
                     val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                     val validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    flow.value = evaluateCapabilities(hasInternet = hasInternet, isValidated = validated)
+                    val online = evaluateCapabilities(hasInternet = hasInternet, isValidated = validated)
+                    flow.value = online
+                    WesalCrashlytics.setNetworkStatus(online)
                 }
 
                 override fun onLost(network: Network) {
-                    flow.value = isCurrentlyOnline(appCtx)
+                    val online = isCurrentlyOnline(appCtx)
+                    flow.value = online
+                    WesalCrashlytics.setNetworkStatus(online)
                 }
 
                 override fun onUnavailable() {
                     flow.value = false
+                    WesalCrashlytics.setNetworkStatus(false)
                 }
             })
             true
+        }.onFailure { err ->
+            WesalCrashlytics.reportError(
+                domain = ErrorDomain.NETWORK,
+                stage = "network_callback_register",
+                throwable = err,
+            )
         }.getOrDefault(false)
     }
 }

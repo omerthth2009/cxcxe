@@ -106,6 +106,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.media.ChatMediaManager
 import com.example.data.media.MediaAttachmentKind
+import com.example.data.media.PlaybackState
 import com.example.data.media.VoiceExportResult
 import com.example.data.media.VoiceNoteManager
 import com.example.data.model.AvatarFramePreset
@@ -148,6 +149,8 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -174,9 +177,6 @@ fun ChatRoomScreen(
     val chatState by viewModel.chatState.collectAsStateWithLifecycle()
     val messagesState by viewModel.messagesState.collectAsStateWithLifecycle()
     val groupActivitiesState by viewModel.groupActivitiesState.collectAsStateWithLifecycle()
-    val isSendingMedia by viewModel.isSendingMedia.collectAsStateWithLifecycle()
-    val isPreparingMedia by viewModel.isPreparingMedia.collectAsStateWithLifecycle()
-    val uploadProgressMap by viewModel.uploadProgressMap.collectAsStateWithLifecycle()
     val selectedMessageIds by viewModel.selectedMessageIds.collectAsStateWithLifecycle()
     val directoryMap by viewModel.directoryMap.collectAsStateWithLifecycle()
     val visibleMessageLimit by viewModel.visibleMessageLimit.collectAsStateWithLifecycle()
@@ -193,7 +193,6 @@ fun ChatRoomScreen(
     val perChatAccent by viewModel.perChatAccent.collectAsStateWithLifecycle()
     val perChatNotifMode by viewModel.perChatNotifMode.collectAsStateWithLifecycle()
     val chatScheduledMessages by viewModel.chatScheduledMessages.collectAsStateWithLifecycle()
-    val chatOutboxMessages by viewModel.chatOutboxMessages.collectAsStateWithLifecycle()
     val chatReminders by viewModel.chatReminders.collectAsStateWithLifecycle()
     val inChatFilter by viewModel.inChatFilter.collectAsStateWithLifecycle()
     val aiFeaturesOptIn by viewModel.aiFeaturesOptIn.collectAsStateWithLifecycle()
@@ -210,7 +209,6 @@ fun ChatRoomScreen(
     val voiceManager = remember(context, sharedVoiceManager) {
         sharedVoiceManager ?: VoiceNoteManager(context.applicationContext)
     }
-    val playbackState by voiceManager.playbackState.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel.chatId) {
@@ -272,16 +270,6 @@ fun ChatRoomScreen(
     val reminderTargetMessageState = remember { mutableStateOf<Message?>(null) }
     val showSmartToolsSheetState = remember { mutableStateOf(false) }
     var lottieSuccessMessage by remember { mutableStateOf<String?>(null) }
-    var wasSendingMedia by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isSendingMedia) {
-        if (isSendingMedia) {
-            wasSendingMedia = true
-        } else if (wasSendingMedia) {
-            wasSendingMedia = false
-            lottieSuccessMessage = "تم إرسال الوسائط بنجاح"
-        }
-    }
 
     LaunchedEffect(lottieSuccessMessage) {
         if (lottieSuccessMessage != null) {
@@ -1017,27 +1005,11 @@ fun ChatRoomScreen(
                             },
                         )
                     }
-                    AnimatedVisibility(visible = playbackState.playingMessageId != null) {
-                        MiniVoicePlayerBanner(
-                            playbackState = playbackState,
-                            onTogglePlay = {
-                                val msgId = playbackState.playingMessageId ?: return@MiniVoicePlayerBanner
-                                val match = rawMessages.firstOrNull { it.id == msgId }
-                                val b64 = match?.mediaBase64.orEmpty()
-                                voiceManager.togglePlayback(
-                                    messageId = msgId,
-                                    base64 = b64,
-                                    scope = scope,
-                                    title = playbackState.title,
-                                    chatId = viewModel.chatId,
-                                    mediaUrl = match?.mediaUrl,
-                                    storagePath = match?.storagePath,
-                                )
-                            },
-                            onCycleSpeed = { voiceManager.cyclePlaybackSpeed() },
-                            onStop = { voiceManager.stopPlayback() },
-                        )
-                    }
+                    ChatRoomMiniVoicePlayerSlot(
+                        voiceManager = voiceManager,
+                        rawMessages = rawMessages,
+                        chatId = viewModel.chatId,
+                    )
                     AnimatedVisibility(visible = !pinnedId.isNullOrBlank() && !pinnedPreview.isNullOrBlank()) {
                         if (!pinnedId.isNullOrBlank() && !pinnedPreview.isNullOrBlank()) {
                             PinnedMessageGlassBar(
@@ -1077,19 +1049,10 @@ fun ChatRoomScreen(
                     .fillMaxSize()
                     .padding(top = innerPadding.calculateTopPadding()),
             ) {
-                AnimatedVisibility(visible = isPreparingMedia || isSendingMedia) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        WesalLottieStatusPill(
-                            label = if (isPreparingMedia) "جارٍ تجهيز الوسائط…" else "جارٍ إرسال الوسائط…",
-                            isSuccess = false,
-                            modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
-                        )
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                }
+                ChatRoomMediaPrepBannerSlot(
+                    viewModel = viewModel,
+                    onMediaSentSuccess = { lottieSuccessMessage = "تم إرسال الوسائط بنجاح" },
+                )
 
                 Box(modifier = Modifier.weight(1f)) {
                     when (val state = messagesState) {
@@ -1231,6 +1194,19 @@ fun ChatRoomScreen(
                                             if (hasUnreadDivider) {
                                                 UnreadMessagesDivider(count = unreadBannerCountAfterFirst)
                                             }
+                                            val isAudioMsg = remember(message.type) { message.resolvedType() == MessageType.AUDIO }
+                                            val itemPlaybackState by if (isAudioMsg) {
+                                                remember(voiceManager, message.id) {
+                                                    voiceManager.playbackState
+                                                        .map { st ->
+                                                            if (st.playingMessageId == message.id) st
+                                                            else IdleBubblePlaybackState.copy(speed = st.speed)
+                                                        }
+                                                        .distinctUntilChanged()
+                                                }.collectAsStateWithLifecycle(initialValue = IdleBubblePlaybackState)
+                                            } else {
+                                                remember { mutableStateOf(IdleBubblePlaybackState) }
+                                            }
                                             GlassMessageBubble(
                                             message = message,
                                             isMine = if (isChannel) false else message.senderId == viewModel.currentUserId,
@@ -1239,7 +1215,7 @@ fun ChatRoomScreen(
                                             selectionMode = selectionMode,
                                             isSelected = message.id in selectedMessageIds,
                                             isHighlighted = highlightedMessageId == message.id,
-                                            playbackState = playbackState,
+                                            playbackState = itemPlaybackState,
                                             isChannelChat = isChannel,
                                             isAdminUser = isAdminUser,
                                             isFirstInCluster = isFirstInCluster,
@@ -1248,11 +1224,11 @@ fun ChatRoomScreen(
                                                 val b64 = message.mediaBase64.orEmpty()
                                                 if (!message.mediaUrl.isNullOrBlank() || !message.storagePath.isNullOrBlank() || b64.isNotBlank()) {
                                                     voiceManager.togglePlayback(
-                                                        messageId = message.id,
+                                                        messageId = message.effectiveMessageId(),
                                                         base64 = b64,
                                                         scope = scope,
                                                         title = "رسالة صوتية من ${message.senderName}",
-                                                        chatId = viewModel.chatId,
+                                                        chatId = message.chatId.takeIf { it.isNotBlank() } ?: viewModel.chatId,
                                                         mediaUrl = message.mediaUrl,
                                                         storagePath = message.storagePath,
                                                     )
@@ -1308,11 +1284,12 @@ fun ChatRoomScreen(
                                                 if (!remoteUrl.isNullOrBlank() || !message.storagePath.isNullOrBlank() || !b64.isNullOrBlank()) {
                                                     scope.launch {
                                                         voiceManager.exportVoiceNoteToDeviceAsync(
-                                                            messageId = message.id,
+                                                            messageId = message.effectiveMessageId(),
                                                             mediaUrl = remoteUrl,
                                                             storagePath = message.storagePath,
                                                             base64 = b64,
-                                                            fileNameHint = "wesal_${message.id}",
+                                                            fileNameHint = "wesal_${message.effectiveMessageId()}",
+                                                            chatId = message.chatId.takeIf { it.isNotBlank() } ?: viewModel.chatId,
                                                         )
                                                             .onSuccess { res ->
                                                                 when (res) {
@@ -1479,15 +1456,10 @@ fun ChatRoomScreen(
                     }
                 }
 
-                AnimatedVisibility(visible = chatOutboxMessages.isNotEmpty()) {
-                    OutboxQueueStrip(
-                        items = chatOutboxMessages,
-                        progressMap = uploadProgressMap,
-                        isOnline = isOnline,
-                        onRetry = { item -> viewModel.retryOutboxMessage(item) },
-                        onCancel = { outboxId -> viewModel.cancelOutboxMessage(outboxId) },
-                    )
-                }
+                ChatRoomOutboxSlot(
+                    viewModel = viewModel,
+                    isOnline = isOnline,
+                )
 
                 ChatRoomComposerArea(
                     viewModel = viewModel,
@@ -1577,6 +1549,91 @@ fun ChatRoomScreen(
         onShowSnackbar = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
     )
     }
+    }
+}
+
+private val IdleBubblePlaybackState = PlaybackState()
+
+@Composable
+private fun ChatRoomMiniVoicePlayerSlot(
+    voiceManager: VoiceNoteManager,
+    rawMessages: List<Message>,
+    chatId: String,
+) {
+    val scope = rememberCoroutineScope()
+    val playbackState by voiceManager.playbackState.collectAsStateWithLifecycle()
+    AnimatedVisibility(visible = playbackState.playingMessageId != null) {
+        MiniVoicePlayerBanner(
+            playbackState = playbackState,
+            onTogglePlay = {
+                val msgId = playbackState.playingMessageId ?: return@MiniVoicePlayerBanner
+                val match = rawMessages.firstOrNull { it.id == msgId || it.effectiveMessageId() == msgId }
+                val b64 = match?.mediaBase64.orEmpty()
+                voiceManager.togglePlayback(
+                    messageId = msgId,
+                    base64 = b64,
+                    scope = scope,
+                    title = playbackState.title,
+                    chatId = match?.chatId?.takeIf { it.isNotBlank() } ?: playbackState.chatId ?: chatId,
+                    mediaUrl = match?.mediaUrl ?: playbackState.mediaUrl,
+                    storagePath = match?.storagePath ?: playbackState.storagePath,
+                    localFilePath = playbackState.localFilePath,
+                )
+            },
+            onCycleSpeed = { voiceManager.cyclePlaybackSpeed() },
+            onStop = { voiceManager.stopPlayback() },
+        )
+    }
+}
+
+@Composable
+private fun ChatRoomMediaPrepBannerSlot(
+    viewModel: ChatRoomViewModel,
+    onMediaSentSuccess: () -> Unit,
+) {
+    val isPreparingMedia by viewModel.isPreparingMedia.collectAsStateWithLifecycle()
+    val isSendingMedia by viewModel.isSendingMedia.collectAsStateWithLifecycle()
+    var wasSendingMedia by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isSendingMedia) {
+        if (isSendingMedia) {
+            wasSendingMedia = true
+        } else if (wasSendingMedia) {
+            wasSendingMedia = false
+            onMediaSentSuccess()
+        }
+    }
+
+    AnimatedVisibility(visible = isPreparingMedia) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            WesalLottieStatusPill(
+                label = "جارٍ ضغط وتجهيز الوسائط…",
+                isSuccess = false,
+                modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChatRoomOutboxSlot(
+    viewModel: ChatRoomViewModel,
+    isOnline: Boolean,
+) {
+    val chatOutboxMessages by viewModel.chatOutboxMessages.collectAsStateWithLifecycle()
+    val uploadProgressMap by viewModel.uploadProgressMap.collectAsStateWithLifecycle()
+
+    AnimatedVisibility(visible = chatOutboxMessages.isNotEmpty()) {
+        OutboxQueueStrip(
+            items = chatOutboxMessages,
+            progressMap = uploadProgressMap,
+            isOnline = isOnline,
+            onRetry = { item -> viewModel.retryOutboxMessage(item) },
+            onCancel = { outboxId -> viewModel.cancelOutboxMessage(outboxId) },
+        )
     }
 }
 

@@ -22,6 +22,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.airbnb.lottie.LottieProperty
 import com.airbnb.lottie.compose.LottieAnimation
 import com.airbnb.lottie.compose.LottieCompositionSpec
@@ -41,13 +44,15 @@ fun WesalLottieLoadingIndicator(
     primaryColor: Color = WesalThemeTokens.colors.accentSolid,
     secondaryColor: Color = WesalThemeTokens.colors.accentInk,
 ) {
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val isLifecyclePlaying = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     val composition by rememberLottieComposition(
         LottieCompositionSpec.RawRes(R.raw.lottie_wesal_loading)
     )
     val progress by animateLottieCompositionAsState(
         composition = composition,
         iterations = LottieConstants.IterateForever,
-        isPlaying = true,
+        isPlaying = isLifecyclePlaying,
     )
     val primaryArgb = primaryColor.toArgb()
     val secondaryArgb = secondaryColor.toArgb()
@@ -156,13 +161,15 @@ fun WesalLottieChatLoadingBadge(
     primaryColor: Color = WesalThemeTokens.colors.accentSolid,
     dotColor: Color = WesalThemeTokens.colors.accentInk,
 ) {
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val isLifecyclePlaying = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     val composition by rememberLottieComposition(
         LottieCompositionSpec.RawRes(R.raw.lottie_wesal_chat_loading)
     )
     val progress by animateLottieCompositionAsState(
         composition = composition,
         iterations = LottieConstants.IterateForever,
-        isPlaying = true,
+        isPlaying = isLifecyclePlaying,
     )
     val primaryArgb = primaryColor.toArgb()
     val dotArgb = dotColor.toArgb()

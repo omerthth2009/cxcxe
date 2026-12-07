@@ -75,6 +75,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.media.ChatMediaManager
 import com.example.data.media.MediaAttachmentKind
 import com.example.data.media.MediaUploadProgress
+import com.example.ui.components.LiquidGlassUploadProgressBar
+import com.example.ui.components.formattedHeaderLabel
 import com.example.data.model.CallType
 import com.example.data.model.Chat
 import com.example.data.model.ChatNotifMode
@@ -1114,7 +1116,7 @@ internal fun OutboxQueueStrip(
     val first = items.firstOrNull() ?: return
     val status = first.resolvedStatus()
     val progress = progressMap[first.id]
-    val hasFailure = items.any { it.resolvedStatus() == OutboxStatus.FAILED }
+    val hasFailure = status == OutboxStatus.FAILED || items.any { it.resolvedStatus() == OutboxStatus.FAILED }
     val statusTint = if (hasFailure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
 
     FrostedGlassSurface(
@@ -1126,7 +1128,11 @@ internal fun OutboxQueueStrip(
             .padding(horizontal = 12.dp, vertical = 4.dp)
             .testTag("outbox_queue_strip"),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = if (progress != null) 10.dp else 0.dp),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1142,10 +1148,7 @@ internal fun OutboxQueueStrip(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     val titleText = when {
-                        progress != null -> {
-                            val pct = (progress.fraction * 100f).toInt().coerceIn(1, 99)
-                            "${progress.phaseLabel} ($pct%)"
-                        }
+                        progress != null -> progress.formattedHeaderLabel()
                         !isOnline && status == OutboxStatus.QUEUED ->
                             if (items.size > 1) "بانتظار الشبكة (${items.size} رسائل)" else "بانتظار عودة الاتصال بالإنترنت"
                         items.size > 1 -> "${status.labelAr} (${items.size} رسائل)"
@@ -1202,11 +1205,14 @@ internal fun OutboxQueueStrip(
                 }
             }
             if (progress != null) {
-                LinearProgressIndicator(
-                    progress = { progress.fraction.coerceIn(0f, 1f) },
+                LiquidGlassUploadProgressBar(
+                    progress = progress.fraction,
+                    isIndeterminate = progress.isIndeterminate,
+                    isError = hasFailure,
+                    height = 9.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(3.dp)
+                        .padding(horizontal = 12.dp)
                         .testTag("outbox_upload_progress_bar"),
                 )
             }
