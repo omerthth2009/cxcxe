@@ -22,6 +22,13 @@ private val appCheckLock = Any()
 @Volatile
 private var appCheckConfigured = false
 
+@androidx.annotation.VisibleForTesting
+internal fun resetAppCheckForTest() {
+    synchronized(appCheckLock) {
+        appCheckConfigured = false
+    }
+}
+
 @SuppressLint("ApplySharedPref")
 fun configureAppCheck(context: Context, intent: Intent?) {
     if (appCheckConfigured && intent?.hasExtra(DEBUG_TOKEN_EXTRA) != true) return
@@ -40,6 +47,9 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 
             if (BuildConfig.DEBUG) {
                 val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: resolveDefaultDebugAppCheckToken()
 
                 if (!debugToken.isNullOrEmpty()) {
                     val persistenceKey = FirebaseApp.getInstance().persistenceKey
@@ -47,14 +57,16 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                         "$DEBUG_STORE_PREFIX$persistenceKey",
                         Context.MODE_PRIVATE
                     )
-                    // Synchronous commit() avoids a race where DebugAppCheckProviderFactory initializes
-                    // before the debug token is persisted to SharedPreferences.
-                    prefs.edit()
-                        .putString(DEBUG_SECRET_KEY, debugToken)
-                        .commit()
+                    // apply() updates the in-memory SharedPreferences map synchronously before returning
+                    // while flushing to disk asynchronously so MainActivity.onCreate() stays non-blocking.
+                    if (prefs.getString(DEBUG_SECRET_KEY, null) != debugToken) {
+                        prefs.edit()
+                            .putString(DEBUG_SECRET_KEY, debugToken)
+                            .apply()
+                    }
                     Log.d(TAG, "App Check debug secret configured successfully.")
                 } else {
-                    Log.w(TAG, "No debug token found in Intent extra.")
+                    Log.w(TAG, "No debug token found in Intent extra or debug default.")
                 }
 
                 if (installDebugAppCheckProvider()) {

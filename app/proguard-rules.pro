@@ -26,6 +26,11 @@
 # Preserve Lottie dynamic property keypaths
 -keep class com.airbnb.lottie.** { *; }
 
+# Preserve Jetpack Credential Manager & Google Identity Services reflective providers in release builds
+-keep class androidx.credentials.** { *; }
+-keep class androidx.credentials.playservices.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+
 # Preserve OkHttp & Conscrypt / Android platform warnings
 -dontwarn okhttp3.**
 -dontwarn okio.**

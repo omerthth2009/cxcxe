@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.firestore.extractRootFirestoreMessage
 import com.example.data.model.CallRecord
 import com.example.data.model.CallStatus
+import com.example.data.model.CallType
 import com.example.data.model.Chat
 import com.example.data.model.ChatSortOrder
 import com.example.data.model.ChatType
@@ -317,16 +318,14 @@ class HomeViewModel(
         _dismissedCallIds,
     ) { calls, profile, dismissedIds ->
         val blockedIds = profile?.blockedUserIds?.toSet() ?: emptySet()
+        val nowMs = System.currentTimeMillis()
         calls.firstOrNull { call ->
+            if (call.groupCall) return@firstOrNull false
+            if (call.resolvedCallType() != CallType.AUDIO) return@firstOrNull false
             if (call.callerId in blockedIds || call.id in dismissedIds) return@firstOrNull false
-            val st = call.resolvedStatus()
-            if (call.groupCall) {
-                currentUserId in call.participantIds &&
-                    currentUserId !in call.activeParticipantIds &&
-                    (st == CallStatus.RINGING || st == CallStatus.ACTIVE)
-            } else {
-                call.calleeId == currentUserId && st == CallStatus.RINGING
-            }
+            if (call.calleeId != currentUserId || call.resolvedStatus() != CallStatus.RINGING) return@firstOrNull false
+            val createdMs = call.createdAt?.toDate()?.time
+            createdMs == null || (nowMs - createdMs) <= 120_000L
         }
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)

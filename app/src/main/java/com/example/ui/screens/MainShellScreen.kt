@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
@@ -12,7 +13,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -40,10 +39,8 @@ import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AddComment
-import androidx.compose.material.icons.rounded.AddIcCall
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.DonutLarge
 import androidx.compose.material.icons.rounded.Edit
@@ -79,19 +76,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.foundation.border
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -277,20 +270,6 @@ fun MainAppNavHost(
         factory = viewModelFactory {
             initializer {
                 StatusViewModel(statusRepository, authRepository, chatRepository, currentUserId)
-            }
-        },
-    )
-    val callsVm: CallsViewModel = viewModel(
-        key = "calls_$currentUserId",
-        factory = viewModelFactory {
-            initializer {
-                CallsViewModel(
-                    callRepository = callRepository,
-                    chatRepository = chatRepository,
-                    authRepository = authRepository,
-                    currentUserId = currentUserId,
-                    themePreferencesRepository = themePreferencesRepository,
-                )
             }
         },
     )
@@ -489,7 +468,10 @@ fun MainAppNavHost(
     LaunchedEffect(launchRequestNonce, launchChatId, launchMessageId, launchCallId, launchQrUsername) {
         when {
             launchCallId.isNotBlank() -> {
-                // Calls temporarily disabled: consume deep link cleanly without navigating to call screen
+                WesalNotificationHelper.cancelCallNotification(context, launchCallId)
+                navController.navigate(Routes.callRoute(launchCallId, autoAccept = false)) {
+                    launchSingleTop = true
+                }
                 onConsumeLaunchTarget()
             }
             launchChatId.isNotBlank() -> {
@@ -506,20 +488,27 @@ fun MainAppNavHost(
     }
 
     var lastNotifiedCallId by remember(currentUserId) { mutableStateOf("") }
-    LaunchedEffect(currentUserId, incomingCall?.id, notificationsEnabled, callAlertsEnabled) {
-        if (false) {
-            val ringing = incomingCall ?: return@LaunchedEffect
-            if (ringing.id != lastNotifiedCallId && notificationsEnabled && callAlertsEnabled) {
-                lastNotifiedCallId = ringing.id
-                val callerName = directoryMap[ringing.callerId]?.displayName?.takeIf { it.isNotBlank() }
-                    ?: ringing.callerName
-                WesalNotificationHelper.showIncomingCallNotification(
-                    context = context,
-                    callerName = callerName,
-                    isVideo = ringing.resolvedCallType() == CallType.VIDEO,
-                    callId = ringing.id,
-                )
+    LaunchedEffect(currentUserId, incomingCall?.id, notificationsEnabled, callAlertsEnabled, currentRoute) {
+        val ringing = incomingCall
+        if (ringing == null || currentRoute == Routes.CALL) {
+            if (lastNotifiedCallId.isNotBlank()) {
+                WesalNotificationHelper.cancelCallNotification(context, lastNotifiedCallId)
+                if (ringing == null) lastNotifiedCallId = ""
             }
+            return@LaunchedEffect
+        }
+        val isOneToOneAudio = !ringing.groupCall && ringing.resolvedCallType() == CallType.AUDIO
+        val isBackgrounded = !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        if (isOneToOneAudio && isBackgrounded && ringing.id != lastNotifiedCallId && notificationsEnabled && callAlertsEnabled) {
+            lastNotifiedCallId = ringing.id
+            val callerName = directoryMap[ringing.callerId]?.displayName?.takeIf { it.isNotBlank() }
+                ?: ringing.callerName
+            WesalNotificationHelper.showIncomingCallNotification(
+                context = context,
+                callerName = callerName,
+                isVideo = false,
+                callId = ringing.id,
+            )
         }
     }
 
@@ -574,19 +563,40 @@ fun MainAppNavHost(
     var homeCreateGroupTrigger by remember { mutableIntStateOf(0) }
     var homeOpenChannelsTrigger by remember { mutableIntStateOf(0) }
 
-    NavHost(
-        navController = navController,
-        startDestination = Routes.HOME,
-        enterTransition = WesalMotion.screenEnter,
-        exitTransition = WesalMotion.screenExit,
-        popEnterTransition = WesalMotion.screenPopEnter,
-        popExitTransition = WesalMotion.screenPopExit,
-    ) {
+    var pendingAcceptCallId by remember { mutableStateOf<String?>(null) }
+    val incomingCallMicLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val pendingId = pendingAcceptCallId
+        pendingAcceptCallId = null
+        if (granted && !pendingId.isNullOrBlank()) {
+            homeVm.acceptIncomingCall(pendingId) { acceptedId ->
+                if (acceptedId.isNotBlank()) {
+                    navController.navigate(Routes.callRoute(acceptedId, autoAccept = true))
+                }
+            }
+        } else if (!granted) {
+            Toast.makeText(
+                context,
+                "يرجى منح صلاحية الميكروفون للرد على المكالمة الصوتية",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        NavHost(
+            navController = navController,
+            startDestination = Routes.HOME,
+            enterTransition = WesalMotion.screenEnter,
+            exitTransition = WesalMotion.screenExit,
+            popEnterTransition = WesalMotion.screenPopEnter,
+            popExitTransition = WesalMotion.screenPopExit,
+        ) {
         composable(Routes.HOME) {
             HomeTabsShell(
                 homeViewModel = homeVm,
                 statusViewModel = statusVm,
-                callsViewModel = callsVm,
                 settingsViewModel = settingsVm,
                 authRepository = authRepository,
                 onOpenChat = { chatId ->
@@ -597,12 +607,6 @@ fun MainAppNavHost(
                 },
                 onOpenContacts = {
                     navController.navigate(Routes.CONTACTS)
-                },
-                onOpenCall = { callId ->
-                    if (callId.isNotBlank()) navController.navigate(Routes.callRoute(callId, autoAccept = false))
-                },
-                onAcceptCall = { callId ->
-                    if (callId.isNotBlank()) navController.navigate(Routes.callRoute(callId, autoAccept = true))
                 },
                 onOpenContactInfo = { peerId ->
                     if (peerId.isNotBlank()) navController.navigate(Routes.contactInfoRoute(peerId))
@@ -856,7 +860,10 @@ fun MainAppNavHost(
                 onRequestEnterPip = onRequestEnterPip,
                 onCallFinished = {
                     onSetVideoCallPipEligible(false)
-                    navController.popBackStack()
+                    WesalNotificationHelper.cancelCallNotification(context, callId)
+                    if (navController.currentBackStackEntry?.destination?.route == Routes.CALL) {
+                        navController.popBackStack()
+                    }
                 },
             )
         }
@@ -1035,6 +1042,45 @@ fun MainAppNavHost(
             )
         }
     }
+
+        val activeAudioIncoming = incomingCall?.takeIf {
+            !it.groupCall && it.resolvedCallType() == CallType.AUDIO
+        }
+        AnimatedVisibility(
+            visible = activeAudioIncoming != null && currentRoute != Routes.CALL,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding(),
+        ) {
+            val ringing = activeAudioIncoming
+            if (ringing != null) {
+                IncomingCallGlassBanner(
+                    call = ringing,
+                    onAccept = {
+                        WesalNotificationHelper.cancelCallNotification(context, ringing.id)
+                        val hasMic = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasMic) {
+                            homeVm.acceptIncomingCall(ringing.id) { callId ->
+                                if (callId.isNotBlank()) {
+                                    navController.navigate(Routes.callRoute(callId, autoAccept = true))
+                                }
+                            }
+                        } else {
+                            pendingAcceptCallId = ringing.id
+                            incomingCallMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    onDecline = {
+                        WesalNotificationHelper.cancelCallNotification(context, ringing.id)
+                        homeVm.declineIncomingCall(ringing.id)
+                    },
+                )
+            }
+        }
+    }
     }
 }
 
@@ -1042,14 +1088,14 @@ fun MainAppNavHost(
 internal fun HomeTabsShell(
     homeViewModel: HomeViewModel,
     statusViewModel: StatusViewModel,
-    callsViewModel: CallsViewModel,
+    @Suppress("UNUSED_PARAMETER") callsViewModel: CallsViewModel? = null,
     settingsViewModel: SettingsViewModel,
     authRepository: AuthRepository,
     onOpenChat: (String) -> Unit,
     onOpenRealtimeChat: (String) -> Unit = {},
     onOpenContacts: () -> Unit,
-    onOpenCall: (String) -> Unit,
-    onAcceptCall: (String) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onOpenCall: (String) -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onAcceptCall: (String) -> Unit = {},
     onOpenContactInfo: (String) -> Unit,
     onOpenGlobalSearch: () -> Unit,
     onOpenBookmarks: () -> Unit,
@@ -1086,8 +1132,6 @@ internal fun HomeTabsShell(
     var createCommunityTrigger by remember { mutableIntStateOf(0) }
     var joinInviteTrigger by remember { mutableIntStateOf(0) }
     var communitiesSearchTrigger by remember { mutableIntStateOf(0) }
-    var callsSearchTrigger by remember { mutableIntStateOf(0) }
-    var newCallTrigger by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(externalSelectedTab, externalCreateGroupTrigger, externalOpenChannelsTrigger) {
         if (externalCreateGroupTrigger > 0) {
@@ -1107,7 +1151,6 @@ internal fun HomeTabsShell(
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val incomingCall by homeViewModel.incomingRingingCall.collectAsStateWithLifecycle()
     val allChats by homeViewModel.allChats.collectAsStateWithLifecycle()
     val tokens = WesalThemeTokens.colors
 
@@ -1400,18 +1443,6 @@ internal fun HomeTabsShell(
                             }
                         }
 
-                        if (false) {
-                            CallsTabScreen(
-                                viewModel = callsViewModel,
-                                onStartCall = onOpenCall,
-                                bottomPadding = bottomPad,
-                                newCallTrigger = newCallTrigger,
-                                onShowMessage = showMessage,
-                                toggleSearchTrigger = callsSearchTrigger,
-                                onOpenContactInfo = onOpenContactInfo,
-                            )
-                        }
-
                         if (sharedVoiceManager != null) {
                             SharedVoicePlayerSlot(
                                 sharedVoiceManager = sharedVoiceManager,
@@ -1421,26 +1452,6 @@ internal fun HomeTabsShell(
                                     .statusBarsPadding()
                                     .padding(top = 4.dp),
                             )
-                        }
-
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = false && incomingCall != null,
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .statusBarsPadding(),
-                        ) {
-                            val ringing = incomingCall
-                            if (ringing != null) {
-                                IncomingCallGlassBanner(
-                                    call = ringing,
-                                    onAccept = {
-                                        homeViewModel.acceptIncomingCall(ringing.id, onAcceptCall)
-                                    },
-                                    onDecline = {
-                                        homeViewModel.declineIncomingCall(ringing.id)
-                                    },
-                                )
-                            }
                         }
                     }
                 }
@@ -1507,18 +1518,13 @@ private fun IncomingCallGlassBanner(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (call.groupCall) call.chatTitle.ifBlank { call.calleeName } else call.callerName,
+                    text = call.callerName.ifBlank { "مستخدم وصال" },
                     style = MaterialTheme.typography.titleMedium,
                     color = tokens.inkPrimary,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = when {
-                        call.groupCall && call.resolvedCallType() == CallType.VIDEO -> "مكالمة فيديو جماعية من ${call.callerName}…"
-                        call.groupCall -> "مكالمة صوتية جماعية من ${call.callerName}…"
-                        call.resolvedCallType() == CallType.VIDEO -> "مكالمة مرئية واردة…"
-                        else -> "مكالمة صوتية واردة…"
-                    },
+                    text = "مكالمة صوتية واردة…",
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.accentInk,
                 )
@@ -1528,7 +1534,8 @@ private fun IncomingCallGlassBanner(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(tokens.statusError),
+                    .background(tokens.statusError)
+                    .testTag("incoming_call_decline_button"),
             ) {
                 Icon(Icons.Rounded.CallEnd, contentDescription = "رفض", tint = tokens.onAccentSolid, modifier = Modifier.size(22.dp))
             }
@@ -1538,7 +1545,8 @@ private fun IncomingCallGlassBanner(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(tokens.statusSuccess),
+                    .background(tokens.statusSuccess)
+                    .testTag("incoming_call_accept_button"),
             ) {
                 Icon(Icons.Rounded.Call, contentDescription = "رد", tint = tokens.onAccentSolid, modifier = Modifier.size(22.dp))
             }

@@ -236,6 +236,13 @@ object WesalNotificationHelper {
         }
     }
 
+    fun cancelCallNotification(context: Context, callId: String) {
+        if (callId.isBlank()) return
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(callId.hashCode())
+        }
+    }
+
     fun dismissVoicePlaybackNotification(context: Context) {
         runCatching {
             NotificationManagerCompat.from(context).cancel(VOICE_PLAYBACK_NOTIFICATION_ID)

@@ -1,12 +1,10 @@
 package com.example.data.repository
 
 import android.content.Context
-import com.example.R
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.firestore.OperationType
 import com.example.data.firestore.handleFirestoreError
 import com.example.data.media.ChatMediaManager
-import com.example.data.media.MediaCompressor
 import com.example.data.media.MediaUploadProgress
 import com.example.data.media.SupabaseStorageRepository
 import com.example.data.model.Chat

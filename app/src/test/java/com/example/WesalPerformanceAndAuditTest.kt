@@ -20,6 +20,7 @@ import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.CallRepository
 import com.example.data.repository.ChatRepository
+import com.example.data.webrtc.IceServerRepository
 import com.example.ui.viewmodel.ChatRoomViewModel
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -404,6 +405,81 @@ class WesalPerformanceAndAuditTest {
         } finally {
             tempIn.delete()
             tempOut.delete()
+            server.stop(0)
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun iceServerRepository_loopbackHttpTurnIceAnd401RefreshWorkEndToEnd() = runBlocking {
+        val attempts = AtomicInteger(0)
+        var capturedApiKey = ""
+        var capturedAuthorization: String? = "present"
+        var capturedCallId = ""
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val executor = Executors.newCachedThreadPool()
+        server.executor = executor
+        server.createContext("/functions/v1/turn-ice") { ex ->
+            attempts.incrementAndGet()
+            capturedApiKey = ex.requestHeaders.getFirst("apikey").orEmpty()
+            capturedAuthorization = ex.requestHeaders.getFirst("Authorization")
+            val firebaseHdr = ex.requestHeaders.getFirst("X-Firebase-Auth").orEmpty()
+            capturedCallId = JSONObject(String(ex.requestBody.readBytes())).optString("callId")
+
+            if (firebaseHdr != "Bearer fresh-firebase-token") {
+                val err = JSONObject().put("error", "expired").toString().toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(401, err.size.toLong())
+                ex.responseBody.use { it.write(err) }
+                return@createContext
+            }
+
+            val iceArray = org.json.JSONArray()
+                .put(JSONObject().put("urls", org.json.JSONArray().put("stun:stun.relay.metered.ca:80")))
+                .put(
+                    JSONObject()
+                        .put("urls", org.json.JSONArray().put("turn:global.relay.metered.ca:80").put("turns:global.relay.metered.ca:443?transport=tcp"))
+                        .put("username", "ephemeral_turn_user")
+                        .put("credential", "ephemeral_turn_cred")
+                )
+            val resp = JSONObject()
+                .put("configured", true)
+                .put("iceServers", iceArray)
+                .toString()
+                .toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(200, resp.size.toLong())
+            ex.responseBody.use { it.write(resp) }
+        }
+        server.start()
+        try {
+            val port = server.address.port
+            val repo = IceServerRepository(
+                configProvider = {
+                    SupabaseStorageConfig(
+                        baseUrl = "http://127.0.0.1:$port",
+                        anonKey = "sb_publishable_test_anon",
+                        allowHttpForTest = true,
+                    )
+                },
+                firebaseTokenProvider = { forceRefresh ->
+                    if (forceRefresh) "fresh-firebase-token" else "stale-firebase-token"
+                },
+            )
+            val result = repo.fetchIceServersForCall("call_loopback_1")
+            assertEquals(2, attempts.get())
+            assertEquals("sb_publishable_test_anon", capturedApiKey)
+            assertEquals(null, capturedAuthorization)
+            assertEquals("call_loopback_1", capturedCallId)
+            assertTrue(result.fromServer)
+            assertTrue(result.hasTurnRelay)
+            assertTrue(result.specs.any { spec ->
+                spec.username == "ephemeral_turn_user" &&
+                    spec.credential == "ephemeral_turn_cred" &&
+                    spec.urls.contains("turns:global.relay.metered.ca:443?transport=tcp")
+            })
+        } finally {
             server.stop(0)
             executor.shutdownNow()
         }

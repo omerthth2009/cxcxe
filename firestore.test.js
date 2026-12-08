@@ -2893,6 +2893,114 @@ test("Test E: Strict account isolation, cross-UID private data denial, and direc
   await assertSucceeds(charlieDb.collection("contact_requests").doc(`${ALICE_UID}_${CHARLIE_UID}`).get());
 });
 
+test("Google Sign-In ensureUserProfileSynced initial get, create, update, and session sync succeed under firestore.rules", async () => {
+  const googleUid = "kJ9l4gSNRIhNggEDMBe30PKM6xR2";
+  const googleDb = testEnv.authenticatedContext(googleUid, {
+    email: "gtf126227@gmail.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
+  }).firestore();
+  const otherDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 2000);
 
+  // 1. Initial get(Source.SERVER) parity on users/{uid} & directory/{uid}
+  const initialUser = await assertSucceeds(googleDb.collection("users").doc(googleUid).get());
+  const initialDir = await assertSucceeds(googleDb.collection("directory").doc(googleUid).get());
+  assert.equal(initialUser.exists, false);
+  assert.equal(initialDir.exists, false);
 
+  // 2. First-login create matching AuthRepository.ensureUserProfileSynced exact payload
+  await assertSucceeds(
+    googleDb.collection("users").doc(googleUid).set({
+      uid: googleUid,
+      displayName: "gtf126227",
+      email: "gtf126227@gmail.com",
+      about: "متاح على وصال",
+      photoUrl: "https://lh3.googleusercontent.com/a/default-user=s96-c",
+      pinnedChatIds: [],
+      archivedChatIds: [],
+      mutedChatIds: [],
+      blockedUserIds: [],
+      savedContactIds: [],
+      recentDiscoveredIds: [],
+      mutedStoryAuthorIds: [],
+      customFolders: [],
+      lastSeenPrivacy: "EVERYONE",
+      profilePhotoPrivacy: "EVERYONE",
+      storyPrivacyDefault: "CONTACTS",
+      storyExcludedIds: [],
+      readReceiptsEnabled: true,
+      wallpaperPreset: "AURORA_LAVENDER",
+      onlineStatus: "ONLINE",
+      presenceStatus: "AVAILABLE",
+      lastSeen: past,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
 
+  await assertSucceeds(
+    googleDb.collection("directory").doc(googleUid).set({
+      uid: googleUid,
+      displayName: "gtf126227",
+      searchName: "gtf126227",
+      about: "متاح على وصال",
+      avatarColorIndex: 4,
+      photoUrl: "https://lh3.googleusercontent.com/a/default-user=s96-c",
+      online: true,
+      presenceStatus: "AVAILABLE",
+      discoverable: true,
+      showOnlineStatus: true,
+      showPhoto: true,
+      lastSeenAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // 3. Subsequent sign-in update parity (no immutable uid/createdAt mutations)
+  const newer = new Date(Date.now() - 1000);
+  await assertSucceeds(
+    googleDb.collection("users").doc(googleUid).update({
+      onlineStatus: "ONLINE",
+      lastSeen: newer,
+      updatedAt: newer,
+    })
+  );
+  await assertSucceeds(
+    googleDb.collection("directory").doc(googleUid).update({
+      online: true,
+      showOnlineStatus: true,
+      showPhoto: true,
+      lastSeenAt: newer,
+      updatedAt: newer,
+    })
+  );
+
+  // 4. Device session creation & update + FCM token update
+  await assertSucceeds(
+    googleDb.collection("users").doc(googleUid).collection("sessions").doc("sess_dev_1").set({
+      deviceName: "Samsung SM-S928B",
+      platform: "Android 15",
+      appVersion: "2.0",
+      currentSession: true,
+      revoked: false,
+      lastActiveAt: newer,
+      createdAt: newer,
+    })
+  );
+  await assertSucceeds(
+    googleDb.collection("users").doc(googleUid).update({
+      fcmToken: "fcm_token_google_test",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // 5. Other user still blocked from reading private users/{uid} or overwriting directory/{uid}
+  await assertFails(otherDb.collection("users").doc(googleUid).get());
+  await assertFails(
+    otherDb.collection("directory").doc(googleUid).update({
+      displayName: "منتحل",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+});

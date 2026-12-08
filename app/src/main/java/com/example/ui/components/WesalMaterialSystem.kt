@@ -1,15 +1,12 @@
 package com.example.ui.components
 
-import android.graphics.RuntimeShader
 import android.os.Build
-import android.util.Log
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,7 +25,6 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
-import com.example.lifecycle.WesalCrashlytics
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -45,31 +41,6 @@ val LocalWesalSky = compositionLocalOf<Any?> { null }
  * foreground surfaces (TopBar, Dock, Cards, Dialogs) stay cleanly isolated.
  */
 val LocalWesalInsideSkySource = compositionLocalOf { false }
-
-private object WesalShaderCapabilities {
-    private const val TAG = "WesalShaderCapabilities"
-
-    @Volatile
-    private var agslSupported: Boolean? = null
-
-    fun canUseAgslShaders(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
-        if (isWesalEmulatorDevice()) return false
-        agslSupported?.let { return it }
-        synchronized(this) {
-            agslSupported?.let { return it }
-            val ok = runCatching {
-                RuntimeShader("half4 main(float2 coord) { return half4(0.0); }")
-                true
-            }.onFailure { err ->
-                Log.w(TAG, "AGSL RuntimeShader unavailable; falling back to Compose Canvas layers", err)
-                WesalCrashlytics.recordNonFatal("agsl_shader_probe", err)
-            }.getOrDefault(false)
-            agslSupported = ok
-            return ok
-        }
-    }
-}
 
 /**
  * Returns true when running inside JVM Robolectric or Android Studio Compose Preview.
@@ -140,9 +111,6 @@ fun WesalSkySourceContainer(
 }
 
 @Composable
-fun Modifier.wesalSkySource(enabled: Boolean = true): Modifier = this
-
-@Composable
 fun Modifier.wesalBackdropBlur(
     radius: Int = 18,
     enabled: Boolean = true,
@@ -177,9 +145,6 @@ fun Modifier.wesalMirageLiquidMetal(enabled: Boolean = true): Modifier {
         }
     }
 }
-
-@Composable
-fun Modifier.wesalMirageWaterRipple(enabled: Boolean = true): Modifier = this
 
 /**
  * Smooth ambient aurora layer rendered with GPU-cached radial gradients and transform-only drift

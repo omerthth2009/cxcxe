@@ -1,6 +1,9 @@
 package com.example
 
 import android.content.Context
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -12,11 +15,13 @@ import com.example.data.auth.AuthSessionState
 import com.example.data.auth.AuthenticatedAccount
 import com.example.data.auth.AuthenticationManager
 import com.example.data.auth.FirestoreProfileGateway
+import com.example.data.auth.GoogleCredentialErrorClassifier
 import com.example.data.auth.GoogleCredentialResult
 import com.example.data.auth.GoogleCredentialSource
 import com.example.data.auth.GoogleSignInOutcome
 import com.example.data.auth.SessionPreferencesStore
 import com.example.data.auth.SignInMode
+import com.example.data.firestore.extractProfileSyncFirestoreMessage
 import com.example.data.model.CachedAuthSession
 import com.example.data.model.PrivateUser
 import com.example.data.model.UsernameAvailability
@@ -787,6 +792,104 @@ class AuthenticationManagerTest {
             manager.performSignOut(null)
             assertEquals(2, clearCount)
             assertNull(sessionStore.cachedSessionFlow.first())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `credential error classifier distinguishes hidden OAuth SHA-1 failures from real user dismissal`() = runBlocking {
+        val userCancel = GetCredentialCancellationException("activity is cancelled by the user.")
+        assertFalse(GoogleCredentialErrorClassifier.isConfigurationOrPlayServicesFailure(userCancel))
+
+        val silentNullCancel = GetCredentialCancellationException(null)
+        assertFalse(GoogleCredentialErrorClassifier.isConfigurationOrPlayServicesFailure(silentNullCancel))
+
+        val devConsoleError = GetCredentialCancellationException(
+            "[28444] Developer console is not set up correctly."
+        )
+        assertTrue(GoogleCredentialErrorClassifier.isConfigurationOrPlayServicesFailure(devConsoleError))
+        val devMsg = GoogleCredentialErrorClassifier.formatCredentialFailureMessage(devConsoleError, SignInMode.INTERACTIVE)
+        assertTrue("Expected SHA-1/OAuth Arabic guidance, got: $devMsg", devMsg.contains("SHA-1"))
+
+        val reauthError = NoCredentialException("16: Cannot find a matching credential.")
+        assertTrue(GoogleCredentialErrorClassifier.isConfigurationOrPlayServicesFailure(reauthError))
+
+        val providerConfigErr = GetCredentialProviderConfigurationException("play-services-auth missing")
+        val configMsg = GoogleCredentialErrorClassifier.formatCredentialFailureMessage(providerConfigErr, SignInMode.INTERACTIVE)
+        assertTrue("Expected SHA-1/OAuth guidance for provider config failure, got: $configMsg", configMsg.contains("SHA-1"))
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val sessionStore = DataStoreSessionStore(createDataStore("auth_hidden_err", scope))
+            val credSource = FakeGoogleCredentialSource().apply {
+                nextInteractiveResult = GoogleCredentialResult.Failure(devMsg, devConsoleError)
+            }
+            val manager = AuthenticationManager(
+                authGateway = FakeAuthBackendGateway(),
+                credentialSource = credSource,
+                profileGateway = FakeFirestoreProfileGateway(),
+                sessionStore = sessionStore,
+                ioDispatcher = Dispatchers.IO,
+                managerScope = scope,
+            )
+
+            awaitState(manager) { it is AuthSessionState.SignedOut }
+            val outcome = manager.performInteractiveSignIn(null, "web-client-id")
+            assertTrue(outcome is GoogleSignInOutcome.Failure)
+
+            val signedOutWithError = awaitState(manager) {
+                it is AuthSessionState.SignedOut && it.errorMessage == devMsg
+            } as AuthSessionState.SignedOut
+            assertEquals(devMsg, signedOutWithError.errorMessage)
+
+            manager.clearError()
+            val cleared = awaitState(manager) {
+                it is AuthSessionState.SignedOut && it.errorMessage == null
+            } as AuthSessionState.SignedOut
+            assertNull(cleared.errorMessage)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `firestore PERMISSION_DENIED during profile link surfaces actionable rules guidance`() = runBlocking {
+        val fsError = IllegalStateException(
+            "PERMISSION_DENIED: Missing or insufficient permissions.",
+        )
+        val formatted = extractProfileSyncFirestoreMessage(fsError, "fallback")
+        assertTrue("Expected firestore.rules hint, got: $formatted", formatted.contains("firestore.rules"))
+        assertTrue("Expected wesal-ff549 hint, got: $formatted", formatted.contains("wesal-ff549"))
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val sessionStore = DataStoreSessionStore(createDataStore("auth_perm_denied", scope))
+            val authGateway = FakeAuthBackendGateway()
+            val credSource = FakeGoogleCredentialSource().apply {
+                nextInteractiveResult = GoogleCredentialResult.Token("alpha")
+            }
+            val profileGateway = FakeFirestoreProfileGateway().apply {
+                nextLinkFailure = fsError
+            }
+            val manager = AuthenticationManager(
+                authGateway = authGateway,
+                credentialSource = credSource,
+                profileGateway = profileGateway,
+                sessionStore = sessionStore,
+                ioDispatcher = Dispatchers.IO,
+                managerScope = scope,
+            )
+
+            awaitState(manager) { it is AuthSessionState.SignedOut }
+            assertTrue(manager.performInteractiveSignIn(null, "web-client-id") is GoogleSignInOutcome.Success)
+
+            val authedErrorState = awaitState(manager) {
+                it is AuthSessionState.Authenticated &&
+                    !it.isSyncingProfile &&
+                    it.syncError?.contains("firestore.rules") == true
+            } as AuthSessionState.Authenticated
+            assertEquals(formatted, authedErrorState.syncError)
         } finally {
             scope.cancel()
         }

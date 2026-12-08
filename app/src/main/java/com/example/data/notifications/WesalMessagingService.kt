@@ -74,7 +74,18 @@ class WesalMessagingService : FirebaseMessagingService() {
             ?: ""
 
         if (type.equals("CALL", ignoreCase = true) || callId.isNotBlank()) {
-            // Calling features are temporarily disabled; ignore incoming call push notifications cleanly.
+            val isVideo = data["isVideo"]?.equals("true", ignoreCase = true) == true ||
+                data["callType"]?.equals("VIDEO", ignoreCase = true) == true ||
+                body.contains("فيديو")
+            val isGroupCall = data["groupCall"]?.equals("true", ignoreCase = true) == true
+            if (!isVideo && !isGroupCall && callId.isNotBlank()) {
+                WesalNotificationHelper.showIncomingCallNotification(
+                    context = applicationContext,
+                    callerName = title,
+                    isVideo = false,
+                    callId = callId,
+                )
+            }
             return
         }
 

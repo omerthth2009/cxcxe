@@ -66,13 +66,37 @@ fun handleFirestoreError(exception: Throwable, operationType: OperationType, pat
     return jsonString
 }
 
+fun isPermissionDeniedFirestoreError(error: Throwable): Boolean {
+    val firestoreError = generateSequence(error) { it.cause }
+        .filterIsInstance<FirebaseFirestoreException>()
+        .firstOrNull()
+    if (firestoreError != null) {
+        return firestoreError.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+    }
+    return false
+}
+
 fun extractRootFirestoreMessage(error: Throwable, fallback: String): String {
     val firestoreError = generateSequence(error) { it.cause }
         .filterIsInstance<FirebaseFirestoreException>()
         .firstOrNull()
-    return when (firestoreError?.code) {
+        ?: return error.localizedMessage ?: fallback
+    return when (firestoreError.code) {
         FirebaseFirestoreException.Code.PERMISSION_DENIED -> "ليس لديك صلاحية للوصول إلى هذه البيانات."
         FirebaseFirestoreException.Code.UNAVAILABLE -> "تعذر الاتصال بالخادم حالياً، يرجى المحاولة لاحقاً."
-        else -> firestoreError?.localizedMessage ?: error.localizedMessage ?: fallback
+        else -> firestoreError.localizedMessage ?: error.localizedMessage ?: fallback
     }
 }
+
+fun extractProfileSyncFirestoreMessage(error: Throwable, fallback: String): String {
+    val hasPermissionDeniedMarker = generateSequence(error) { it.cause }.any { cause ->
+        val msg = cause.message.orEmpty()
+        msg.contains("PERMISSION_DENIED", ignoreCase = true) ||
+            msg.contains("Missing or insufficient permissions", ignoreCase = true)
+    }
+    if (isPermissionDeniedFirestoreError(error) || hasPermissionDeniedMarker) {
+        return "رفض خادم Firestore قراءة أو إنشاء ملفك الشخصي (PERMISSION_DENIED). يرجى نشر قواعد الأمان firestore.rules على قاعدة البيانات (default) في مشروع wesal-ff549 ضمن Firebase Console والتحقق من إعدادات App Check."
+    }
+    return extractRootFirestoreMessage(error, fallback)
+}
+

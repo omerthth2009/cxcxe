@@ -13,17 +13,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-object WesalSpacing {
-    val ScreenHorizontal = WesalDimens.ScreenHorizontal
-    val CardPadding = WesalDimens.CardPadding
-    val ItemGap = WesalDimens.ItemGap
-    val SectionGap = WesalDimens.SectionGap
-    val TouchMin = WesalDimens.TouchMin
-    val NavIcon = WesalDimens.IconLg
-    val ActionIcon = WesalDimens.IconMd
-    val HeaderHeight = WesalDimens.TopBarHeight
-}
-
 enum class WallpaperPreset(
     val displayName: String,
     val primaryTint: Color,

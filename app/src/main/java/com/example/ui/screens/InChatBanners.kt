@@ -105,7 +105,7 @@ fun InChatAdvancedSearchFilterStrip(
                 },
             )
         }
-        items(mediaChips) { (type, label) ->
+        items(mediaChips, key = { it.first?.name ?: "ALL" }) { (type, label) ->
             RestrainedFilterChip(
                 label = label,
                 selected = filter.mediaType == type && type != null,
@@ -245,7 +245,7 @@ fun SavedMessagesFilterStrip(
             .padding(horizontal = 12.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(categories) { (key, label, icon) ->
+        items(categories, key = { it.first }) { (key, label, icon) ->
             RestrainedFilterChip(
                 label = label,
                 leadingIcon = icon,

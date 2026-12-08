@@ -9,7 +9,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.example.R
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.model.ScheduledMessage
 import com.example.data.preferences.ThemePreferencesRepository
@@ -19,7 +18,6 @@ import com.example.lifecycle.WesalCrashlytics
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.tasks.await
 import java.util.concurrent.TimeUnit
 
 class ScheduledMessageWorker(

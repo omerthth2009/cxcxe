@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1249,7 +1247,7 @@ private fun GlassChatRowCard(
                                 text = chat.lastMessageText.ifBlank {
                                     when {
                                         isChannel -> "قناة • ${chat.effectiveMemberCount()} مشترك"
-                                        !peerDir?.visibleCustomStatusText().isNullOrBlank() -> peerDir?.visibleCustomStatusText().orEmpty()
+                                        !peerDir?.visibleCustomStatusText().isNullOrBlank() -> peerDir.visibleCustomStatusText()
                                         else -> "انقر لبدء المحادثة…"
                                     }
                                 },

@@ -71,15 +71,21 @@ private class FirebaseCrashlyticsBackend(
     private val contextProvider: () -> Context?,
 ) : CrashlyticsBackend {
 
-    private fun instanceOrNull(): FirebaseCrashlytics? = runCatching {
-        val ctx = contextProvider()
-        if (ctx != null) {
-            if (FirebaseApp.getApps(ctx).isEmpty()) return null
-        } else {
-            FirebaseApp.getInstance()
-        }
-        FirebaseCrashlytics.getInstance()
-    }.getOrNull()
+    @Volatile
+    private var cachedInstance: FirebaseCrashlytics? = null
+
+    private fun instanceOrNull(): FirebaseCrashlytics? {
+        cachedInstance?.let { return it }
+        return runCatching {
+            val ctx = contextProvider()
+            if (ctx != null) {
+                if (FirebaseApp.getApps(ctx).isEmpty()) return null
+            } else {
+                FirebaseApp.getInstance()
+            }
+            FirebaseCrashlytics.getInstance().also { cachedInstance = it }
+        }.getOrNull()
+    }
 
     override fun configure(
         appVersionName: String,

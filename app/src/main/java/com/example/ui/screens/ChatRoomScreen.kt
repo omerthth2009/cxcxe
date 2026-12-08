@@ -5,7 +5,6 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Geocoder
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -64,11 +63,9 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -99,6 +96,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -565,6 +563,19 @@ fun ChatRoomScreen(
         }
     )
 
+    val voiceCallMicPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            if (granted) {
+                viewModel.initiateCall(CallType.AUDIO, onStartCall)
+            } else {
+                scope.launch {
+                    snackbarHostState.showSnackbar("يرجى منح صلاحية الميكروفون لإجراء المكالمة الصوتية")
+                }
+            }
+        }
+    )
+
     BackHandler {
         when {
             selectionMode -> viewModel.clearSelection()
@@ -918,36 +929,18 @@ fun ChatRoomScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
-                        if (false && chat != null && !isSavedMessages && !isChannel && (isGroup || !isPeerBlocked)) {
+                        if (chat != null && !isGroupOrChannel && !isSavedMessages && !isPeerBlocked) {
                             IconButton(
                                 onClick = {
-                                    if (isGroup) groupCallPickerTypeState.value = CallType.VIDEO
-                                    else viewModel.initiateCall(CallType.VIDEO, onStartCall)
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("start_video_call_button"),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(themedGlass.surfaceTierInner.copy(alpha = 0.85f))
-                                        .border(0.7.dp, themedGlass.glassBorderSubtle.copy(alpha = 0.45f), CircleShape),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Videocam,
-                                        contentDescription = "مكالمة مرئية",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = {
-                                    if (isGroup) groupCallPickerTypeState.value = CallType.AUDIO
-                                    else viewModel.initiateCall(CallType.AUDIO, onStartCall)
+                                    val hasMic = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO,
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasMic) {
+                                        viewModel.initiateCall(CallType.AUDIO, onStartCall)
+                                    } else {
+                                        voiceCallMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
                                 },
                                 modifier = Modifier
                                     .size(48.dp)

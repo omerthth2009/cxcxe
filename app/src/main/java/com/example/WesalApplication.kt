@@ -31,6 +31,15 @@ class WesalApplication : Application(), ImageLoaderFactory {
                 message = startupValidation.errors.joinToString(separator = "; "),
             )
         }
+        runCatching { com.example.data.ai.configureAppCheck(this, null) }
+            .onFailure { err ->
+                WesalCrashlytics.logWarning(
+                    domain = ErrorDomain.SYSTEM,
+                    stage = "app_check_app_on_create",
+                    message = err.message ?: "App Check initialization skipped",
+                    throwable = err,
+                )
+            }
         registerActivityLifecycleCallbacks(WesalActivityLifecycleLogger)
         WesalActivityLifecycleLogger.installUncaughtExceptionLogger()
     }

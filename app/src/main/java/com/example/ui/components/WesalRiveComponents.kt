@@ -23,6 +23,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.example.ui.theme.WesalThemeTokens
 
 /**
@@ -131,7 +134,9 @@ private fun WesalOrbPulseCanvas(
     animated: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val scale = if (animated) {
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val shouldAnimate = animated && lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    val scale = if (shouldAnimate) {
         val transition = rememberInfiniteTransition(label = "wesal_orb_pulse")
         transition.animateFloat(
             initialValue = 0.88f,

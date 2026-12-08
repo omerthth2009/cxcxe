@@ -207,7 +207,33 @@ val validateBackendConfigTask = tasks.register("validateBackendConfig") {
     val expectedSupabaseRef = "fdljfaohfwlqdcroxpen"
     val expectedSupabaseUrl = "https://fdljfaohfwlqdcroxpen.supabase.co"
     val expectedSupabasePublishableKey = "sb_publishable_HtPkF9lBmXfhqV1LhQH4cw_JLu61cFq"
-    val expectedDebugSha1 = "5e364285ac5feaaf6fc06ceb754e56e0db5e84f7"
+    val legacyDebugSha1 = "5e364285ac5feaaf6fc06ceb754e56e0db5e84f7"
+    var activeDebugSha1: String? = null
+    var activeDebugSha1Colon: String? = null
+    var activeDebugSha256Colon: String? = null
+    runCatching {
+      val diskKeystore = File(rootDirPath, "debug.keystore")
+      val base64Keystore = File(rootDirPath, "debug.keystore.base64")
+      val ksBytes = when {
+        diskKeystore.exists() -> diskKeystore.readBytes()
+        base64Keystore.exists() -> Base64.getMimeDecoder().decode(base64Keystore.readText())
+        else -> null
+      }
+      if (ksBytes != null) {
+        val ks = KeyStore.getInstance("JKS").apply {
+          load(ByteArrayInputStream(ksBytes), "android".toCharArray())
+        }
+        val cert = ks.getCertificate("androiddebugkey")
+        if (cert != null) {
+          val sha1Bytes = MessageDigest.getInstance("SHA-1").digest(cert.encoded)
+          activeDebugSha1 = sha1Bytes.joinToString("") { b -> "%02x".format(b) }
+          activeDebugSha1Colon = sha1Bytes.joinToString(":") { b -> "%02X".format(b) }
+          activeDebugSha256Colon = MessageDigest.getInstance("SHA-256")
+            .digest(cert.encoded)
+            .joinToString(":") { b -> "%02X".format(b) }
+        }
+      }
+    }
 
     val errors = mutableListOf<String>()
     val warnings = mutableListOf<String>()
@@ -281,8 +307,20 @@ val validateBackendConfigTask = tasks.register("validateBackendConfig") {
               val ai = entry["android_info"] as? Map<String, Any?>
               ai?.get("certificate_hash")?.toString()?.replace(":", "")?.lowercase()
             }
-          if (expectedDebugSha1 !in registeredSha1s) {
-            errors += "Debug keystore SHA-1 ($expectedDebugSha1) is missing from app/google-services.json oauth_client[client_type=1] (found: $registeredSha1s)."
+          val expectedSha1 = activeDebugSha1
+          when {
+            expectedSha1 != null && expectedSha1 in registeredSha1s -> Unit
+            expectedSha1 != null && legacyDebugSha1 in registeredSha1s -> {
+              warnings += "Active debug.keystore SHA-1 ($activeDebugSha1Colon / SHA-256: $activeDebugSha256Colon) " +
+                "is not yet registered in app/google-services.json (found: $registeredSha1s). " +
+                "Add it in Firebase Console -> $expectedFirebaseProjectId -> $expectedPackageName and update app/google-services.json."
+            }
+            expectedSha1 != null -> {
+              errors += "Active debug keystore SHA-1 ($activeDebugSha1Colon) is missing from app/google-services.json oauth_client[client_type=1] (found: $registeredSha1s)."
+            }
+            legacyDebugSha1 !in registeredSha1s -> {
+              errors += "Debug keystore SHA-1 ($legacyDebugSha1) is missing from app/google-services.json oauth_client[client_type=1] (found: $registeredSha1s)."
+            }
           }
         }
       }
@@ -453,12 +491,10 @@ tasks.configureEach {
   }
 }
 
-// Some unused dependencies are commented out below instead of being removed.
-// This makes it easy to add them back in the future if needed.
+// Active dependencies only; unused libraries removed to keep configuration clean.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.firebase.bom))
-  // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.camera.camera2)
   implementation(libs.androidx.camera.core)
@@ -466,8 +502,6 @@ dependencies {
   implementation(libs.androidx.camera.view)
   implementation(libs.androidx.camera.video)
   implementation(libs.androidx.compose.material.icons.core)
-  // Replaced full 12k+ extended icon library with exact 121-icon Compose subset in androidx.compose.material.icons.*
-  // implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
@@ -478,21 +512,12 @@ dependencies {
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.androidx.navigation.compose)
-  // implementation(libs.androidx.room.ktx)
-  // implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   implementation(libs.lottie.compose)
-  // implementation(libs.cloudy)
-  // implementation(libs.rive.android)
-  // implementation(libs.androidx.startup.runtime)
-  // implementation(libs.sceneview)
-  // implementation(libs.mirage)
-  // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)
   implementation(libs.firebase.crashlytics)
-  // implementation(libs.firebase.storage)
   implementation(libs.firebase.messaging)
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
@@ -507,11 +532,8 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.ui)
   implementation(libs.androidx.media3.common)
-  // implementation(libs.logging.interceptor)
-  // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.play.services.location)
-  // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
@@ -525,6 +547,4 @@ dependencies {
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
-  // "ksp"(libs.androidx.room.compiler)
-  // "ksp"(libs.moshi.kotlin.codegen)
 }

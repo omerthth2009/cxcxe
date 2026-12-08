@@ -8,7 +8,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-// Bundled local multi-script fonts (IBM Plex Sans Arabic, Readex Pro, Plus Jakarta Sans)
+// Bundled local multi-script fonts (IBM Plex Sans Arabic, Readex Pro)
 val ReadexProDisplayFontFamily = FontFamily(
     Font(R.font.readex_pro, FontWeight.Normal),
     Font(R.font.readex_pro, FontWeight.Medium),
@@ -23,15 +23,6 @@ val IbmPlexArabicFontFamily = FontFamily(
     Font(R.font.ibm_plex_sans_arabic, FontWeight.SemiBold),
     Font(R.font.ibm_plex_sans_arabic, FontWeight.Bold),
     Font(R.font.ibm_plex_sans_arabic, FontWeight.ExtraBold),
-)
-
-val CairoFontFamily = IbmPlexArabicFontFamily
-
-val PlusJakartaFontFamily = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold),
 )
 
 val WesalTypography = Typography(

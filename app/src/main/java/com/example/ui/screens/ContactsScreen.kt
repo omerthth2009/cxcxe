@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,7 +47,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -96,14 +94,11 @@ import com.example.R
 import com.example.data.media.ApkShareHelper
 import com.example.data.model.ChatType
 import com.example.data.model.DirectoryUser
-import com.example.data.model.UiState
 import com.example.data.model.UsernameLookupState
 import com.example.data.model.UsernamePolicy
-import com.example.data.model.UsernameValidationResult
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
-import com.example.ui.components.GlassSkeletonList
 import com.example.ui.components.TopBarOverflowAction
 import com.example.ui.components.WesalActionIconButton
 import com.example.ui.components.WesalAvatar

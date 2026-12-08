@@ -54,7 +54,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.Groups
@@ -62,8 +61,6 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.AddComment
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -125,7 +122,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -152,7 +148,6 @@ import com.example.data.backup.BackupPayloadCodec
 import com.example.data.media.ApkShareHelper
 import com.example.data.media.MediaCompressor
 import com.example.data.media.VoiceNoteManager
-import com.example.data.media.WesalSoundPlayer
 import com.example.data.model.AuthorStatusGroup
 import com.example.data.model.Chat
 import com.example.data.model.ChatType
@@ -163,7 +158,6 @@ import com.example.data.model.StatusBackgroundPreset
 import com.example.data.model.StatusItem
 import com.example.data.model.StatusType
 import com.example.data.preferences.ThemePreferencesRepository
-import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.ChatAuroraWallpaper
 import com.example.ui.components.DockTabItem
@@ -1048,27 +1042,6 @@ fun GuestAppShell(
                                 }
                             }
                             }
-                            }
-                        }
-
-                        // Tab 3 (Calls) temporarily paused; slot 3 routes to Settings.
-                        -1 -> Column(modifier = Modifier.fillMaxSize()) {
-                            WesalSectionTopBar(title = stringResource(R.string.tab_calls))
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .padding(bottom = bottomPad),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                EmptyStatePanel(
-                                    icon = Icons.Rounded.Call,
-                                    title = stringResource(R.string.empty_calls_title),
-                                    subtitle = "تتطلب المكالمات الصوتية والمرئية المباشرة تسجيل الدخول بحساب Google.",
-                                    actionLabel = stringResource(R.string.sign_in_with_google),
-                                    actionIcon = Icons.Rounded.Lock,
-                                    onActionClick = triggerGoogleUpgrade,
-                                )
                             }
                         }
 

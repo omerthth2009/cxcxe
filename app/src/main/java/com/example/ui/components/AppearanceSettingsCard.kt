@@ -180,7 +180,7 @@ fun AppearanceSettingsCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(vertical = 2.dp),
             ) {
-                items(AppAccentPalette.entries) { palette ->
+                items(AppAccentPalette.entries, key = { it.name }) { palette ->
                     val selected = accentPalette == palette
                     val swatchScale by animateFloatAsState(
                         targetValue = if (selected) 1.07f else 1f,
@@ -327,7 +327,7 @@ fun AppearanceSettingsCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(vertical = 2.dp),
             ) {
-                items(WallpaperPreset.entries) { preset ->
+                items(WallpaperPreset.entries, key = { it.name }) { preset ->
                     val selected = wallpaperPreset == preset
                     val swatchScale by animateFloatAsState(
                         targetValue = if (selected) 1.06f else 1f,

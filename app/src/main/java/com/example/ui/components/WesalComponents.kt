@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -50,19 +49,14 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -135,14 +129,6 @@ fun Modifier.wesalInteractiveTilt(
 ): Modifier = composed {
     val interactionSource = remember { MutableInteractionSource() }
     this.wesalPressScale(interactionSource = interactionSource, pressedScale = pressScale)
-}
-
-@Composable
-fun WesalCanvasBackground(
-    modifier: Modifier = Modifier,
-    content: @Composable BoxScope.() -> Unit,
-) {
-    AuroraGlassBackground(modifier = modifier, content = content)
 }
 
 @Composable
@@ -1157,12 +1143,4 @@ fun formatDurationSeconds(seconds: Long): String {
 fun formatFileSize(bytes: Long?): String {
     val b = bytes ?: return ""
     return if (b < 1024) "$b B" else "${b / 1024} KB"
-}
-
-fun parseHexColor(hex: String, fallback: Color = Color(0xFF12866B)): Color {
-    return try {
-        Color(android.graphics.Color.parseColor(hex))
-    } catch (_: Exception) {
-        fallback
-    }
 }

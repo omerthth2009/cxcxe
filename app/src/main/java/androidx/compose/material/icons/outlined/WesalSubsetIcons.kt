@@ -5,7 +5,6 @@ package androidx.compose.material.icons.outlined
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.materialIcon
 import androidx.compose.material.icons.materialPath
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.vector.ImageVector
 
 private var _chatBubbleOutline: ImageVector? = null

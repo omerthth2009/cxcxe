@@ -2,15 +2,24 @@ package com.example.data.auth
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialInterruptedException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
+import com.example.BuildConfig
 import com.example.R
+import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.auth.FirebaseAuthException
 import com.example.data.firestore.FirestoreProvider
+import com.example.data.firestore.extractProfileSyncFirestoreMessage
 import com.example.data.model.CachedAuthSession
 import com.example.data.model.PrivateUser
 import com.example.data.model.UsernameAvailability
@@ -50,6 +59,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -229,6 +239,145 @@ class FirebaseAuthBackendGateway(
     }
 }
 
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext?.findActivity()
+    else -> null
+}
+
+internal object GoogleCredentialErrorClassifier {
+    private val configOrServerFailureMarkers = listOf(
+        "28444",
+        "developer console",
+        "developer_error",
+        "not whitelisted",
+        "caller is not",
+        "calling package",
+        "signature",
+        "fingerprint",
+        "sha-1",
+        "sha1",
+        "oauth",
+        "10:",
+        "16:",
+        "cannot find a matching credential",
+        "no matching credential",
+        "play services",
+        "gms",
+        "reauth",
+        "internal error",
+        "failed to connect",
+        "network",
+        "timeout",
+        "attestation",
+        "app check",
+        "12500",
+        "12501",
+    )
+
+    private fun extractErrorDetails(error: Throwable): String {
+        val parts = linkedSetOf<String>()
+        var current: Throwable? = error
+        var depth = 0
+        while (current != null && depth < 6) {
+            if (current is GetCredentialException) {
+                current.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
+            }
+            current.message?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
+            current = current.cause
+            depth++
+        }
+        return parts.joinToString(separator = " | ")
+    }
+
+    fun isConfigurationOrPlayServicesFailure(error: Throwable): Boolean {
+        val combined = extractErrorDetails(error).lowercase()
+        if (combined.isBlank()) return false
+        return configOrServerFailureMarkers.any { marker -> combined.contains(marker) }
+    }
+
+    fun formatCredentialFailureMessage(error: Throwable, mode: SignInMode): String {
+        val details = extractErrorDetails(error)
+        val lower = details.lowercase()
+        val shortDetail = details.take(140)
+        return when {
+            error is GetCredentialProviderConfigurationException ||
+                lower.contains("28444") ||
+                lower.contains("developer console") ||
+                lower.contains("developer_error") ||
+                lower.contains("not whitelisted") ||
+                lower.contains("signature") ||
+                lower.contains("fingerprint") ||
+                lower.contains("sha") ||
+                lower.contains("10:") ||
+                lower.contains("12500") ||
+                lower.contains("oauth") -> {
+                val base = "تعذر إتمام المصادقة من خادم Google (عدم تطابق بصمة توقيع التطبيق SHA-1 أو إعدادات OAuth في Firebase Console)."
+                if (BuildConfig.DEBUG && shortDetail.isNotBlank()) "$base [$shortDetail]" else base
+            }
+            lower.contains("16:") ||
+                lower.contains("reauth") ||
+                lower.contains("cannot find a matching credential") -> {
+                val base = "تعذر التحقق من حساب Google المختار عبر خدمات Google Play. تحقّق من صلاحية الحساب على الجهاز وإعدادات SHA-1 في السيرفر."
+                if (BuildConfig.DEBUG && shortDetail.isNotBlank()) "$base [$shortDetail]" else base
+            }
+            lower.contains("network") ||
+                lower.contains("timeout") ||
+                lower.contains("failed to connect") -> {
+                "تعذر الاتصال بخدمات Google لإتمام تسجيل الدخول. تحقّق من اتصال الإنترنت وأعد المحاولة."
+            }
+            error is GetCredentialInterruptedException -> {
+                "انقطعت عملية التحقق من Google مؤقتاً. أعد المحاولة الآن."
+            }
+            error is GetCredentialUnsupportedException ||
+                lower.contains("play services") ||
+                lower.contains("gms") -> {
+                "خدمات Google Play غير متوفرة أو تحتاج إلى تحديث على هذا الجهاز لإتمام تسجيل الدخول بحساب Google."
+            }
+            else -> {
+                val modeHint = if (mode == SignInMode.SILENT) "التلقائي " else ""
+                val msg = error.localizedMessage?.takeIf { it.isNotBlank() } ?: shortDetail
+                if (msg.isNotBlank()) {
+                    "فشل تسجيل الدخول ${modeHint}بحساب Google: $msg"
+                } else {
+                    "فشل تسجيل الدخول ${modeHint}بحساب Google"
+                }
+            }
+        }
+    }
+
+    fun formatFirebaseAuthExchangeFailure(error: Throwable): String {
+        val lower = extractErrorDetails(error).lowercase()
+        return when {
+            error is FirebaseNetworkException || lower.contains("network") -> {
+                "تعذر الاتصال بخادم Firebase لإتمام تسجيل الدخول. تحقّق من الإنترنت وأعد المحاولة."
+            }
+            lower.contains("app check") || lower.contains("attestation") -> {
+                "رفض الخادم التحقق الأمني للتطبيق (App Check). تأكد من تسجيل رمز التطبيق أو إعدادات الحماية في Firebase Console."
+            }
+            error is FirebaseAuthException -> {
+                val code = error.errorCode
+                when (code) {
+                    "ERROR_OPERATION_NOT_ALLOWED" ->
+                        "تسجيل الدخول بحساب Google غير مفعّل في إعدادات Firebase Authentication."
+                    "ERROR_INVALID_CREDENTIAL", "ERROR_INVALID_OAUTH_CLIENT_ID" ->
+                        "بيانات اعتماد Google مرفوضة من خادم Firebase (تحقّق من Web Client ID وبصمة SHA-1)."
+                    "ERROR_USER_DISABLED" ->
+                        "تم تعطيل هذا الحساب في نظام المصادقة."
+                    else -> {
+                        val detail = error.localizedMessage?.takeIf { it.isNotBlank() } ?: code
+                        "فشل التحقق من حساب Google لدى Firebase ($code): $detail"
+                    }
+                }
+            }
+            else -> {
+                error.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "فشل تسجيل الدخول بحساب Google"
+            }
+        }
+    }
+}
+
 class CredentialManagerGoogleSource(
     private val credentialManagerProvider: (Context) -> CredentialManager = { ctx ->
         CredentialManager.create(ctx)
@@ -262,7 +411,11 @@ class CredentialManagerGoogleSource(
             .build()
 
         return try {
-            val targetContext = (activityContext as? Activity) ?: activityContext
+            val resolvedActivity = activityContext.findActivity()
+            if (resolvedActivity == null && mode == SignInMode.INTERACTIVE) {
+                Log.w(AUTH_LOG_TAG, "No Activity found when unwrapping Context (${activityContext::class.java.name}); using provided context")
+            }
+            val targetContext = resolvedActivity ?: activityContext
             val credential = credentialManagerProvider(targetContext)
                 .getCredential(targetContext, request)
                 .credential
@@ -277,13 +430,56 @@ class CredentialManagerGoogleSource(
                 GoogleCredentialResult.Failure("نوع بيانات الاعتماد غير مدعوم.")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w(AUTH_LOG_TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
-            GoogleCredentialResult.Cancelled
+            if (GoogleCredentialErrorClassifier.isConfigurationOrPlayServicesFailure(e)) {
+                Log.e(AUTH_LOG_TAG, "Credential Manager surfaced config/Play Services failure as cancellation ($mode): ${e.message}", e)
+                WesalCrashlytics.reportError(
+                    domain = ErrorDomain.AUTH,
+                    stage = "credential_manager_hidden_failure",
+                    throwable = e,
+                    extras = mapOf("sign_in_mode" to mode.name.lowercase()),
+                )
+                GoogleCredentialResult.Failure(
+                    message = GoogleCredentialErrorClassifier.formatCredentialFailureMessage(e, mode),
+                    cause = e,
+                )
+            } else {
+                Log.w(AUTH_LOG_TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
+                GoogleCredentialResult.Cancelled
+            }
         } catch (e: NoCredentialException) {
-            Log.i(AUTH_LOG_TAG, "No authorized Google credentials available for $mode")
-            GoogleCredentialResult.NoCredential
+            if (GoogleCredentialErrorClassifier.isConfigurationOrPlayServicesFailure(e)) {
+                Log.e(AUTH_LOG_TAG, "NoCredentialException masked config/Play Services failure ($mode): ${e.message}", e)
+                WesalCrashlytics.reportError(
+                    domain = ErrorDomain.AUTH,
+                    stage = "credential_manager_no_credential_config",
+                    throwable = e,
+                    extras = mapOf("sign_in_mode" to mode.name.lowercase()),
+                )
+                GoogleCredentialResult.Failure(
+                    message = GoogleCredentialErrorClassifier.formatCredentialFailureMessage(e, mode),
+                    cause = e,
+                )
+            } else {
+                Log.i(AUTH_LOG_TAG, "No authorized Google credentials available for $mode")
+                GoogleCredentialResult.NoCredential
+            }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: GetCredentialException) {
+            Log.e(AUTH_LOG_TAG, "Credential Manager GetCredentialException ($mode): ${e.type} - ${e.errorMessage}", e)
+            WesalCrashlytics.reportError(
+                domain = ErrorDomain.AUTH,
+                stage = "credential_manager_exception",
+                throwable = e,
+                extras = mapOf(
+                    "sign_in_mode" to mode.name.lowercase(),
+                    "credential_error_type" to e.type,
+                ),
+            )
+            GoogleCredentialResult.Failure(
+                message = GoogleCredentialErrorClassifier.formatCredentialFailureMessage(e, mode),
+                cause = e,
+            )
         } catch (e: Exception) {
             Log.e(AUTH_LOG_TAG, "Credential Manager Google Sign-In failed ($mode)", e)
             WesalCrashlytics.reportError(
@@ -293,7 +489,7 @@ class CredentialManagerGoogleSource(
                 extras = mapOf("sign_in_mode" to mode.name.lowercase()),
             )
             GoogleCredentialResult.Failure(
-                message = e.localizedMessage ?: "فشل تسجيل الدخول بحساب Google",
+                message = GoogleCredentialErrorClassifier.formatCredentialFailureMessage(e, mode),
                 cause = e,
             )
         }
@@ -451,11 +647,18 @@ class AuthenticationManager(
                             stage = "profile_listener",
                             throwable = err,
                         )
-                        profileListenerError.value = uid to (err.localizedMessage ?: "تعذر قراءة الملف الشخصي من السحابة")
+                        profileListenerError.value = uid to extractProfileSyncFirestoreMessage(
+                            err,
+                            "تعذر قراءة الملف الشخصي من السحابة",
+                        )
                         emit(null)
                     }
             }
-        }
+        }.shareIn(
+            scope = managerScope,
+            started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000L),
+            replay = 1,
+        )
 
     val authState: StateFlow<AuthSessionState> = combine(
         liveAccountFlow,
@@ -692,7 +895,7 @@ class AuthenticationManager(
             },
             onFailure = { err ->
                 activeSignInSessionTimestampMs = null
-                val msg = err.localizedMessage ?: "فشل تسجيل الدخول بحساب Google"
+                val msg = GoogleCredentialErrorClassifier.formatFirebaseAuthExchangeFailure(err)
                 operationFlags.value = operationFlags.value.copy(errorMessage = msg)
                 GoogleSignInOutcome.Failure(msg, err)
             }
@@ -802,7 +1005,7 @@ class AuthenticationManager(
                     stage = "profile_link",
                     throwable = err,
                 )
-                val msg = err.localizedMessage ?: "تعذر مزامنة بيانات حسابك"
+                val msg = extractProfileSyncFirestoreMessage(err, "تعذر مزامنة بيانات حسابك")
                 profileLinkStatus.value = ProfileLinkStatus(
                     uid = account.uid,
                     isSyncing = false,
@@ -986,8 +1189,7 @@ class AuthenticationManager(
 
         fun resolveDefaultWebClientId(context: Context): String {
             return try {
-                val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-                if (resId != 0) context.getString(resId) else ""
+                context.getString(R.string.default_web_client_id).trim()
             } catch (_: Exception) {
                 ""
             }

@@ -3,7 +3,9 @@ package com.example.data.webrtc
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.util.Log
@@ -66,17 +68,89 @@ data class CallNetworkStats(
     val packetLossPercent: Double? = null,
 )
 
+data class IceServerSpec(
+    val urls: List<String>,
+    val username: String? = null,
+    val credential: String? = null,
+)
+
+object IceServerConfigBuilder {
+    val DEFAULT_STUN_URLS: List<String> = listOf(
+        "stun:stun.relay.metered.ca:80",
+        "stun:stun.l.google.com:19302",
+        "stun:stun1.l.google.com:19302",
+    )
+
+    private val ALLOWED_SCHEMES = listOf("stun:", "stuns:", "turn:", "turns:")
+
+    fun defaultStunSpecs(): List<IceServerSpec> =
+        DEFAULT_STUN_URLS.map { IceServerSpec(urls = listOf(it)) }
+
+    fun parseSpecs(
+        turnUrlRaw: String = "",
+        turnUsername: String = "",
+        turnCredential: String = "",
+    ): List<IceServerSpec> {
+        val specs = defaultStunSpecs().toMutableList()
+
+        val cleanUser = turnUsername.trim().takeIf {
+            it.isNotEmpty() && !it.endsWith("_DEFAULT_VALUE")
+        }
+        val cleanPass = turnCredential.trim().takeIf {
+            it.isNotEmpty() && !it.endsWith("_DEFAULT_VALUE")
+        }
+
+        turnUrlRaw
+            .split(',', ';', '\n', ' ')
+            .map { it.trim() }
+            .filter { token ->
+                token.isNotEmpty() &&
+                    !token.endsWith("_DEFAULT_VALUE") &&
+                    ALLOWED_SCHEMES.any { scheme -> token.startsWith(scheme, ignoreCase = true) }
+            }
+            .distinct()
+            .forEach { url ->
+                val isTurn = url.startsWith("turn:", ignoreCase = true) ||
+                    url.startsWith("turns:", ignoreCase = true)
+                specs.add(
+                    IceServerSpec(
+                        urls = listOf(url),
+                        username = if (isTurn) cleanUser else null,
+                        credential = if (isTurn) cleanPass else null,
+                    )
+                )
+            }
+        return specs
+    }
+
+    fun buildIceServers(
+        specs: List<IceServerSpec> = defaultStunSpecs(),
+    ): List<PeerConnection.IceServer> {
+        val effective = if (specs.isEmpty()) defaultStunSpecs() else specs
+        return effective.map { spec ->
+            val builder = PeerConnection.IceServer.builder(spec.urls)
+            if (!spec.username.isNullOrBlank()) builder.setUsername(spec.username)
+            if (!spec.credential.isNullOrBlank()) builder.setPassword(spec.credential)
+            builder.createIceServer()
+        }
+    }
+}
+
 class WebRtcCallManager(
     private val context: Context,
     private val isVideoCall: Boolean,
     private val sharedEglBase: EglBase? = null,
+    private val iceServerSpecs: List<IceServerSpec> = IceServerConfigBuilder.defaultStunSpecs(),
     private val onLocalIceCandidate: (IceCandidate) -> Unit,
 ) {
-    private val ownsEglBase = sharedEglBase == null
-    val eglBase: EglBase = sharedEglBase ?: EglBase.create()
+    private val ownsEglBase = isVideoCall && sharedEglBase == null
+    val eglBase: EglBase? = if (isVideoCall) (sharedEglBase ?: EglBase.create()) else null
 
     private val _connectionState = MutableStateFlow(WebRtcConnectionState.IDLE)
     val connectionState: StateFlow<WebRtcConnectionState> = _connectionState.asStateFlow()
+
+    private val _iceFailed = MutableStateFlow(false)
+    val iceFailed: StateFlow<Boolean> = _iceFailed.asStateFlow()
 
     private val _networkStats = MutableStateFlow(CallNetworkStats())
     val networkStats: StateFlow<CallNetworkStats> = _networkStats.asStateFlow()
@@ -104,6 +178,9 @@ class WebRtcCallManager(
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var previousAudioMode: Int = audioManager.mode
     private var previousSpeakerState: Boolean = false
+    private var audioFocusRequest: AudioFocusRequest? = null
+    @Suppress("DEPRECATION")
+    private val legacyAudioFocusListener = AudioManager.OnAudioFocusChangeListener { }
     private var prevPacketsLost: Long = 0L
     private var prevPacketsReceived: Long = 0L
 
@@ -125,11 +202,9 @@ class WebRtcCallManager(
     private val groupPendingIce = ConcurrentHashMap<String, MutableList<IceCandidate>>()
 
     private fun buildIceConfig(): PeerConnection.RTCConfiguration {
-        val iceServers = listOf(
-            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
-            PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
-        )
+        val iceServers = IceServerConfigBuilder.buildIceServers(iceServerSpecs)
         return PeerConnection.RTCConfiguration(iceServers).apply {
+            iceTransportsType = PeerConnection.IceTransportsType.ALL
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
         }
@@ -148,12 +223,16 @@ class WebRtcCallManager(
                     .setEnableInternalTracer(false)
                     .createInitializationOptions()
             )
-            val encoderFactory = DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)
-            val decoderFactory = DefaultVideoDecoderFactory(eglBase.eglBaseContext)
-            val pcFactory = PeerConnectionFactory.builder()
-                .setVideoEncoderFactory(encoderFactory)
-                .setVideoDecoderFactory(decoderFactory)
-                .createPeerConnectionFactory()
+            val factoryBuilder = PeerConnectionFactory.builder()
+            val activeEgl = eglBase
+            if (isVideoCall && activeEgl != null) {
+                val encoderFactory = DefaultVideoEncoderFactory(activeEgl.eglBaseContext, true, true)
+                val decoderFactory = DefaultVideoDecoderFactory(activeEgl.eglBaseContext)
+                factoryBuilder
+                    .setVideoEncoderFactory(encoderFactory)
+                    .setVideoDecoderFactory(decoderFactory)
+            }
+            val pcFactory = factoryBuilder.createPeerConnectionFactory()
             factory = pcFactory
 
             if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
@@ -169,7 +248,7 @@ class WebRtcCallManager(
                 localAudioTrack = aTrack
             }
 
-            if (isVideoCall && hasPermission(Manifest.permission.CAMERA)) {
+            if (isVideoCall && activeEgl != null && hasPermission(Manifest.permission.CAMERA)) {
                 val enumerator = Camera2Enumerator(context)
                 val deviceName = enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
                     ?: enumerator.deviceNames.firstOrNull()
@@ -177,7 +256,7 @@ class WebRtcCallManager(
                     val capturer = enumerator.createCapturer(deviceName, null)
                     if (capturer != null) {
                         videoCapturer = capturer
-                        val texHelper = SurfaceTextureHelper.create("WesalCaptureThread", eglBase.eglBaseContext)
+                        val texHelper = SurfaceTextureHelper.create("WesalCaptureThread", activeEgl.eglBaseContext)
                         surfaceTextureHelper = texHelper
                         val vSrc = pcFactory.createVideoSource(capturer.isScreencast)
                         videoSource = vSrc
@@ -228,7 +307,10 @@ class WebRtcCallManager(
                                 stage = "webrtc_ice_failed",
                                 message = "ICE connection transitioned to FAILED",
                             )
-                            if (!disposed) _connectionState.value = WebRtcConnectionState.ENDED
+                            if (!disposed) {
+                                _iceFailed.value = true
+                                _connectionState.value = WebRtcConnectionState.ENDED
+                            }
                         }
                         PeerConnection.IceConnectionState.CLOSED ->
                             if (!disposed) _connectionState.value = WebRtcConnectionState.ENDED
@@ -704,6 +786,26 @@ class WebRtcCallManager(
             previousAudioMode = audioManager.mode
             @Suppress("DEPRECATION")
             previousSpeakerState = audioManager.isSpeakerphoneOn
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAcceptsDelayedFocusGain(false)
+                    .build()
+                audioFocusRequest = focusReq
+                audioManager.requestAudioFocus(focusReq)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    legacyAudioFocusListener,
+                    AudioManager.STREAM_VOICE_CALL,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT,
+                )
+            }
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
             selectAudioRoute(if (isVideoCall) AudioRoute.SPEAKER else AudioRoute.EARPIECE)
         }
@@ -724,6 +826,7 @@ class WebRtcCallManager(
         _remoteVideoTrack.value = null
         _groupRemoteVideoTracks.value = emptyMap()
         _groupPeerStates.value = emptyMap()
+        runCatching { localAudioTrack?.setEnabled(false) }
         runCatching { localAudioTrack?.dispose() }
         localAudioTrack = null
         runCatching { videoSource?.dispose() }
@@ -747,9 +850,16 @@ class WebRtcCallManager(
         runCatching { factory?.dispose() }
         factory = null
         if (ownsEglBase) {
-            runCatching { eglBase.release() }
+            runCatching { eglBase?.release() }
         }
         runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(legacyAudioFocusListener)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 audioManager.clearCommunicationDevice()
             } else {

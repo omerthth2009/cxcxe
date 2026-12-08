@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +36,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -135,7 +133,7 @@ fun GroupActivitiesBottomSheet(
                         onClick = { selectedFilter = null },
                     )
                 }
-                items(GroupActivityType.entries) { type ->
+                items(GroupActivityType.entries, key = { it.name }) { type ->
                     WesalFilterPill(
                         label = "${type.badgeEmoji} ${type.labelAr}",
                         selected = selectedFilter == type,

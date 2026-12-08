@@ -1,7 +1,6 @@
 package com.example.data.repository
 
 import android.content.Context
-import com.example.R
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.firestore.OperationType
 import com.example.data.firestore.handleFirestoreError
@@ -16,6 +15,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -119,6 +119,9 @@ open class CallRepository(
     ): Result<String> {
         return try {
             val uid = requireUserId()
+            if (calleeId.isBlank() || calleeId == uid) {
+                return Result.failure(IllegalStateException("المستخدم غير متاح لإجراء المكالمة"))
+            }
             val docRef = db.collection("calls").document()
             val payload = mapOf(
                 "callerId" to uid,
@@ -398,6 +401,23 @@ open class CallRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            val isTerminalUpdate = status == CallStatus.ENDED ||
+                status == CallStatus.MISSED ||
+                status == CallStatus.DECLINED
+            val firestoreErr = e as? FirebaseFirestoreException
+            if (isTerminalUpdate && firestoreErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                val existingStatus = runCatching {
+                    db.collection("calls").document(callId).get().await()
+                        .getString("status")
+                        ?.let { CallStatus.fromRaw(it) }
+                }.getOrNull()
+                if (existingStatus == CallStatus.ENDED ||
+                    existingStatus == CallStatus.MISSED ||
+                    existingStatus == CallStatus.DECLINED
+                ) {
+                    return Result.success(Unit)
+                }
+            }
             handleFirestoreError(e, OperationType.UPDATE, "calls/$callId")
             Result.failure(e)
         }

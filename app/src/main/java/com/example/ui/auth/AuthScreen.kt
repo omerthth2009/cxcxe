@@ -1,12 +1,9 @@
 package com.example.ui.auth
 
-import android.app.Activity
 import android.content.Context
 import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -31,10 +27,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -50,7 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -61,11 +58,16 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.lifecycle.ErrorDomain
 import com.example.lifecycle.WesalCrashlytics
 import com.example.data.auth.AuthenticationManager
+import com.example.data.auth.GoogleCredentialErrorClassifier
 import com.example.data.auth.GoogleSignInOutcome
+import com.example.data.auth.SignInMode
+import com.example.data.auth.findActivity
 import com.example.data.model.CachedAuthSession
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.WesalBrandLogoBadge
@@ -97,8 +99,7 @@ private const val AUTH_TAG = "Auth"
 
 private fun getDefaultWebClientId(context: Context): String? {
     return try {
-        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-        if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } else null
+        context.getString(R.string.default_web_client_id).trim().takeIf { it.isNotBlank() }
     } catch (_: Exception) {
         null
     }
@@ -131,7 +132,8 @@ fun attemptAutoSignIn(
 
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(context, request).credential
+            val targetContext = context.findActivity() ?: context
+            val cred = credentialManager.getCredential(targetContext, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
@@ -165,20 +167,63 @@ fun onGoogleSignInClicked(
 
     scope.launch {
         try {
-            val activityContext = context as? Activity ?: context
+            val activityContext = context.findActivity() ?: context
             val cred = credentialManager.getCredential(activityContext, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
+                try {
+                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                    onAuthSuccess()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(AUTH_TAG, "Firebase Google credential exchange failed", e)
+                    WesalCrashlytics.reportError(
+                        domain = ErrorDomain.AUTH,
+                        stage = "auth_screen_firebase_exchange",
+                        throwable = e,
+                    )
+                    onAuthError(GoogleCredentialErrorClassifier.formatFirebaseAuthExchangeFailure(e))
+                }
             } else {
                 onAuthError("نوع بيانات الاعتماد غير مدعوم")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w(AUTH_TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            if (GoogleCredentialErrorClassifier.isConfigurationOrPlayServicesFailure(e)) {
+                Log.e(AUTH_TAG, "Credential Manager surfaced config/Play Services failure as cancellation: ${e.message}", e)
+                WesalCrashlytics.reportError(
+                    domain = ErrorDomain.AUTH,
+                    stage = "auth_screen_hidden_failure",
+                    throwable = e,
+                )
+                onAuthError(GoogleCredentialErrorClassifier.formatCredentialFailureMessage(e, SignInMode.INTERACTIVE))
+            } else {
+                Log.w(AUTH_TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
+                onAuthCancelled()
+            }
+        } catch (e: NoCredentialException) {
+            if (GoogleCredentialErrorClassifier.isConfigurationOrPlayServicesFailure(e)) {
+                Log.e(AUTH_TAG, "NoCredentialException masked config/Play Services failure: ${e.message}", e)
+                WesalCrashlytics.reportError(
+                    domain = ErrorDomain.AUTH,
+                    stage = "auth_screen_no_credential_config",
+                    throwable = e,
+                )
+                onAuthError(GoogleCredentialErrorClassifier.formatCredentialFailureMessage(e, SignInMode.INTERACTIVE))
+            } else {
+                onAuthError("لم يتم العثور على حساب Google جاهز على هذا الجهاز")
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (e: GetCredentialException) {
+            Log.e(AUTH_TAG, "Google Sign-In failed (${e.type})", e)
+            WesalCrashlytics.reportError(
+                domain = ErrorDomain.AUTH,
+                stage = "auth_screen_credential_exception",
+                throwable = e,
+                extras = mapOf("credential_error_type" to e.type),
+            )
+            onAuthError(GoogleCredentialErrorClassifier.formatCredentialFailureMessage(e, SignInMode.INTERACTIVE))
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
             WesalCrashlytics.reportError(
@@ -186,7 +231,7 @@ fun onGoogleSignInClicked(
                 stage = "auth_screen_google_signin",
                 throwable = e,
             )
-            onAuthError(e.localizedMessage ?: "فشل تسجيل الدخول بحساب Google")
+            onAuthError(GoogleCredentialErrorClassifier.formatCredentialFailureMessage(e, SignInMode.INTERACTIVE))
         }
     }
 }
@@ -198,6 +243,7 @@ fun AuthScreen(
     allowAutoSignIn: Boolean = true,
     cachedSessionHint: CachedAuthSession? = null,
     authManager: AuthenticationManager? = null,
+    externalErrorMessage: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -434,7 +480,11 @@ fun AuthScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    WesalLottieLoadingIndicator(size = 24.dp)
+                                    CircularProgressIndicator(
+                                        color = tokens.accentSolid,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                     Text(
                                         text = "جارٍ التحقق من جلسة Google المحفوظة…",
                                         style = MaterialTheme.typography.bodySmall,
@@ -478,15 +528,18 @@ fun AuthScreen(
                         }
 
                         val hasFirebaseAuthConfig = remember(context) { getDefaultWebClientId(context) != null }
+                        val displayedError = errorMessage ?: externalErrorMessage
 
                         WesalStatusBanner(
-                            visible = errorMessage != null,
-                            message = errorMessage.orEmpty(),
+                            visible = displayedError != null,
+                            message = displayedError.orEmpty(),
                             tone = WesalBannerTone.ERROR,
+                            icon = Icons.Rounded.ErrorOutline,
+                            modifier = Modifier.testTag("auth_error_banner"),
                         )
 
                         WesalStatusBanner(
-                            visible = errorMessage == null && !hasFirebaseAuthConfig,
+                            visible = displayedError == null && !hasFirebaseAuthConfig,
                             message = "إعدادات Firebase غير مضافة حالياً (google-services.json مفقود). يمكنك استخدام وضع الضيف المحلي بالكامل.",
                             tone = WesalBannerTone.INFO,
                         )
@@ -494,6 +547,7 @@ fun AuthScreen(
                         Button(
                             onClick = {
                                 errorMessage = null
+                                authManager?.clearError()
                                 isLoading = true
                                 if (authManager != null) {
                                     scope.launch {
@@ -625,7 +679,11 @@ fun AuthScreen(
                             text = stringResource(id = R.string.continue_as_guest),
                             icon = Icons.Rounded.PersonOutline,
                             enabled = !isLoading,
-                            onClick = onGuestSignIn,
+                            onClick = {
+                                errorMessage = null
+                                authManager?.clearError()
+                                onGuestSignIn()
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("guest_sign_in_button"),

@@ -6,7 +6,6 @@ import android.os.Build
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
-import com.example.R
 import com.example.data.backup.BackupPayloadCodec
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.firestore.OperationType
@@ -66,7 +65,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Date
 import kotlin.math.abs
@@ -107,6 +105,12 @@ open class AuthRepository(
                     PrivateUser::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
+            }
+            .catch { error ->
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(error, OperationType.GET, "users/$uid")
+                }
+                throw error
             }
     }
 
@@ -242,6 +246,8 @@ open class AuthRepository(
         val uid = firebaseUser.uid
         val privatePath = "users/$uid"
         val directoryPath = "directory/$uid"
+        var currentOp = OperationType.GET
+        var currentPath = privatePath
         return try {
             val rawName = firebaseUser.displayName?.trim()?.takeIf { it.isNotEmpty() }
                 ?: firebaseUser.email?.substringBefore("@")?.trim()?.takeIf { it.isNotEmpty() }
@@ -254,8 +260,28 @@ open class AuthRepository(
             val privateRef = db.collection("users").document(uid)
             val dirRef = db.collection("directory").document(uid)
             val (existingPrivate, existingDir) = coroutineScope {
-                val privDeferred = async { FirestoreProvider.getDocumentServerFirst(privateRef, timeoutMs = 10_000L) }
-                val dirDeferred = async { FirestoreProvider.getDocumentServerFirst(dirRef, timeoutMs = 8_000L) }
+                val privDeferred = async {
+                    try {
+                        FirestoreProvider.getDocumentServerFirst(privateRef, timeoutMs = 10_000L)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        currentOp = OperationType.GET
+                        currentPath = privatePath
+                        throw e
+                    }
+                }
+                val dirDeferred = async {
+                    try {
+                        FirestoreProvider.getDocumentServerFirst(dirRef, timeoutMs = 8_000L)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        currentOp = OperationType.GET
+                        currentPath = directoryPath
+                        throw e
+                    }
+                }
                 privDeferred.await() to dirDeferred.await()
             }
             if (existingPrivate == null) {
@@ -273,6 +299,8 @@ open class AuthRepository(
             var resolvedPresence = PresenceStatus.AVAILABLE
 
             if (!existingPrivate.exists()) {
+                currentOp = OperationType.CREATE
+                currentPath = privatePath
                 val payload = mutableMapOf<String, Any?>(
                     "uid" to uid,
                     "displayName" to safeName,
@@ -321,17 +349,11 @@ open class AuthRepository(
                     "lastSeen" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-                if (existingPrivate.getString("uid") != uid) {
-                    updates["uid"] = uid
-                }
                 if (existingPrivate.getString("displayName").isNullOrBlank()) {
                     updates["displayName"] = safeName
                 }
                 if (existingPrivate.get("about") !is String) {
                     updates["about"] = "متاح على وصال"
-                }
-                if (existingPrivate.getTimestamp("createdAt") == null) {
-                    updates["createdAt"] = FieldValue.serverTimestamp()
                 }
                 if (obj?.email.isNullOrBlank() && safeEmail != null) {
                     updates["email"] = safeEmail
@@ -345,6 +367,8 @@ open class AuthRepository(
                     obj?.normalizedUsername.isNullOrBlank() &&
                     UsernamePolicy.validate(existingUsername) is UsernameValidationResult.Valid
                 ) {
+                    currentOp = OperationType.GET
+                    currentPath = "usernames/$existingNormalized"
                     val usernameSnap = FirestoreProvider.getDocumentServerFirst(
                         db.collection("usernames").document(existingNormalized),
                         timeoutMs = 5_000L,
@@ -353,6 +377,8 @@ open class AuthRepository(
                         updates["normalizedUsername"] = existingNormalized
                     }
                 }
+                currentOp = OperationType.UPDATE
+                currentPath = privatePath
                 privateRef.update(updates).await()
             }
 
@@ -362,6 +388,8 @@ open class AuthRepository(
                 if (existingDir.exists() && existingDirNorm == validatedUsername.normalizedUsername) {
                     true
                 } else {
+                    currentOp = OperationType.GET
+                    currentPath = "usernames/${validatedUsername.normalizedUsername}"
                     val usernameSnap = FirestoreProvider.getDocumentServerFirst(
                         db.collection("usernames").document(validatedUsername.normalizedUsername),
                         timeoutMs = 5_000L,
@@ -381,6 +409,8 @@ open class AuthRepository(
             val resolvedDirOnline = showOnline && resolvedPresence.showsOnlineDot
 
             if (!existingDir.exists()) {
+                currentOp = OperationType.CREATE
+                currentPath = directoryPath
                 val dirPayload = mutableMapOf<String, Any?>(
                     "uid" to uid,
                     "displayName" to resolvedProfileName,
@@ -408,6 +438,8 @@ open class AuthRepository(
                 }
                 dirRef.set(dirPayload.filterValues { it != null }).await()
             } else {
+                currentOp = OperationType.UPDATE
+                currentPath = directoryPath
                 val resolvedDirName = (
                     existingDir.getString("displayName")?.trim()?.takeIf { it.isNotEmpty() }
                         ?: existingPrivate.getString("displayName")?.trim()?.takeIf { it.isNotEmpty() }
@@ -420,9 +452,6 @@ open class AuthRepository(
                     "lastSeenAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-                if (existingDir.getString("uid") != uid) {
-                    dirUpdates["uid"] = uid
-                }
                 if (existingDir.get("about") !is String) {
                     dirUpdates["about"] = resolvedAbout
                 }
@@ -462,7 +491,7 @@ open class AuthRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "$privatePath & $directoryPath")
+            handleFirestoreError(e, currentOp, currentPath)
             Result.failure(e)
         }
     }
@@ -724,6 +753,7 @@ open class AuthRepository(
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
         if (sessionId.isBlank()) return Result.success(Unit)
         val path = "users/$uid/sessions/$sessionId"
+        var currentOp = OperationType.GET
         return try {
             val deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}".trim().take(80)
             val platform = "Android ${Build.VERSION.RELEASE ?: "OS"}".take(40)
@@ -731,6 +761,7 @@ open class AuthRepository(
             val snap = FirestoreProvider.getDocumentServerFirst(ref, timeoutMs = 5_000L)
                 ?: return Result.success(Unit)
             if (!snap.exists()) {
+                currentOp = OperationType.CREATE
                 withTimeoutOrNull(2_000L) {
                     ref.set(
                         mapOf(
@@ -745,6 +776,7 @@ open class AuthRepository(
                     ).await()
                 }
             } else {
+                currentOp = OperationType.UPDATE
                 withTimeoutOrNull(1_800L) {
                     ref.update(
                         mapOf(
@@ -761,7 +793,7 @@ open class AuthRepository(
             throw e
         } catch (e: Exception) {
             if (!FirestoreProvider.isOfflineOrTransient(e)) {
-                handleFirestoreError(e, OperationType.WRITE, path)
+                handleFirestoreError(e, currentOp, path)
             }
             Result.failure(e)
         }

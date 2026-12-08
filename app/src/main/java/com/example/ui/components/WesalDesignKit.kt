@@ -11,12 +11,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,7 +33,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -44,7 +41,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -189,93 +185,6 @@ fun WesalSectionHeader(
             }
         }
         trailing?.invoke()
-    }
-}
-
-/**
- * Standard interactive or static row inside a [WesalPanel] / [WesalGroupedSection].
- */
-@Composable
-fun WesalGroupedRow(
-    title: String,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    icon: ImageVector? = null,
-    iconTint: Color = WesalThemeTokens.colors.accentInk,
-    isDestructive: Boolean = false,
-    showDividerBelow: Boolean = false,
-    trailing: (@Composable RowScope.() -> Unit)? = null,
-    onClick: (() -> Unit)? = null,
-) {
-    val tokens = WesalThemeTokens.colors
-    val interactionSource = remember { MutableInteractionSource() }
-    val resolvedTitleColor = if (isDestructive) tokens.statusError else tokens.inkPrimary
-    val resolvedIconTint = if (isDestructive) tokens.statusError else iconTint
-
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 54.dp)
-                .then(
-                    if (onClick != null) {
-                        Modifier
-                            .wesalPressScale(interactionSource, pressedScale = WesalMotion.PressScaleSubtle)
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = LocalIndication.current,
-                                role = Role.Button,
-                                onClick = onClick,
-                            )
-                    } else {
-                        Modifier
-                    }
-                )
-                .padding(horizontal = WesalDimens.CardPadding, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (icon != null) {
-                GlassIconContainer(
-                    icon = icon,
-                    tint = resolvedIconTint,
-                    containerSize = 36.dp,
-                    iconSize = 19.dp,
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = resolvedTitleColor,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.inkSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (trailing != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    content = trailing,
-                )
-            }
-        }
-        if (showDividerBelow) {
-            WesalListDivider(startIndent = if (icon != null) 64.dp else WesalDimens.CardPadding)
-        }
     }
 }
 

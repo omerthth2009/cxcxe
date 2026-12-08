@@ -73,6 +73,28 @@ class BackendDiagnosticRegressionTest {
     }
 
     @Test
+    fun `configureAppCheck uses registered debug token in debug builds when intent extra is absent`() {
+        com.example.data.ai.resetAppCheckForTest()
+        val persistenceKey = FirebaseApp.getInstance().persistenceKey
+        appContext.getSharedPreferences(
+            "com.google.firebase.appcheck.debug.store.$persistenceKey",
+            Context.MODE_PRIVATE,
+        ).edit().clear().commit()
+
+        configureAppCheck(appContext, null)
+
+        val storageHelper = com.google.firebase.appcheck.debug.internal.StorageHelper(
+            appContext,
+            persistenceKey,
+        )
+        assertEquals("172254ff-b851-49ae-a0bc-0b48680d696f", storageHelper.retrieveDebugSecret())
+        val provider = com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
+            .getInstance()
+            .create(FirebaseApp.getInstance())
+        assertTrue(provider is com.google.firebase.appcheck.debug.internal.DebugAppCheckProvider)
+    }
+
+    @Test
     fun `MainActivity onCreate configures App Check debug token synchronously before UI runs`() {
         val token = "main-activity-sync-token-5678"
         val launchIntent = Intent(appContext, MainActivity::class.java).apply {

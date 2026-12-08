@@ -134,6 +134,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
             )
         }
         .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
 
     val notificationsEnabledFlow: Flow<Boolean> = context.dataStore.data
         .map { prefs -> prefs[notificationsEnabledKey] ?: true }

@@ -696,7 +696,7 @@ fun ChatCustomizationAndDisappearSheet(
                     }
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 2.dp)) {
-                    items(WallpaperPreset.entries) { preset ->
+                    items(WallpaperPreset.entries, key = { it.name }) { preset ->
                         val selected = currentWallpaper == preset
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -716,18 +716,25 @@ fun ChatCustomizationAndDisappearSheet(
                         }
                     }
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 2.dp)) {
-                    items(AppAccentPalette.entries) { pal ->
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 2.dp)) {
+                    items(AppAccentPalette.entries, key = { it.name }) { pal ->
                         val selected = currentAccent == pal
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(pal.primary)
                                 .clickable { onSelectAccent(pal) },
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (selected) Icon(Icons.Rounded.Check, contentDescription = pal.displayName, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(pal.primary),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) Icon(Icons.Rounded.Check, contentDescription = pal.displayName, tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }

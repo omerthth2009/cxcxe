@@ -7,9 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -119,16 +117,4 @@ fun WesalBrandLogoBadge(
                 },
         ) {}
     }
-}
-
-/**
- * Compatibility alias retained for existing call sites; renders the lightweight canonical
- * [WesalBrandLogoBadge] without heavyweight 3D Filament/EGL overhead.
- */
-@Composable
-fun WesalCrystalScene3D(
-    modifier: Modifier = Modifier,
-    @Suppress("UNUSED_PARAMETER") interactiveOrbit: Boolean = true,
-) {
-    WesalBrandLogoBadge(modifier = modifier)
 }

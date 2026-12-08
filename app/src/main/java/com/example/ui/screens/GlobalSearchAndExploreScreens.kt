@@ -31,7 +31,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
@@ -52,7 +51,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -151,7 +149,7 @@ fun GlobalSearchScreen(
                             contentPadding = PaddingValues(horizontal = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(SearchCategoryFilter.entries) { cat ->
+                            items(SearchCategoryFilter.entries, key = { it.name }) { cat ->
                                 val selected = category == cat
                                 FilterChip(
                                     selected = selected,
@@ -176,7 +174,7 @@ fun GlobalSearchScreen(
                             contentPadding = PaddingValues(horizontal = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(SearchTimeFilter.entries) { tf ->
+                            items(SearchTimeFilter.entries, key = { it.name }) { tf ->
                                 val selected = timeFilter == tf
                                 FilterChip(
                                     selected = selected,
@@ -860,7 +858,7 @@ fun CustomFoldersManagerSheet(
                 )
                 Text("أيقونة المجلد", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(FolderIconChoices) { (key, label) ->
+                    items(FolderIconChoices, key = { it.first }) { (key, label) ->
                         val selected = newFolderIconKey == key
                         FrostedGlassSurface(
                             shape = RoundedCornerShape(WesalDimens.RadiusMd),

@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.content.Intent
 import android.widget.VideoView
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -57,7 +56,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -68,7 +66,6 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -116,7 +113,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.example.ui.components.FrostedGlassSurface
 import com.example.R
 import com.example.data.media.MediaCompressor
@@ -149,8 +145,6 @@ import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatTimeShort
 import com.example.ui.components.wesalPressScale
 import com.example.ui.theme.ObsidianCanvasVoid
-import com.example.ui.theme.ObsidianInkPrimary
-import com.example.ui.theme.ObsidianSurfaceInput
 import com.example.ui.theme.WesalDimens
 import com.example.ui.theme.WesalThemeTokens
 import com.example.ui.viewmodel.StatusViewModel
@@ -243,7 +237,7 @@ fun StatusTabScreen(
             contentPadding = PaddingValues(horizontal = WesalDimens.ScreenHorizontal, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(UpdatesFilter.entries) { filter ->
+            items(UpdatesFilter.entries, key = { it.name }) { filter ->
                 val selected = selectedUpdatesFilter == filter
                 WesalFilterPill(
                     label = filter.label,
@@ -875,25 +869,32 @@ fun StatusTabScreen(
                         .fillMaxWidth()
                         .testTag("text_status_input"),
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(StatusBackgroundPreset.entries) { preset ->
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(StatusBackgroundPreset.entries, key = { it.name }) { preset ->
                         val active = selectedPreset == preset
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Brush.linearGradient(statusPresetGradientColors(preset)))
-                                .border(
-                                    width = if (active) 2.5.dp else WesalDimens.HairlineWidth,
-                                    color = if (active) Color.White else tokens.borderHairline,
-                                    shape = CircleShape,
-                                )
                                 .clickable { selectedPreset = preset },
-                        )
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(statusPresetGradientColors(preset)))
+                                    .border(
+                                        width = if (active) 2.5.dp else WesalDimens.HairlineWidth,
+                                        color = if (active) Color.White else tokens.borderHairline,
+                                        shape = CircleShape,
+                                    ),
+                            )
+                        }
                     }
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf(StoryPrivacy.CONTACTS, StoryPrivacy.EVERYONE)) { mode ->
+                    items(listOf(StoryPrivacy.CONTACTS, StoryPrivacy.EVERYONE), key = { it.name }) { mode ->
                         WesalFilterPill(
                             label = mode.labelAr,
                             selected = selectedPrivacy == mode,
@@ -1356,7 +1357,7 @@ private fun VisualStoryPreviewCard(
     val latest = group.statuses.lastOrNull()
     val isTextStatus = latest?.resolvedType() == StatusType.TEXT
     val isVideo = latest?.resolvedType() == StatusType.VIDEO
-    val thumbBase64 = if (isVideo) latest?.thumbnailBase64 else latest?.mediaBase64
+    val thumbBase64 = if (isVideo) latest.thumbnailBase64 else latest?.mediaBase64
     val decodedThumb by produceState<android.graphics.Bitmap?>(initialValue = null, thumbBase64) {
         value = if (!thumbBase64.isNullOrBlank()) {
             MediaCompressor.decodeBase64ToBitmapAsync(thumbBase64)
@@ -1391,7 +1392,7 @@ private fun VisualStoryPreviewCard(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             if (isTextStatus) {
-                val gradientColors = statusPresetGradientColors(StatusBackgroundPreset.fromId(latest?.backgroundPreset))
+                val gradientColors = statusPresetGradientColors(StatusBackgroundPreset.fromId(latest.backgroundPreset))
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1400,7 +1401,7 @@ private fun VisualStoryPreviewCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = latest?.caption.orEmpty(),
+                        text = latest.caption.orEmpty(),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
@@ -1411,8 +1412,8 @@ private fun VisualStoryPreviewCard(
                 }
             } else if (!isVideo && (!latest?.mediaUrl.isNullOrBlank() || !latest?.storagePath.isNullOrBlank())) {
                 SupabaseStorageAsyncImage(
-                    mediaUrl = latest?.mediaUrl,
-                    storagePath = latest?.storagePath,
+                    mediaUrl = latest.mediaUrl,
+                    storagePath = latest.storagePath,
                     contentDescription = group.authorName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -2103,19 +2104,26 @@ fun StatusStoryViewerDialog(
                 } else {
                     val myEmoji = currentStatus.reactions[currentUserId]
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        items(QuickReactionEmojis) { emoji ->
+                        items(QuickReactionEmojis, key = { it }) { emoji ->
                             val active = myEmoji == emoji
                             Box(
                                 modifier = Modifier
-                                    .size(42.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.22f))
                                     .clickable { onToggleReaction(currentStatus, emoji) },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(emoji, fontSize = 19.sp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .background(if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.22f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(emoji, fontSize = 19.sp)
+                                }
                             }
                         }
                     }
@@ -2262,7 +2270,7 @@ fun StatusStoryViewerDialog(
 
                 if (reactionCounts.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(reactionCounts) { (emoji, count) ->
+                        items(reactionCounts, key = { it.key }) { (emoji, count) ->
                             Surface(
                                 shape = RoundedCornerShape(WesalDimens.RadiusSm),
                                 color = tokens.surfaceBase,

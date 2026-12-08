@@ -161,10 +161,11 @@ object BackendConfigValidator {
     )
 
     fun validateStartup(context: Context): BackendValidationResult {
-        val result = validate(
-            context = context,
+        val snapshot = captureSnapshot(context)
+        val result = validateSnapshot(
+            snapshot = snapshot,
             requireFirebaseInitialized = false,
-            requireWebOAuthClientId = true,
+            requireWebOAuthClientId = snapshot.firebaseProjectId != null,
         )
         lastStartupValidation = result
         result.warnings.forEach { Log.w(TAG, it) }
