@@ -32,35 +32,51 @@ const FIREBASE_JWKS = createRemoteJWKSet(
   ),
 );
 
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type, x-firebase-auth",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
 function getRuntimeEnv(name: string): string {
   if (typeof Deno === "undefined") return "";
   return Deno.env.get(name)?.trim() ?? "";
 }
 
-function getFirebaseConfig(): { projectId: string; databaseId: string } {
-  const rawProjectId = getRuntimeEnv("FIREBASE_PROJECT_ID");
-  const rawDatabaseId = getRuntimeEnv("FIRESTORE_DATABASE_ID");
-  return {
-    projectId: rawProjectId || EXPECTED_FIREBASE_PROJECT_ID,
-    databaseId: rawDatabaseId || EXPECTED_FIRESTORE_DATABASE_ID,
-  };
-}
-
-function validateEdgeRuntimeConfig(): string | null {
-  const { projectId, databaseId } = getFirebaseConfig();
+export function validateEdgeRuntimeConfig(
+  envProvider: (name: string) => string = getRuntimeEnv,
+):
+  | { ok: true; projectId: string; databaseId: string }
+  | { ok: false; error: string } {
+  const projectId = envProvider("FIREBASE_PROJECT_ID").trim();
+  const databaseId = envProvider("FIRESTORE_DATABASE_ID").trim();
+  if (!projectId) {
+    return { ok: false, error: "Server misconfiguration: missing FIREBASE_PROJECT_ID secret" };
+  }
   if (projectId !== EXPECTED_FIREBASE_PROJECT_ID) {
-    return `Server misconfiguration: FIREBASE_PROJECT_ID is '${projectId}' (expected '${EXPECTED_FIREBASE_PROJECT_ID}')`;
+    return {
+      ok: false,
+      error: `Server misconfiguration: FIREBASE_PROJECT_ID is '${projectId}' (expected '${EXPECTED_FIREBASE_PROJECT_ID}')`,
+    };
+  }
+  if (!databaseId) {
+    return { ok: false, error: "Server misconfiguration: missing FIRESTORE_DATABASE_ID secret" };
   }
   if (databaseId !== EXPECTED_FIRESTORE_DATABASE_ID) {
-    return `Server misconfiguration: FIRESTORE_DATABASE_ID is '${databaseId}' (expected '${EXPECTED_FIRESTORE_DATABASE_ID}')`;
+    return {
+      ok: false,
+      error: `Server misconfiguration: FIRESTORE_DATABASE_ID is '${databaseId}' (expected '${EXPECTED_FIRESTORE_DATABASE_ID}')`,
+    };
   }
-  return null;
+  return { ok: true, projectId, databaseId };
 }
 
 function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
+      ...CORS_HEADERS,
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store, no-cache, must-revalidate",
       "Pragma": "no-cache",
@@ -138,6 +154,7 @@ export interface TurnIceDeps {
 
 async function verifyFirebaseToken(
   req: Request,
+  projectId: string,
 ): Promise<{ uid: string; token: string } | null> {
   const xFirebase = req.headers.get("x-firebase-auth")?.trim();
   const authHeader = req.headers.get("authorization")?.trim();
@@ -147,7 +164,6 @@ async function verifyFirebaseToken(
     : raw;
   if (!token) return null;
 
-  const { projectId } = getFirebaseConfig();
   try {
     const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
       issuer: `https://securetoken.google.com/${projectId}`,
@@ -165,8 +181,9 @@ async function verifyFirebaseToken(
 async function fetchFirestoreDocument(
   docPath: string,
   firebaseIdToken: string,
+  projectId: string,
+  databaseId: string,
 ): Promise<{ status: number; doc: FirestoreDocument | null }> {
-  const { projectId, databaseId } = getFirebaseConfig();
   const url =
     `https://firestore.googleapis.com/v1/projects/${projectId}` +
     `/databases/${databaseId}/documents/${docPath}`;
@@ -229,6 +246,14 @@ async function fetchMeteredDynamicIceServers(
   }
 }
 
+const ALLOWED_TURN_CALL_STATUSES = new Set([
+  "INITIATING",
+  "RINGING",
+  "ACCEPTED",
+  "CONNECTING",
+  "ACTIVE",
+]);
+
 export async function authorizeCallParticipant(
   callId: string,
   uid: string,
@@ -238,7 +263,15 @@ export async function authorizeCallParticipant(
   if (!isValidId(callId)) {
     return { ok: false, status: 400, message: "Invalid callId" };
   }
-  const fetchDoc = deps.fetchDoc ?? fetchFirestoreDocument;
+  const fetchDoc =
+    deps.fetchDoc ??
+    ((docPath: string, token: string) => {
+      const cfg = validateEdgeRuntimeConfig();
+      if (!cfg.ok) {
+        throw new Error(cfg.error);
+      }
+      return fetchFirestoreDocument(docPath, token, cfg.projectId, cfg.databaseId);
+    });
   const callRes = await fetchDoc(`calls/${callId}`, firebaseToken);
   if (callRes.status !== 200 || !callRes.doc?.fields) {
     return { ok: false, status: 403, message: "Not authorized for this call" };
@@ -257,7 +290,7 @@ export async function authorizeCallParticipant(
     return { ok: false, status: 403, message: "Group calls are not supported for TURN issuance" };
   }
   const status = getString(fields, "status");
-  if (status !== "RINGING" && status !== "ACTIVE") {
+  if (!ALLOWED_TURN_CALL_STATUSES.has(status)) {
     return { ok: false, status: 403, message: "Call is no longer active" };
   }
   return { ok: true };
@@ -345,16 +378,19 @@ export async function resolveIceServersFromSecrets(
 
 if (typeof Deno !== "undefined" && typeof Deno.serve === "function") {
   Deno.serve(async (req: Request) => {
+    if (req.method === "OPTIONS") {
+      return new Response("ok", { headers: CORS_HEADERS });
+    }
     if (req.method !== "POST") {
       return jsonResponse({ error: "Method not allowed" }, 405);
     }
 
-    const configError = validateEdgeRuntimeConfig();
-    if (configError) {
-      return jsonResponse({ error: configError }, 500);
+    const configResult = validateEdgeRuntimeConfig();
+    if (!configResult.ok) {
+      return jsonResponse({ error: configResult.error }, 500);
     }
 
-    const verified = await verifyFirebaseToken(req);
+    const verified = await verifyFirebaseToken(req, configResult.projectId);
     if (!verified) {
       return jsonResponse({ error: "Invalid or expired Firebase ID token" }, 401);
     }
@@ -382,6 +418,7 @@ if (typeof Deno !== "undefined" && typeof Deno.serve === "function") {
         {
           error: resolved.error ?? "TURN relay credentials unavailable",
           configured: false,
+          ttlSeconds: 0,
           iceServers: resolved.iceServers,
         },
         503,

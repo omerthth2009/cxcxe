@@ -93,6 +93,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.media.ApkShareHelper
 import com.example.data.model.ChatType
+import com.example.data.model.ContactRequest
 import com.example.data.model.DirectoryUser
 import com.example.data.model.UsernameLookupState
 import com.example.data.model.UsernamePolicy
@@ -515,6 +516,71 @@ fun ContactsScreen(
                         }
                     }
 
+                    // 1b. Prominent always-visible CTA for @username contact discovery
+                    if (!showAddByUsernamePanel && exactUsernameQuery.isBlank()) {
+                        item(key = "prominent_add_contact_cta") {
+                            FrostedGlassSurface(
+                                shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                                containerColor = glass.glassHigh,
+                                elevation = 0.dp,
+                                onClick = { showAddByUsernamePanel = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("contacts_prominent_add_button"),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                        modifier = Modifier.size(44.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PersonAddAlt1,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "إضافة جهة اتصال عبر @username",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = "ابحث بالمعرّف الدقيق لإرسال طلب تواصل أو بدء محادثة فوراً",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onOpenQrScanner,
+                                        modifier = Modifier
+                                            .size(WesalDimens.TouchMin)
+                                            .testTag("contacts_cta_qr_scan_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.QrCodeScanner,
+                                            contentDescription = "مسح رمز QR",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // 2. Find People by Exact @username Card (expanded on action or when user enters query)
                     if (showAddByUsernamePanel || exactUsernameQuery.isNotBlank()) {
                         item(key = "find_by_username_card") {
@@ -631,6 +697,9 @@ fun ContactsScreen(
                                         state = usernameLookupState,
                                         currentUserId = viewModel.currentUserId,
                                         savedIds = savedIds,
+                                        incomingByUid = incomingByUid,
+                                        outgoingByUid = outgoingByUid,
+                                        blockedIds = blockedIds,
                                         onOpenProfile = { peer -> onOpenContactInfo(peer.uid) },
                                         onStartChat = { peer -> viewModel.startDirectChat(peer, onOpenChat) },
                                         onToggleSave = { peer -> handleContactToggle(peer) },
@@ -954,6 +1023,9 @@ fun UsernameLookupResultPanel(
     state: UsernameLookupState,
     currentUserId: String,
     savedIds: Set<String> = emptySet(),
+    incomingByUid: Map<String, ContactRequest> = emptyMap(),
+    outgoingByUid: Map<String, ContactRequest> = emptyMap(),
+    blockedIds: Set<String> = emptySet(),
     onOpenProfile: (DirectoryUser) -> Unit,
     onStartChat: (DirectoryUser) -> Unit,
     onToggleSave: ((DirectoryUser) -> Unit)? = null,
@@ -1068,6 +1140,9 @@ fun UsernameLookupResultPanel(
                     peer = state.user,
                     currentUserId = currentUserId,
                     savedIds = savedIds,
+                    incomingRequest = incomingByUid[state.user.uid],
+                    outgoingRequest = outgoingByUid[state.user.uid],
+                    isBlocked = state.user.uid in blockedIds,
                     onOpenProfile = onOpenProfile,
                     onStartChat = onStartChat,
                     onToggleSave = onToggleSave,
@@ -1089,6 +1164,9 @@ fun UsernameLookupResultPanel(
                                 peer = suggestion,
                                 currentUserId = currentUserId,
                                 savedIds = savedIds,
+                                incomingRequest = incomingByUid[suggestion.uid],
+                                outgoingRequest = outgoingByUid[suggestion.uid],
+                                isBlocked = suggestion.uid in blockedIds,
                                 onOpenProfile = onOpenProfile,
                                 onStartChat = onStartChat,
                                 onToggleSave = onToggleSave,
@@ -1118,6 +1196,9 @@ fun UsernameLookupResultPanel(
                         peer = peer,
                         currentUserId = currentUserId,
                         savedIds = savedIds,
+                        incomingRequest = incomingByUid[peer.uid],
+                        outgoingRequest = outgoingByUid[peer.uid],
+                        isBlocked = peer.uid in blockedIds,
                         onOpenProfile = onOpenProfile,
                         onStartChat = onStartChat,
                         onToggleSave = onToggleSave,
@@ -1134,6 +1215,9 @@ private fun UsernameLookupUserCard(
     peer: DirectoryUser,
     currentUserId: String,
     savedIds: Set<String>,
+    incomingRequest: ContactRequest? = null,
+    outgoingRequest: ContactRequest? = null,
+    isBlocked: Boolean = false,
     onOpenProfile: (DirectoryUser) -> Unit,
     onStartChat: (DirectoryUser) -> Unit,
     onToggleSave: ((DirectoryUser) -> Unit)?,
@@ -1197,12 +1281,49 @@ private fun UsernameLookupUserCard(
                         }
                     }
                     if (!peer.username.isNullOrBlank()) {
-                        Text(
-                            text = "@${peer.username}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "@${peer.username}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            val relationLabel = when {
+                                isSelf -> null
+                                isBlocked -> "محظور"
+                                isSaved -> "في جهاتك"
+                                incomingRequest != null -> "طلب وارد"
+                                outgoingRequest != null -> "تم إرسال الطلب"
+                                else -> null
+                            }
+                            if (relationLabel != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = when {
+                                        isBlocked -> MaterialTheme.colorScheme.errorContainer
+                                        isSaved -> glass.onlinePulse.copy(alpha = 0.16f)
+                                        incomingRequest != null -> MaterialTheme.colorScheme.primaryContainer
+                                        else -> MaterialTheme.colorScheme.secondaryContainer
+                                    },
+                                ) {
+                                    Text(
+                                        text = relationLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = when {
+                                            isBlocked -> MaterialTheme.colorScheme.onErrorContainer
+                                            isSaved -> glass.onlinePulse
+                                            incomingRequest != null -> MaterialTheme.colorScheme.onPrimaryContainer
+                                            else -> MaterialTheme.colorScheme.onSecondaryContainer
+                                        },
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                     Text(
                         text = peer.about.ifBlank { "متاح على وصال" },
@@ -1220,6 +1341,7 @@ private fun UsernameLookupUserCard(
             ) {
                 Button(
                     onClick = { onStartChat(peer) },
+                    enabled = !isBlocked,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -1241,9 +1363,9 @@ private fun UsernameLookupUserCard(
                     ) {
                         Icon(Icons.Rounded.PersonOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("الملف الشخصي")
+                        Text("الملف")
                     }
-                    if (onToggleSave != null) {
+                    if (onToggleSave != null && !isBlocked) {
                         IconButton(
                             onClick = { onToggleSave(peer) },
                             modifier = Modifier
@@ -1252,8 +1374,17 @@ private fun UsernameLookupUserCard(
                         ) {
                             Icon(
                                 imageVector = if (isSaved) Icons.Rounded.PersonRemove else Icons.Rounded.PersonAddAlt1,
-                                contentDescription = if (isSaved) "إزالة من المحفوظة" else "حفظ جهة الاتصال",
-                                tint = if (isSaved) glass.onlinePulse else MaterialTheme.colorScheme.primary,
+                                contentDescription = when {
+                                    isSaved -> "إزالة من جهات الاتصال"
+                                    incomingRequest != null -> "قبول طلب التواصل"
+                                    outgoingRequest != null -> "إلغاء طلب التواصل"
+                                    else -> "إرسال طلب تواصل"
+                                },
+                                tint = when {
+                                    isSaved -> glass.onlinePulse
+                                    incomingRequest != null -> MaterialTheme.colorScheme.tertiary
+                                    else -> MaterialTheme.colorScheme.primary
+                                },
                             )
                         }
                     }

@@ -141,7 +141,10 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.R
+import com.example.ui.components.AppCheckDebugDialog
+import com.example.ui.components.AppCheckDebugSettingsRow
 import com.example.data.auth.AuthenticationManager
 import com.example.data.auth.GoogleSignInOutcome
 import com.example.data.backup.BackupPayloadCodec
@@ -299,6 +302,7 @@ fun GuestAppShell(
     var showMediaStoryChooser by remember { mutableStateOf(false) }
     var storyPendingDelete by remember { mutableStateOf<StatusItem?>(null) }
     var viewingGuestStory by remember { mutableStateOf(false) }
+    var showAppCheckDebugDialog by remember { mutableStateOf(false) }
 
     val authManager = remember(context) {
         runCatching { AuthenticationManager.getInstance(context.applicationContext) }.getOrNull()
@@ -1324,6 +1328,19 @@ fun GuestAppShell(
                                 }
                             }
 
+                            if (BuildConfig.DEBUG) {
+                                FrostedGlassSurface(
+                                    shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                                    containerColor = glass.glassHigh,
+                                    elevation = 0.dp,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    AppCheckDebugSettingsRow(
+                                        onClick = { showAppCheckDebugDialog = true },
+                                    )
+                                }
+                            }
+
                             GlassGradientButton(
                                 text = "الربط والمزامنة بحساب Google",
                                 icon = Icons.Rounded.Lock,
@@ -1591,6 +1608,15 @@ fun GuestAppShell(
                 if (localStatuses.isEmpty()) viewingGuestStory = false
             },
             onDismiss = { viewingGuestStory = false },
+        )
+    }
+
+    if (BuildConfig.DEBUG && showAppCheckDebugDialog) {
+        AppCheckDebugDialog(
+            onDismiss = { showAppCheckDebugDialog = false },
+            onCopiedMessage = { msg ->
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            },
         )
     }
 }

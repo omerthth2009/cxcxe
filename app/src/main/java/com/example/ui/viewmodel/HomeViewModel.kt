@@ -321,9 +321,10 @@ class HomeViewModel(
         val nowMs = System.currentTimeMillis()
         calls.firstOrNull { call ->
             if (call.groupCall) return@firstOrNull false
-            if (call.resolvedCallType() != CallType.AUDIO) return@firstOrNull false
             if (call.callerId in blockedIds || call.id in dismissedIds) return@firstOrNull false
-            if (call.calleeId != currentUserId || call.resolvedStatus() != CallStatus.RINGING) return@firstOrNull false
+            if (call.calleeId != currentUserId) return@firstOrNull false
+            val st = call.resolvedStatus()
+            if (st != CallStatus.INITIATING && st != CallStatus.RINGING) return@firstOrNull false
             val createdMs = call.createdAt?.toDate()?.time
             createdMs == null || (nowMs - createdMs) <= 120_000L
         }
@@ -344,7 +345,7 @@ class HomeViewModel(
                 }
             }.collect { blockedIncoming ->
                 blockedIncoming.forEach { call ->
-                    callRepository.updateCallStatus(call.id, CallStatus.DECLINED, 0L)
+                    callRepository.rejectCall(call.id)
                 }
             }
         }
@@ -629,7 +630,7 @@ class HomeViewModel(
             return
         }
         viewModelScope.launch {
-            callRepository.updateCallStatus(callId, CallStatus.DECLINED, 0L)
+            callRepository.rejectCall(callId)
         }
     }
 

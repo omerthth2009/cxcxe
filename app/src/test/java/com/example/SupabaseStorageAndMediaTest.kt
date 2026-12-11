@@ -13,6 +13,7 @@ import com.example.data.media.SupabaseStorageConfig
 import com.example.data.media.SupabaseStorageRepository
 import com.example.data.media.UploadPhase
 import com.example.data.media.VoiceNoteManager
+import com.example.data.repository.AuthRepository
 import com.example.data.work.OutboxRetryClassifier
 import com.example.ui.components.buildOsmStaticTileUrl
 import com.example.ui.components.buildOsmWebMapUrl
@@ -963,5 +964,31 @@ class SupabaseStorageAndMediaTest {
         assertFalse(backend.objects.containsKey(cancelPath))
 
         srcFile.delete()
+    }
+
+    @Test
+    fun `extractOwnedAvatarStoragePath only returns owner-scoped wesal-avatars storage paths`() {
+        val ownPublicUrl =
+            "https://fdljfaohfwlqdcroxpen.supabase.co/storage/v1/object/public/wesal-avatars/avatars/uid_alice/avatar_12345.jpg?t=99"
+        assertEquals(
+            "avatars/uid_alice/avatar_12345.jpg",
+            AuthRepository.extractOwnedAvatarStoragePath(ownPublicUrl, "uid_alice"),
+        )
+        // Cross-user path or non-Supabase Google photo URL must never resolve for deletion
+        assertEquals(
+            null,
+            AuthRepository.extractOwnedAvatarStoragePath(ownPublicUrl, "uid_bob"),
+        )
+        assertEquals(
+            null,
+            AuthRepository.extractOwnedAvatarStoragePath("https://lh3.googleusercontent.com/a/avatar", "uid_alice"),
+        )
+        assertEquals(
+            null,
+            AuthRepository.extractOwnedAvatarStoragePath(
+                "https://fdljfaohfwlqdcroxpen.supabase.co/storage/v1/object/public/wesal-avatars/avatars/uid_alice/../uid_bob/a.jpg",
+                "uid_alice",
+            ),
+        )
     }
 }

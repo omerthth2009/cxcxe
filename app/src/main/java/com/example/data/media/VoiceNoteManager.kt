@@ -146,10 +146,6 @@ class VoiceNoteManager(
         }
     }
 
-    init {
-        registerActionReceiver()
-    }
-
     private fun registerActionReceiver() {
         if (receiverRegistered) return
         val filter = IntentFilter().apply {
@@ -453,6 +449,7 @@ class VoiceNoteManager(
         val effectiveMediaUrl = mediaUrl?.takeIf { it.isNotBlank() } ?: if (isRetryOrReplay) current.mediaUrl else null
         val effectiveStoragePath = storagePath?.takeIf { it.isNotBlank() } ?: if (isRetryOrReplay) current.storagePath else null
         val effectiveLocalFilePath = localFilePath?.takeIf { it.isNotBlank() } ?: if (isRetryOrReplay) current.localFilePath else null
+        registerActionReceiver()
         stopPlayback()
         _playbackState.value = PlaybackState(
             playingMessageId = messageId,

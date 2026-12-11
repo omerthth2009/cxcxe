@@ -39,6 +39,7 @@ data class ThemeAppearancePrefs(
 )
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "wesal_prefs")
+private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(name = "wesal_session_prefs")
 
 class ThemePreferencesRepository(private val context: Context) : SessionPreferencesStore {
     private val wallpaperPresetKey = stringPreferencesKey("wallpaper_preset")
@@ -69,13 +70,35 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
     private fun scopedName(uid: String?, baseName: String): String =
         if (!uid.isNullOrBlank()) "${uid}__$baseName" else baseName
 
+    private fun isSensitiveOrAccountScopedKeyName(name: String, previousUid: String? = null): Boolean {
+        val unprefixed = name.substringAfter("__", missingDelimiterValue = name)
+        return (!previousUid.isNullOrBlank() && name.startsWith("${previousUid}__")) ||
+            unprefixed.startsWith("draft_") ||
+            unprefixed.startsWith("chat_wallpaper_") ||
+            unprefixed.startsWith("chat_accent_") ||
+            unprefixed.startsWith("chat_notif_") ||
+            unprefixed.startsWith("chat_mute_until_") ||
+            unprefixed == "read_notification_ids" ||
+            unprefixed == "reminders_json" ||
+            unprefixed == "last_backup_millis" ||
+            unprefixed == "last_backup_type" ||
+            unprefixed == "last_backup_chat_count" ||
+            unprefixed == "last_backup_message_count" ||
+            unprefixed == "device_session_id" ||
+            unprefixed == "cached_auth_session_json" ||
+            unprefixed == "auth_suppress_auto_signin" ||
+            unprefixed == "guest_mode_active" ||
+            unprefixed == "guest_local_state_json" ||
+            unprefixed == "last_active_firestore_uid"
+    }
+
     private suspend fun activeUidOrNull(): String? =
-        context.dataStore.data.first()[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
+        context.sessionDataStore.data.first()[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
 
     override suspend fun getLastActiveFirestoreUid(): String? = activeUidOrNull()
 
     override suspend fun setLastActiveFirestoreUid(uid: String?) {
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val clean = uid?.takeIf { it.isNotBlank() }
             if (clean == null) {
                 prefs.remove(lastActiveFirestoreUidKey)
@@ -85,7 +108,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
         }
     }
 
-    val allDraftsFlow: Flow<Map<String, String>> = context.dataStore.data
+    val allDraftsFlow: Flow<Map<String, String>> = context.sessionDataStore.data
         .map { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             val prefix = if (activeUid != null) "${activeUid}__draft_" else "draft_"
@@ -100,7 +123,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
         .distinctUntilChanged()
         .flowOn(Dispatchers.Default)
 
-    val readNotificationIdsFlow: Flow<Set<String>> = context.dataStore.data
+    val readNotificationIdsFlow: Flow<Set<String>> = context.sessionDataStore.data
         .map { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             val key = stringSetPreferencesKey(scopedName(activeUid, "read_notification_ids"))
@@ -152,7 +175,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
         .map { prefs -> prefs[autoBackupEnabledKey] ?: true }
         .distinctUntilChanged()
 
-    val lastBackupMillisFlow: Flow<Long> = context.dataStore.data
+    val lastBackupMillisFlow: Flow<Long> = context.sessionDataStore.data
         .map { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             val key = longPreferencesKey(scopedName(activeUid, "last_backup_millis"))
@@ -164,7 +187,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
         .map { prefs -> prefs[aiFeaturesOptInKey] ?: false }
         .distinctUntilChanged()
 
-    val remindersFlow: Flow<List<MessageReminder>> = context.dataStore.data
+    val remindersFlow: Flow<List<MessageReminder>> = context.sessionDataStore.data
         .map { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             val key = stringPreferencesKey(scopedName(activeUid, "reminders_json"))
@@ -187,26 +210,26 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
         .map { prefs -> prefs[callSpeakerDefaultKey] ?: false }
         .distinctUntilChanged()
 
-    override val cachedSessionFlow: Flow<CachedAuthSession?> = context.dataStore.data
+    override val cachedSessionFlow: Flow<CachedAuthSession?> = context.sessionDataStore.data
         .map { prefs -> prefs[cachedSessionJsonKey].orEmpty() }
         .distinctUntilChanged()
         .map { raw -> decodeCachedSession(raw) }
         .distinctUntilChanged()
         .flowOn(Dispatchers.Default)
 
-    override val guestModeActiveFlow: Flow<Boolean> = context.dataStore.data
+    override val guestModeActiveFlow: Flow<Boolean> = context.sessionDataStore.data
         .map { prefs -> prefs[guestModeActiveKey] ?: false }
         .distinctUntilChanged()
 
-    override val autoSignInSuppressedFlow: Flow<Boolean> = context.dataStore.data
+    override val autoSignInSuppressedFlow: Flow<Boolean> = context.sessionDataStore.data
         .map { prefs -> prefs[autoSignInSuppressedKey] ?: false }
         .distinctUntilChanged()
 
-    val guestStateFlow: Flow<String> = context.dataStore.data
+    val guestStateFlow: Flow<String> = context.sessionDataStore.data
         .map { prefs -> prefs[guestStateJsonKey].orEmpty() }
         .distinctUntilChanged()
 
-    val lastBackupMetaFlow: Flow<LastBackupMeta> = context.dataStore.data
+    val lastBackupMetaFlow: Flow<LastBackupMeta> = context.sessionDataStore.data
         .map { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             LastBackupMeta(
@@ -219,7 +242,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
         .distinctUntilChanged()
 
     fun chatWallpaperFlow(chatId: String): Flow<WallpaperPreset?> =
-        context.dataStore.data
+        context.sessionDataStore.data
             .map { prefs ->
                 val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
                 prefs[stringPreferencesKey(scopedName(activeUid, "chat_wallpaper_$chatId"))]?.let {
@@ -229,7 +252,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
             .distinctUntilChanged()
 
     fun chatAccentFlow(chatId: String): Flow<AppAccentPalette?> =
-        context.dataStore.data
+        context.sessionDataStore.data
             .map { prefs ->
                 val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
                 prefs[stringPreferencesKey(scopedName(activeUid, "chat_accent_$chatId"))]?.let {
@@ -239,7 +262,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
             .distinctUntilChanged()
 
     fun chatNotifModeFlow(chatId: String): Flow<ChatNotifMode> =
-        context.dataStore.data
+        context.sessionDataStore.data
             .map { prefs ->
                 val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
                 ChatNotifMode.fromRaw(prefs[stringPreferencesKey(scopedName(activeUid, "chat_notif_$chatId"))])
@@ -247,7 +270,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
             .distinctUntilChanged()
 
     fun chatMuteUntilFlow(chatId: String): Flow<Long> =
-        context.dataStore.data
+        context.sessionDataStore.data
             .map { prefs ->
                 val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
                 prefs[longPreferencesKey(scopedName(activeUid, "chat_mute_until_$chatId"))] ?: 0L
@@ -260,10 +283,10 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
     override suspend fun getOrCreateDeviceSessionId(uid: String): String {
         val cleanUid = uid.takeIf { it.isNotBlank() }
         val key = stringPreferencesKey(scopedName(cleanUid, "device_session_id"))
-        val existing = context.dataStore.data.first()[key]
+        val existing = context.sessionDataStore.data.first()[key]
         if (!existing.isNullOrBlank()) return existing
         val generated = "sess_${UUID.randomUUID().toString().replace("-", "").take(18)}"
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             prefs[key] = generated
         }
         return generated
@@ -295,7 +318,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
 
     suspend fun setChatWallpaper(chatId: String, preset: WallpaperPreset?) {
         if (chatId.isBlank()) return
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             val key = stringPreferencesKey(scopedName(activeUid, "chat_wallpaper_$chatId"))
             if (preset == null) prefs.remove(key) else prefs[key] = preset.name
@@ -304,7 +327,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
 
     suspend fun setChatAccent(chatId: String, palette: AppAccentPalette?) {
         if (chatId.isBlank()) return
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             val key = stringPreferencesKey(scopedName(activeUid, "chat_accent_$chatId"))
             if (palette == null) prefs.remove(key) else prefs[key] = palette.name
@@ -313,7 +336,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
 
     suspend fun setChatNotifMode(chatId: String, mode: ChatNotifMode, muteUntilMillis: Long = 0L) {
         if (chatId.isBlank()) return
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             val modeKey = stringPreferencesKey(scopedName(activeUid, "chat_notif_$chatId"))
             val muteKey = longPreferencesKey(scopedName(activeUid, "chat_mute_until_$chatId"))
@@ -371,7 +394,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
     }
 
     suspend fun setLastBackupMillis(millis: Long) {
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             val key = longPreferencesKey(scopedName(activeUid, "last_backup_millis"))
             prefs[key] = millis
@@ -384,7 +407,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
         chatCount: Long,
         messageCount: Long,
     ) {
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             prefs[longPreferencesKey(scopedName(activeUid, "last_backup_millis"))] = millis
             prefs[stringPreferencesKey(scopedName(activeUid, "last_backup_type"))] = backupType.ifBlank { "MANUAL" }
@@ -400,7 +423,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
     ) {
         if (user.uid.isBlank()) return
         val now = System.currentTimeMillis()
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val previous = decodeCachedSession(prefs[cachedSessionJsonKey].orEmpty())
                 ?.takeIf { it.uid == user.uid }
             val resolvedSignedInAt = signedInAtMillis
@@ -429,35 +452,22 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
     }
 
     override suspend fun clearCachedAuthSession() {
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             prefs.remove(cachedSessionJsonKey)
         }
     }
 
     /**
      * Removes all account-scoped local preferences (drafts, reminders, read notification IDs,
-     * backup metadata, per-chat customizations, guest state, and cached auth session) when
-     * signing out or switching accounts. Pure device preferences (theme palette, font scale,
-     * wallpaper preset, notification tone) remain intact.
+     * backup metadata, per-chat customizations, guest state, and cached auth session) from
+     * wesal_session_prefs (and any legacy keys from wesal_prefs) when signing out or switching
+     * accounts. Pure device preferences (theme palette, font scale, wallpaper preset, notification
+     * tone) remain intact in wesal_prefs.
      */
     suspend fun clearUserSessionDataOnAccountSwitch(previousUid: String? = null) {
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val keysToRemove = prefs.asMap().keys.filter { key ->
-                val name = key.name
-                val unprefixed = name.substringAfter("__", missingDelimiterValue = name)
-                (!previousUid.isNullOrBlank() && name.startsWith("${previousUid}__")) ||
-                    unprefixed.startsWith("draft_") ||
-                    unprefixed.startsWith("chat_wallpaper_") ||
-                    unprefixed.startsWith("chat_accent_") ||
-                    unprefixed.startsWith("chat_notif_") ||
-                    unprefixed.startsWith("chat_mute_until_") ||
-                    unprefixed == "read_notification_ids" ||
-                    unprefixed == "reminders_json" ||
-                    unprefixed == "last_backup_millis" ||
-                    unprefixed == "last_backup_type" ||
-                    unprefixed == "last_backup_chat_count" ||
-                    unprefixed == "last_backup_message_count" ||
-                    unprefixed == "device_session_id"
+                isSensitiveOrAccountScopedKeyName(key.name, previousUid)
             }
             keysToRemove.forEach { prefs.remove(it) }
             prefs.remove(cachedSessionJsonKey)
@@ -472,22 +482,28 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
             prefs.remove(deviceSessionIdKey)
             prefs.remove(lastActiveFirestoreUidKey)
         }
+        context.dataStore.edit { prefs ->
+            val legacySensitive = prefs.asMap().keys.filter { key ->
+                isSensitiveOrAccountScopedKeyName(key.name, previousUid)
+            }
+            legacySensitive.forEach { prefs.remove(it) }
+        }
     }
 
     override suspend fun setGuestModeActive(active: Boolean) {
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             prefs[guestModeActiveKey] = active
         }
     }
 
     override suspend fun setAutoSignInSuppressed(suppressed: Boolean) {
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             prefs[autoSignInSuppressedKey] = suppressed
         }
     }
 
     suspend fun saveGuestState(json: String) {
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             prefs[guestStateJsonKey] = json
         }
     }
@@ -531,7 +547,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
 
     suspend fun saveChatDraft(chatId: String, text: String) {
         if (chatId.isBlank()) return
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             val key = stringPreferencesKey(scopedName(activeUid, "draft_$chatId"))
             val clean = text.trim()
@@ -545,7 +561,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
 
     suspend fun clearChatDraft(chatId: String) {
         if (chatId.isBlank()) return
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             val key = stringPreferencesKey(scopedName(activeUid, "draft_$chatId"))
             prefs.remove(key)
@@ -554,7 +570,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
 
     suspend fun markNotificationRead(notificationId: String) {
         if (notificationId.isBlank()) return
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             val key = stringSetPreferencesKey(scopedName(activeUid, "read_notification_ids"))
             val current = prefs[key] ?: emptySet()
@@ -564,7 +580,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
 
     suspend fun markAllNotificationsRead(notificationIds: Collection<String>) {
         if (notificationIds.isEmpty()) return
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             val key = stringSetPreferencesKey(scopedName(activeUid, "read_notification_ids"))
             val current = prefs[key] ?: emptySet()
@@ -573,7 +589,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
     }
 
     suspend fun addReminder(reminder: MessageReminder) {
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             val key = stringPreferencesKey(scopedName(activeUid, "reminders_json"))
             val current = decodeReminders(prefs[key].orEmpty())
@@ -584,7 +600,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
     }
 
     suspend fun removeReminder(reminderId: String) {
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             val key = stringPreferencesKey(scopedName(activeUid, "reminders_json"))
             val updated = decodeReminders(prefs[key].orEmpty())
@@ -594,7 +610,7 @@ class ThemePreferencesRepository(private val context: Context) : SessionPreferen
     }
 
     suspend fun pruneExpiredReminders(olderThanMillis: Long = System.currentTimeMillis() - 7 * 86_400_000L) {
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val activeUid = prefs[lastActiveFirestoreUidKey]?.takeIf { it.isNotBlank() }
             val key = stringPreferencesKey(scopedName(activeUid, "reminders_json"))
             val updated = decodeReminders(prefs[key].orEmpty())

@@ -14,7 +14,10 @@ import com.example.data.model.UiState
 import com.example.data.network.NetworkConnectivityObserver
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.ChatRepository
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
+import java.util.UUID
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,17 +96,34 @@ class ChatViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
     }
 
+    private val _optimisticMessages = MutableStateFlow<List<Message>>(emptyList())
+
     val messagesState: StateFlow<UiState<List<Message>>> = if (chatId.isBlank() || currentUserId.isBlank()) {
         MutableStateFlow(UiState.Error("معرف المحادثة غير صالح"))
     } else {
-        chatRepository.observeMessages(chatId, currentUserId, pageSize = 100L)
-            .map<List<Message>, UiState<List<Message>>> { rawMessages ->
-                val sorted = rawMessages.sortedWith(
-                    compareBy<Message> { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
-                        .thenBy { it.id }
-                )
-                UiState.Success(sorted)
+        combine(
+            chatRepository.observeMessages(chatId, currentUserId, pageSize = 100L),
+            _optimisticMessages,
+        ) { rawMessages, optimistic ->
+            val committedKeys = HashSet<String>()
+            rawMessages.forEach { msg ->
+                if (msg.id.isNotBlank()) committedKeys.add(msg.id)
+                msg.messageId?.takeIf { it.isNotBlank() }?.let { committedKeys.add(it) }
             }
+            val merged = LinkedHashMap<String, Message>()
+            rawMessages.forEach { if (it.id.isNotBlank()) merged[it.effectiveMessageId()] = it }
+            optimistic.forEach { opt ->
+                val key = opt.effectiveMessageId()
+                if (key.isNotBlank() && key !in committedKeys && opt.id !in committedKeys && !merged.containsKey(key)) {
+                    merged[key] = opt
+                }
+            }
+            val sorted = merged.values.sortedWith(
+                compareBy<Message> { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                    .thenBy { it.id }
+            )
+            UiState.Success(sorted) as UiState<List<Message>>
+        }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
@@ -166,31 +186,58 @@ class ChatViewModel(
             return
         }
         clearTypingNow()
+        val clientMsgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(20)}"
+        val cachedChat = (chatState.value as? UiState.Success)?.data
+        val senderName = currentUserProfile.value?.displayName?.takeIf { it.isNotBlank() }
+            ?: cachedChat?.participantNames?.get(currentUserId)?.takeIf { it.isNotBlank() }
+            ?: "مستخدم وصال"
+        _optimisticMessages.update {
+            it + Message(
+                id = clientMsgId,
+                messageId = clientMsgId,
+                chatId = chatId,
+                senderId = currentUserId,
+                senderName = senderName,
+                participantIds = cachedChat?.participantIds ?: emptyList(),
+                type = MessageType.TEXT.name,
+                text = cleanText,
+                deliveryStatus = "SENDING",
+                deliveredTo = listOf(currentUserId).filter { uid -> uid.isNotBlank() },
+                readBy = listOf(currentUserId).filter { uid -> uid.isNotBlank() },
+                createdAt = Timestamp.now(),
+                pendingSync = true,
+            )
+        }
+        onSent()
         viewModelScope.launch {
             _sendState.value = ChatSendState.Sending
-            val chat = (chatState.value as? UiState.Success)?.data
-                ?: chatRepository.getChatById(chatId)
+            val chat = cachedChat ?: chatRepository.getChatById(chatId)
             if (chat == null) {
+                _optimisticMessages.update { list -> list.filterNot { it.id == clientMsgId } }
                 val msg = "تعذر العثور على المحادثة"
                 _sendState.value = ChatSendState.Error(msg)
                 _events.emit(msg)
                 return@launch
             }
-            val senderName = currentUserProfile.value?.displayName?.takeIf { it.isNotBlank() }
+            val resolvedSenderName = currentUserProfile.value?.displayName?.takeIf { it.isNotBlank() }
                 ?: chat.participantNames[currentUserId]?.takeIf { it.isNotBlank() }
-                ?: "مستخدم وصال"
+                ?: senderName
 
             chatRepository.sendMessage(
                 chat = chat,
-                senderName = senderName,
+                senderName = resolvedSenderName,
                 type = MessageType.TEXT,
                 text = cleanText,
+                messageId = clientMsgId,
                 isOnline = isOnline.value,
             ).onSuccess {
+                _optimisticMessages.update { list -> list.filterNot { it.id == clientMsgId } }
                 _sendState.value = ChatSendState.Idle
-                onSent()
             }.onFailure { err ->
                 val msg = extractRootFirestoreMessage(err, "تعذر إرسال الرسالة")
+                _optimisticMessages.update { list ->
+                    list.map { if (it.id == clientMsgId) it.copy(deliveryStatus = "FAILED", sendFailedError = msg) else it }
+                }
                 _sendState.value = ChatSendState.Error(msg)
                 _events.emit(msg)
             }

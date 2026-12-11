@@ -7,6 +7,7 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.Exclude
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
+import java.util.Date
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -357,12 +358,65 @@ enum class CallType {
     }
 }
 
-enum class CallStatus {
-    RINGING,
-    ACTIVE,
-    ENDED,
-    MISSED,
-    DECLINED;
+enum class CallStatus(val labelAr: String) {
+    INITIATING("جارٍ بدء المكالمة…"),
+    RINGING("يرن الآن…"),
+    ACCEPTED("تم الرد…"),
+    CONNECTING("جارٍ الاتصال…"),
+    ACTIVE("متصل"),
+    REJECTED("مكالمة مرفوضة"),
+    DECLINED("مكالمة مرفوضة"),
+    MISSED("مكالمة فائتة"),
+    CANCELLED("مكالمة ملغاة"),
+    ENDED("انتهت المكالمة"),
+    FAILED("فشل الاتصال");
+
+    fun isTerminal(): Boolean =
+        this == REJECTED ||
+            this == DECLINED ||
+            this == MISSED ||
+            this == CANCELLED ||
+            this == ENDED ||
+            this == FAILED
+
+    fun isOngoing(): Boolean = !isTerminal()
+
+    fun isMissedOrRejected(): Boolean =
+        this == MISSED ||
+            this == REJECTED ||
+            this == DECLINED ||
+            this == CANCELLED ||
+            this == FAILED
+
+    fun canTransitionTo(next: CallStatus): Boolean {
+        if (isTerminal()) return false
+        if (this == next) return true
+        return when (this) {
+            INITIATING -> next == RINGING ||
+                next == CANCELLED ||
+                next == FAILED ||
+                next == ENDED
+            RINGING -> next == ACCEPTED ||
+                next == CONNECTING ||
+                next == ACTIVE ||
+                next == REJECTED ||
+                next == DECLINED ||
+                next == MISSED ||
+                next == CANCELLED ||
+                next == ENDED ||
+                next == FAILED
+            ACCEPTED -> next == CONNECTING ||
+                next == ACTIVE ||
+                next == ENDED ||
+                next == FAILED ||
+                next == CANCELLED
+            CONNECTING -> next == ACTIVE ||
+                next == ENDED ||
+                next == FAILED
+            ACTIVE -> next == ENDED || next == FAILED
+            else -> false
+        }
+    }
 
     companion object {
         fun fromRaw(raw: String?): CallStatus =
@@ -842,6 +896,56 @@ data class OutboxMessage(
         MessageType.SYSTEM -> text
     }
 
+    fun toPendingChatMessage(
+        senderId: String,
+        senderName: String,
+        participantIds: List<String> = emptyList(),
+    ): Message = Message(
+        id = id,
+        messageId = id,
+        chatId = chatId,
+        senderId = senderId,
+        senderName = senderName,
+        participantIds = participantIds,
+        type = type,
+        text = text,
+        mediaBase64 = mediaBase64,
+        mediaUrl = mediaUrl,
+        storagePath = storagePath,
+        uploadStatus = resolvedStatus().name,
+        deliveryStatus = if (resolvedStatus() == OutboxStatus.FAILED) "FAILED" else "SENDING",
+        thumbnailBase64 = thumbnailBase64,
+        thumbnailUrl = thumbnailUrl,
+        thumbnailStoragePath = thumbnailStoragePath,
+        width = width,
+        height = height,
+        fileName = fileName,
+        mimeType = mimeType,
+        fileSizeBytes = fileSizeBytes,
+        durationMs = durationMs,
+        waveform = waveform,
+        replyToId = replyToId,
+        replyPreview = replyPreview,
+        forwardedFrom = forwardedFrom,
+        pollQuestion = pollQuestion,
+        pollOptions = pollOptions ?: emptyList(),
+        pollAnonymous = pollAnonymous ?: false,
+        pollMultiChoice = pollMultiChoice ?: false,
+        important = important,
+        ephemeral = ephemeral,
+        locationLat = locationLat,
+        locationLng = locationLng,
+        locationLabel = locationLabel,
+        expiresAt = expiresAtMillis?.takeIf { it > 0L }?.let { Timestamp(Date(it)) },
+        deliveredTo = listOf(senderId).filter { it.isNotBlank() },
+        readBy = listOf(senderId).filter { it.isNotBlank() },
+        createdAt = createdAt ?: Timestamp.now(),
+        pendingSync = true,
+        localFilePath = localFilePath,
+        localThumbnailPath = localThumbnailPath,
+        sendFailedError = lastError.takeIf { it.isNotBlank() && resolvedStatus() == OutboxStatus.FAILED },
+    )
+
     companion object {
         const val DEFAULT_MAX_RETRIES = 6L
         private const val BASE_BACKOFF_MS = 10_000L
@@ -1038,6 +1142,9 @@ data class Message(
     val deleted: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @get:Exclude val pendingSync: Boolean = false,
+    @get:Exclude val localFilePath: String? = null,
+    @get:Exclude val localThumbnailPath: String? = null,
+    @get:Exclude val sendFailedError: String? = null,
 ) {
     fun resolvedType(): MessageType = MessageType.fromRaw(type)
 
@@ -1084,7 +1191,9 @@ data class Message(
         !mediaUrl.isNullOrBlank() ||
             !thumbnailUrl.isNullOrBlank() ||
             !mediaBase64.isNullOrBlank() ||
-            !thumbnailBase64.isNullOrBlank()
+            !thumbnailBase64.isNullOrBlank() ||
+            !localFilePath.isNullOrBlank() ||
+            !localThumbnailPath.isNullOrBlank()
 
     fun resolvedDeliveryStatus(currentUserId: String): String {
         val peers = participantIds.filter { it != senderId && it != currentUserId }

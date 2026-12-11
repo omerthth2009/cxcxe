@@ -9,6 +9,8 @@ import com.google.firebase.crashlytics.FirebaseCrashlytics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 enum class ErrorDomain(val key: String) {
@@ -74,17 +76,35 @@ private class FirebaseCrashlyticsBackend(
     @Volatile
     private var cachedInstance: FirebaseCrashlytics? = null
 
+    private val worker = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "WesalCrashlyticsWorker").apply { isDaemon = true }
+    }
+
+    private fun isFirebaseReady(): Boolean = runCatching {
+        val ctx = contextProvider()
+        if (ctx != null) {
+            FirebaseApp.getApps(ctx).isNotEmpty()
+        } else {
+            FirebaseApp.getInstance()
+            true
+        }
+    }.getOrDefault(false)
+
     private fun instanceOrNull(): FirebaseCrashlytics? {
         cachedInstance?.let { return it }
         return runCatching {
-            val ctx = contextProvider()
-            if (ctx != null) {
-                if (FirebaseApp.getApps(ctx).isEmpty()) return null
-            } else {
-                FirebaseApp.getInstance()
-            }
+            if (!isFirebaseReady()) return null
             FirebaseCrashlytics.getInstance().also { cachedInstance = it }
         }.getOrNull()
+    }
+
+    private fun enqueue(block: (FirebaseCrashlytics) -> Unit) {
+        runCatching {
+            worker.execute {
+                val crashlytics = instanceOrNull() ?: return@execute
+                runCatching { block(crashlytics) }
+            }
+        }
     }
 
     override fun configure(
@@ -93,59 +113,44 @@ private class FirebaseCrashlyticsBackend(
         buildType: String,
         sdkInt: Int,
     ): Boolean {
-        val crashlytics = instanceOrNull() ?: return false
-        return runCatching {
+        if (!isFirebaseReady()) return false
+        enqueue { crashlytics ->
             crashlytics.isCrashlyticsCollectionEnabled = true
             crashlytics.setCustomKey("app_version_name", appVersionName)
             crashlytics.setCustomKey("app_version_code", appVersionCode)
             crashlytics.setCustomKey("build_type", buildType)
             crashlytics.setCustomKey("device_sdk_int", sdkInt)
             crashlytics.log("WesalCrashlytics initialized")
-            true
-        }.getOrElse { err ->
-            Log.w(WesalCrashlytics.TAG, "Crashlytics setup skipped: ${err.message}")
-            false
         }
+        return true
     }
 
     override fun setUserId(userId: String) {
-        instanceOrNull()?.let { crashlytics ->
-            runCatching { crashlytics.setUserId(userId) }
-        }
+        enqueue { it.setUserId(userId) }
     }
 
     override fun setCustomKey(key: String, value: String) {
-        instanceOrNull()?.let { crashlytics ->
-            runCatching { crashlytics.setCustomKey(key, value) }
-        }
+        enqueue { it.setCustomKey(key, value) }
     }
 
     override fun setCustomKey(key: String, value: Boolean) {
-        instanceOrNull()?.let { crashlytics ->
-            runCatching { crashlytics.setCustomKey(key, value) }
-        }
+        enqueue { it.setCustomKey(key, value) }
     }
 
     override fun setCustomKey(key: String, value: Int) {
-        instanceOrNull()?.let { crashlytics ->
-            runCatching { crashlytics.setCustomKey(key, value) }
-        }
+        enqueue { it.setCustomKey(key, value) }
     }
 
     override fun setCustomKey(key: String, value: Long) {
-        instanceOrNull()?.let { crashlytics ->
-            runCatching { crashlytics.setCustomKey(key, value) }
-        }
+        enqueue { it.setCustomKey(key, value) }
     }
 
     override fun log(message: String) {
-        instanceOrNull()?.let { crashlytics ->
-            runCatching { crashlytics.log(message) }
-        }
+        enqueue { it.log(message) }
     }
 
     override fun recordException(throwable: Throwable) {
-        instanceOrNull()?.let { crashlytics ->
+        enqueue { crashlytics ->
             runCatching { crashlytics.recordException(throwable) }
                 .onFailure { err ->
                     Log.w(WesalCrashlytics.TAG, "Failed forwarding exception to Crashlytics: ${err.message}")
@@ -154,8 +159,13 @@ private class FirebaseCrashlyticsBackend(
     }
 
     override fun sendUnsentReports() {
-        instanceOrNull()?.let { crashlytics ->
-            runCatching { crashlytics.sendUnsentReports() }
+        runCatching {
+            val future = worker.submit {
+                instanceOrNull()?.let { crashlytics ->
+                    runCatching { crashlytics.sendUnsentReports() }
+                }
+            }
+            future.get(250, TimeUnit.MILLISECONDS)
         }
     }
 }

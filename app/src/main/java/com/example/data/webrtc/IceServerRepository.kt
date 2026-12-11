@@ -30,6 +30,9 @@ data class IceFetchResult(
     val specs: List<IceServerSpec>,
     val hasTurnRelay: Boolean,
     val fromServer: Boolean,
+    val ttlSeconds: Long = 0L,
+    val failureReason: String? = null,
+    val httpStatusCode: Int? = null,
 )
 
 class IceServerRepository(
@@ -38,24 +41,39 @@ class IceServerRepository(
     private val firebaseTokenProvider: suspend (forceRefresh: Boolean) -> String = defaultFirebaseTokenProvider(),
 ) {
     suspend fun fetchIceServersForCall(callId: String): IceFetchResult = withContext(Dispatchers.IO) {
-        val fallback = IceFetchResult(
-            specs = IceServerConfigBuilder.defaultStunSpecs(),
-            hasTurnRelay = false,
-            fromServer = false,
-        )
+        val defaultStun = IceServerConfigBuilder.defaultStunSpecs()
         val cleanCallId = callId.trim()
         if (cleanCallId.isBlank()) {
-            return@withContext fallback
+            return@withContext IceFetchResult(
+                specs = defaultStun,
+                hasTurnRelay = false,
+                fromServer = false,
+                ttlSeconds = 0L,
+                failureReason = "معرّف المكالمة غير صالح للحصول على خادم التتابع (TURN)",
+            )
         }
         val cfg = configProvider()
         if (!cfg.isConfigured()) {
-            return@withContext fallback
+            return@withContext IceFetchResult(
+                specs = defaultStun,
+                hasTurnRelay = false,
+                fromServer = false,
+                ttlSeconds = 0L,
+                failureReason = "إعدادات خادم TURN (Supabase) غير مكتملة؛ الاتصال يقتصر على STUN",
+            )
         }
 
         try {
             var token = firebaseTokenProvider(false)
             if (token.isBlank()) {
-                return@withContext fallback
+                return@withContext IceFetchResult(
+                    specs = defaultStun,
+                    hasTurnRelay = false,
+                    fromServer = false,
+                    ttlSeconds = 0L,
+                    failureReason = "تعذر التحقق من جلسة تسجيل الدخول لطلب خادم TURN",
+                    httpStatusCode = 401,
+                )
             }
 
             var (code, bodyStr) = executeTurnIcePost(cfg, token, cleanCallId)
@@ -76,10 +94,18 @@ class IceServerRepository(
                     stage = "turn_ice_http_fallback",
                     message = "turn-ice HTTP $code",
                 )
-                return@withContext parseEdgeIceServersJson(bodyStr, fromServer = false)
+                return@withContext parseEdgeIceServersJson(
+                    rawJson = bodyStr,
+                    fromServer = false,
+                    httpStatusCode = code,
+                )
             }
 
-            return@withContext parseEdgeIceServersJson(bodyStr, fromServer = true)
+            return@withContext parseEdgeIceServersJson(
+                rawJson = bodyStr,
+                fromServer = true,
+                httpStatusCode = code,
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
@@ -89,7 +115,13 @@ class IceServerRepository(
                 stage = "turn_ice_network_fallback",
                 message = "turn-ice fallback: ${t.javaClass.simpleName}",
             )
-            fallback
+            IceFetchResult(
+                specs = defaultStun,
+                hasTurnRelay = false,
+                fromServer = false,
+                ttlSeconds = 0L,
+                failureReason = "تعذر الاتصال بخادم TURN (${t.localizedMessage ?: t.javaClass.simpleName})؛ سيتم المحاولة عبر STUN فقط",
+            )
         }
     }
 
@@ -160,11 +192,24 @@ class IceServerRepository(
         fun parseEdgeIceServersJson(
             rawJson: String,
             fromServer: Boolean = true,
+            httpStatusCode: Int? = null,
         ): IceFetchResult {
             val defaults = IceServerConfigBuilder.defaultStunSpecs()
             val root = runCatching { JSONObject(rawJson) }.getOrNull()
+            val serverError = root?.optString("error")?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
             val array = root?.optJSONArray("iceServers")
-                ?: return IceFetchResult(specs = defaults, hasTurnRelay = false, fromServer = false)
+                ?: return IceFetchResult(
+                    specs = defaults,
+                    hasTurnRelay = false,
+                    fromServer = false,
+                    ttlSeconds = 0L,
+                    failureReason = serverError ?: if (httpStatusCode != null) {
+                        "تعذر جلب إعدادات خادم التتابع TURN (HTTP $httpStatusCode)"
+                    } else {
+                        "استجابة خادم TURN غير صالحة"
+                    },
+                    httpStatusCode = httpStatusCode,
+                )
 
             val merged = mutableListOf<IceServerSpec>()
             val seenStun = mutableSetOf<String>()
@@ -213,10 +258,32 @@ class IceServerRepository(
                     it.startsWith("turn:", ignoreCase = true) || it.startsWith("turns:", ignoreCase = true)
                 } && !spec.username.isNullOrBlank() && !spec.credential.isNullOrBlank()
             }
+            val serverConfigured = fromServer && root.optBoolean("configured", hasTurn)
+            val parsedTtl = if (root.has("ttlSeconds")) {
+                root.optLong("ttlSeconds", 0L).coerceAtLeast(0L)
+            } else if (serverConfigured && hasTurn) {
+                3600L
+            } else {
+                0L
+            }
+            val effectiveFromServer = serverConfigured && hasTurn && parsedTtl > 0L
+            val failureReason = when {
+                effectiveFromServer -> null
+                serverError != null -> serverError
+                !fromServer && httpStatusCode != null ->
+                    "خادم التتابع TURN غير متاح (HTTP $httpStatusCode)؛ سيتم استخدام STUN فقط وقد تفشل المكالمة خلف الشبكات المقيدة"
+                hasTurn && parsedTtl <= 0L ->
+                    "بيانات اعتماد خادم التتابع TURN منتهية الصلاحية (ttlSeconds=0)"
+                else ->
+                    "خادم التتابع TURN غير مهيّأ؛ المكالمة تعتمد على STUN فقط وقد تفشل خلف جدران الحماية"
+            }
             return IceFetchResult(
                 specs = finalSpecs,
-                hasTurnRelay = hasTurn,
-                fromServer = fromServer && root.optBoolean("configured", hasTurn),
+                hasTurnRelay = hasTurn && parsedTtl > 0L,
+                fromServer = effectiveFromServer,
+                ttlSeconds = parsedTtl,
+                failureReason = failureReason,
+                httpStatusCode = httpStatusCode,
             )
         }
 

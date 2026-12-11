@@ -592,11 +592,18 @@ open class AuthRepository(
             val dirRef = db.collection("directory").document(uid)
             val targetUsernameRef = db.collection("usernames").document(valid.normalizedUsername)
 
+            var previousOwnedAvatarPathForCleanup: String? = null
             db.runTransaction { transaction ->
                 // All reads must precede all writes in Firestore transactions
                 val userSnap = transaction.get(userRef)
                 val dirSnap = transaction.get(dirRef)
                 val targetUsernameSnap = transaction.get(targetUsernameRef)
+                if ((clearPhoto || !photoBase64.isNullOrBlank()) && userSnap.exists()) {
+                    previousOwnedAvatarPathForCleanup = extractOwnedAvatarStoragePath(
+                        photoUrl = userSnap.getString("photoUrl"),
+                        uid = uid,
+                    )
+                }
 
                 val previousNormalized = userSnap.getString("normalizedUsername")
                     ?.takeIf { it.isNotBlank() }
@@ -738,6 +745,11 @@ open class AuthRepository(
                 }
             }.await()
 
+            previousOwnedAvatarPathForCleanup?.let { stalePath ->
+                withContext(NonCancellable) {
+                    runCatching { storageRepository.deleteObject(stalePath) }
+                }
+            }
             Result.success(valid.username)
         } catch (e: CancellationException) {
             throw e
@@ -867,6 +879,12 @@ open class AuthRepository(
             ensureProfileDocsReadyForUpdate(uid)
             val userRef = db.collection("users").document(uid)
             val dirRef = db.collection("directory").document(uid)
+            val previousOwnedAvatarPath = if (clearPhoto || !photoBase64.isNullOrBlank()) {
+                val oldUrl = runCatching { userRef.get().await().getString("photoUrl") }.getOrNull()
+                extractOwnedAvatarStoragePath(oldUrl, uid)
+            } else {
+                null
+            }
 
             val userUpdates = mutableMapOf<String, Any>(
                 "displayName" to cleanName,
@@ -899,6 +917,11 @@ open class AuthRepository(
                 dirUpdates["photoUrl"] = ""
             }
             dirRef.update(dirUpdates).await()
+            previousOwnedAvatarPath?.let { stalePath ->
+                withContext(NonCancellable) {
+                    runCatching { storageRepository.deleteObject(stalePath) }
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -990,6 +1013,14 @@ open class AuthRepository(
             ensureProfileDocsReadyForUpdate(uid)
             val userRef = db.collection("users").document(uid)
             val dirRef = db.collection("directory").document(uid)
+            val shouldDeleteOldAvatar = clearAvatar || (uploadedAvatar != null && !uploadedAvatar.isInlineFallback)
+            val previousOwnedAvatarPath = if (shouldDeleteOldAvatar) {
+                val oldPhotoUrl = runCatching { userRef.get().await().getString("photoUrl") }.getOrNull()
+                    ?: runCatching { dirRef.get().await().getString("photoUrl") }.getOrNull()
+                extractOwnedAvatarStoragePath(oldPhotoUrl, uid)
+            } else {
+                null
+            }
 
             val showOnline = presenceStatus.showsOnlineDot
             val userUpdates = mutableMapOf<String, Any>(
@@ -1040,6 +1071,13 @@ open class AuthRepository(
                     async { userRef.update(userUpdates).await() },
                     async { dirRef.update(dirUpdates).await() },
                 ).awaitAll()
+            }
+            if (previousOwnedAvatarPath != null &&
+                (clearAvatar || previousOwnedAvatarPath != uploadedAvatar?.storagePath)
+            ) {
+                withContext(NonCancellable) {
+                    runCatching { storageRepository.deleteObject(previousOwnedAvatarPath) }
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1941,9 +1979,14 @@ open class AuthRepository(
             onProgress("دمج المحادثات المفقودة…", 4, 5)
             var mergedChats = 0
             val chatTitleMap = LinkedHashMap<String, String>()
+            val chatParticipantsMap = LinkedHashMap<String, List<String>>()
             val existingChatIds = runCatching {
-                db.collection("chats").whereArrayContains("participantIds", uid).get().await()
-                    .documents.map { it.id }.toMutableSet()
+                val snaps = db.collection("chats").whereArrayContains("participantIds", uid).get().await()
+                snaps.documents.forEach { doc ->
+                    val pList = (doc.get("participantIds") as? List<*>)?.mapNotNull { it as? String }?.filter { it.isNotBlank() }
+                    if (!pList.isNullOrEmpty()) chatParticipantsMap[doc.id] = pList
+                }
+                snaps.documents.map { it.id }.toMutableSet()
             }.getOrDefault(mutableSetOf())
 
             bundle.chats.forEach { backedChat ->
@@ -1955,6 +1998,8 @@ open class AuthRepository(
                 val remoteSnap = runCatching { chatRef.get().await() }.getOrNull()
                 if (remoteSnap != null && remoteSnap.exists()) {
                     existingChatIds.add(chatId)
+                    val remoteParts = (remoteSnap.get("participantIds") as? List<*>)?.mapNotNull { it as? String }?.filter { it.isNotBlank() }
+                    if (!remoteParts.isNullOrEmpty()) chatParticipantsMap[chatId] = remoteParts
                     return@forEach
                 }
                 val participants = (backedChat.participantIds + uid).filter { it.isNotBlank() }.distinct().take(200)
@@ -1999,6 +2044,7 @@ open class AuthRepository(
                 runCatching {
                     chatRef.set(chatPayload).await()
                     existingChatIds.add(chatId)
+                    chatParticipantsMap[chatId] = participants
                     mergedChats++
                 }
             }
@@ -2067,12 +2113,15 @@ open class AuthRepository(
                             msg.text
                         }
 
+                        val authoritativeParticipants = chatParticipantsMap[chatId]
+                            ?.takeIf { uid in it }
+                            ?: (msg.participantIds + uid).filter { it.isNotBlank() }.distinct().take(200)
                         val msgPayload = mutableMapOf<String, Any?>(
                             "messageId" to msgId.take(128),
                             "chatId" to chatId,
                             "senderId" to uid,
                             "senderName" to msg.senderName.ifBlank { currentProfile?.displayName ?: "مستخدم وصال" }.take(60),
-                            "participantIds" to (msg.participantIds + uid).filter { it.isNotBlank() }.distinct().take(200),
+                            "participantIds" to authoritativeParticipants,
                             "type" to effectiveType,
                             "text" to effectiveText.take(4000),
                             "mediaUrl" to if (!needsMediaFallback) msg.mediaUrl?.take(1000) else null,
@@ -2346,6 +2395,9 @@ open class AuthRepository(
             // Clean username mapping, backups, sessions, bookmarks, notifications then user docs
             runCatching {
                 val userDoc = db.collection("users").document(uid).get().await()
+                extractOwnedAvatarStoragePath(userDoc.getString("photoUrl"), uid)?.let { avatarPath ->
+                    runCatching { storageRepository.deleteObject(avatarPath) }
+                }
                 val normalized = userDoc.getString("normalizedUsername")
                     ?: userDoc.getString("username")?.lowercase()
                 if (!normalized.isNullOrBlank()) {
@@ -2423,6 +2475,34 @@ open class AuthRepository(
             } finally {
                 auth.signOut()
             }
+        }
+    }
+
+    companion object {
+        internal fun extractOwnedAvatarStoragePath(photoUrl: String?, uid: String): String? {
+            val cleanUid = uid.trim()
+            if (cleanUid.isBlank()) return null
+            val raw = photoUrl?.trim()?.takeIf { it.isNotBlank() } ?: return null
+            val withoutQuery = raw.substringBefore('?').substringBefore('#')
+            val markers = listOf(
+                "/storage/v1/object/public/wesal-avatars/",
+                "/storage/v1/object/sign/wesal-avatars/",
+                "/object/public/wesal-avatars/",
+                "/object/sign/wesal-avatars/",
+            )
+            val matchedMarker = markers.firstOrNull { withoutQuery.contains(it) }
+            val extracted = when {
+                matchedMarker != null -> withoutQuery.substringAfter(matchedMarker)
+                withoutQuery.startsWith("avatars/") -> withoutQuery
+                else -> return null
+            }.trimStart('/')
+            if (!extracted.startsWith("avatars/$cleanUid/") ||
+                extracted.contains("..") ||
+                extracted.contains("\\")
+            ) {
+                return null
+            }
+            return extracted
         }
     }
 }

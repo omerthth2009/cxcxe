@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
@@ -22,10 +23,16 @@ object WesalNotificationHelper {
     const val VOICE_PLAYBACK_NOTIFICATION_ID = 4091
     const val ACTION_VOICE_TOGGLE = "com.example.action.VOICE_TOGGLE"
     const val ACTION_VOICE_STOP = "com.example.action.VOICE_STOP"
+    const val ACTION_ACCEPT_CALL = "com.example.action.ACCEPT_CALL"
+    const val ACTION_DECLINE_CALL = "com.example.action.DECLINE_CALL"
 
     const val EXTRA_CHAT_ID = "extra_chat_id"
     const val EXTRA_MESSAGE_ID = "extra_message_id"
     const val EXTRA_CALL_ID = "extra_call_id"
+    const val EXTRA_AUTO_ACCEPT = "extra_auto_accept"
+
+    fun callNotificationId(callId: String): Int =
+        30_000 + (callId.hashCode() and 0x0FFF_FFFF)
 
     @Volatile
     var activeChatId: String? = null
@@ -125,34 +132,78 @@ object WesalNotificationHelper {
         isVideo: Boolean,
         callId: String,
     ) {
-        if (!hasNotificationPermission(context)) return
+        if (callId.isBlank() || !hasNotificationPermission(context)) return
         ensureChannels(context)
-        val intent = Intent(context, MainActivity::class.java).apply {
+        val notifId = callNotificationId(callId)
+        val displayCaller = callerName.ifBlank { "مستخدم وصال" }
+
+        val contentIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_CALL_ID, callId)
+            putExtra(EXTRA_AUTO_ACCEPT, false)
         }
-        val pendingIntent = PendingIntent.getActivity(
+        val contentPending = PendingIntent.getActivity(
             context,
-            callId.hashCode(),
-            intent,
+            notifId,
+            contentIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+
+        val acceptIntent = Intent(context, CallNotificationActionReceiver::class.java).apply {
+            action = ACTION_ACCEPT_CALL
+            putExtra(EXTRA_CALL_ID, callId)
+        }
+        val acceptPending = PendingIntent.getBroadcast(
+            context,
+            notifId + 1,
+            acceptIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val declineIntent = Intent(context, CallNotificationActionReceiver::class.java).apply {
+            action = ACTION_DECLINE_CALL
+            putExtra(EXTRA_CALL_ID, callId)
+        }
+        val declinePending = PendingIntent.getBroadcast(
+            context,
+            notifId + 2,
+            declineIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val callerPerson = Person.Builder()
+            .setName(displayCaller)
+            .setImportant(true)
+            .build()
+
         val subtitle = if (isVideo) "مكالمة فيديو واردة عبر وصال" else "مكالمة صوتية واردة عبر وصال"
-        val notification = NotificationCompat.Builder(context, CHANNEL_CALLS)
+        val builder = NotificationCompat.Builder(context, CHANNEL_CALLS)
             .setSmallIcon(R.drawable.ic_notification_wesal)
-            .setContentTitle(callerName.ifBlank { "مستخدم وصال" })
+            .setContentTitle(displayCaller)
             .setContentText(subtitle)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
             .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
+            .setOnlyAlertOnce(true)
+            .setContentIntent(contentPending)
+            .setStyle(
+                NotificationCompat.CallStyle.forIncomingCall(
+                    callerPerson,
+                    declinePending,
+                    acceptPending,
+                ).setIsVideo(isVideo)
+            )
+            .addPerson(callerPerson)
+
+        val notification = builder.build()
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         ) {
             try {
-                NotificationManagerCompat.from(context).notify(callId.hashCode(), notification)
+                NotificationManagerCompat.from(context).notify(notifId, notification)
             } catch (_: SecurityException) {
                 // Ignored if notification permission was revoked between check and notify
             }
@@ -239,7 +290,9 @@ object WesalNotificationHelper {
     fun cancelCallNotification(context: Context, callId: String) {
         if (callId.isBlank()) return
         runCatching {
-            NotificationManagerCompat.from(context).cancel(callId.hashCode())
+            val mgr = NotificationManagerCompat.from(context)
+            mgr.cancel(callNotificationId(callId))
+            mgr.cancel(callId.hashCode())
         }
     }
 

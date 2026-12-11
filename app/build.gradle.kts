@@ -194,6 +194,7 @@ val validateBackendConfigTask = tasks.register("validateBackendConfig") {
   inputs.file(File(rootDirPath, "backend-config.properties"))
   inputs.file(File(rootDirPath, "supabase/config.toml"))
   inputs.file(File(rootDirPath, "supabase/functions/media-gate/index.ts"))
+  inputs.file(File(rootDirPath, "supabase/functions/turn-ice/index.ts"))
   inputs.file(File(rootDirPath, "gradle.properties"))
   inputs.property("configuredAppId", configuredAppId)
 
@@ -416,8 +417,11 @@ val validateBackendConfigTask = tasks.register("validateBackendConfig") {
       if (!Regex("""project_id\s*=\s*"$expectedSupabaseRef"""").containsMatchIn(tomlText)) {
         errors += "supabase/config.toml project_id does not match '$expectedSupabaseRef'."
       }
-      if (!Regex("""\[functions\.media-gate\][\s\S]*verify_jwt\s*=\s*false""").containsMatchIn(tomlText)) {
+      if (!Regex("""\[functions\.media-gate\][\s\S]*?verify_jwt\s*=\s*false""").containsMatchIn(tomlText)) {
         errors += "supabase/config.toml must configure [functions.media-gate] with verify_jwt = false."
+      }
+      if (!Regex("""\[functions\.turn-ice\][\s\S]*?verify_jwt\s*=\s*false""").containsMatchIn(tomlText)) {
+        errors += "supabase/config.toml must configure [functions.turn-ice] with verify_jwt = false."
       }
     }
 
@@ -428,6 +432,19 @@ val validateBackendConfigTask = tasks.register("validateBackendConfig") {
       val mgText = mediaGateFile.readText()
       if (!mgText.contains(expectedFirebaseProjectId) || !mgText.contains(expectedDatabaseId)) {
         errors += "supabase/functions/media-gate/index.ts must enforce Firebase project '$expectedFirebaseProjectId' and Firestore database '$expectedDatabaseId'."
+      }
+    }
+
+    val turnIceFile = File(rootDirPath, "supabase/functions/turn-ice/index.ts")
+    if (!turnIceFile.exists()) {
+      errors += "Missing supabase/functions/turn-ice/index.ts."
+    } else {
+      val tiText = turnIceFile.readText()
+      if (!tiText.contains(expectedFirebaseProjectId) || !tiText.contains(expectedDatabaseId)) {
+        errors += "supabase/functions/turn-ice/index.ts must enforce Firebase project '$expectedFirebaseProjectId' and Firestore database '$expectedDatabaseId'."
+      }
+      if (!tiText.contains("CORS_HEADERS") || !tiText.contains("OPTIONS")) {
+        errors += "supabase/functions/turn-ice/index.ts must support CORS OPTIONS preflight headers."
       }
     }
 
@@ -522,6 +539,7 @@ dependencies {
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
+  implementation(libs.firebase.appcheck.playintegrity)
   implementation(libs.firebase.appcheck.recaptcha)
   debugImplementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)

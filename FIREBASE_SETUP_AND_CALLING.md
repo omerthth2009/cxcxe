@@ -8,7 +8,7 @@ GitHub is the single source of truth for Wesal's client and backend source confi
 - **Firestore Database ID:** `(default)` (configured in `app/src/main/res/values/firebase_applet_config.xml` and `firebase.json`)
 - **Android Application ID:** `com.wesal.messaging.wesalff549` (Kotlin `namespace` remains `com.example`)
 - **Supabase Project Reference:** `fdljfaohfwlqdcroxpen` (`https://fdljfaohfwlqdcroxpen.supabase.co` in `backend-config.properties` and `supabase/config.toml`)
-- **Supabase Server-Side Edge Function Secrets (`media-gate`):** `FIREBASE_PROJECT_ID=wesal-ff549`, `FIRESTORE_DATABASE_ID=(default)` (kept strictly on Supabase, never committed to GitHub)
+- **Supabase Server-Side Edge Function Secrets (`media-gate` & `turn-ice`):** `FIREBASE_PROJECT_ID=wesal-ff549`, `FIRESTORE_DATABASE_ID=(default)` (plus `METERED_TURN_USERNAME` / `METERED_TURN_CREDENTIAL` for `turn-ice`, kept strictly on Supabase and never committed to GitHub)
 
 **Mandatory Rules for AI Agents & Development Environments:**
 1. Inspect the committed GitHub configuration first (`app/google-services.json`, `app/src/main/res/values/firebase_applet_config.xml`, `firebase.json`, `backend-config.properties`, `supabase/config.toml`) and run `gradle verifyCleanImport`.
@@ -20,14 +20,14 @@ GitHub is the single source of truth for Wesal's client and backend source confi
 7. Never commit Service Role Keys, Supabase Secret Keys, Firebase Admin credentials, private signing keys (`.jks`/`.keystore`), or debug App Check tokens. (For local debug builds from a fresh GitHub clone, decode `debug.keystore` from tracked `debug.keystore.base64` via `base64 -d debug.keystore.base64 > debug.keystore` — see `CLEAN_IMPORT_VERIFICATION.md`.)
 
 ## 1. Provisioned Runtime Backend
-This project (`wesal-ff549`) connects to Firebase Authentication (Google Sign-In via Jetpack Credential Manager), Cloud Firestore using database ID `(default)` (configured in `app/src/main/res/values/firebase_applet_config.xml`), Firebase AI Logic + App Check, Firebase Cloud Messaging (`WesalMessagingService`), and Supabase Storage (`wesal-voice`, `wesal-chat-media`, `wesal-statuses`, `wesal-avatars`) gated by the `media-gate` Edge Function.
+This project (`wesal-ff549`) connects to Firebase Authentication (Google Sign-In via Jetpack Credential Manager), Cloud Firestore using database ID `(default)` (configured in `app/src/main/res/values/firebase_applet_config.xml`), Firebase AI Logic + App Check, Firebase Cloud Messaging (`WesalMessagingService`), and Supabase (`fdljfaohfwlqdcroxpen`) for Storage (`wesal-voice`, `wesal-chat-media`, `wesal-statuses`, `wesal-avatars` via `media-gate`) and 1-to-1 WebRTC TURN issuance (`turn-ice`).
 
 > **Environment & Storage Notes:**
-> - Authoritative tracked client backend configuration lives strictly in `app/google-services.json`, `app/src/main/res/values/firebase_applet_config.xml`, and `backend-config.properties` (Gradle `validateBackendConfig` rejects conflicting overrides). Server-only secrets such as `SUPABASE_SERVICE_ROLE_KEY` must remain exclusively in Supabase Edge Function secrets.
+> - Authoritative tracked client backend configuration lives strictly in `app/google-services.json`, `app/src/main/res/values/firebase_applet_config.xml`, and `backend-config.properties` (Gradle `validateBackendConfig` rejects conflicting overrides). Server-only secrets such as `SUPABASE_SERVICE_ROLE_KEY` and Metered TURN credentials remain exclusively in Supabase Edge Function secrets.
 > - Voice messages up to 120 seconds record to `.m4a` and upload to Supabase Storage (`wesal-voice` at `voice_messages/{conversationId}/{messageId}.m4a` via `media-gate` signed URLs) through durable WorkManager retries (`MessageOutboxWorker`), storing metadata and `storagePath`/`mediaUrl` in Firestore.
-> - Text Status stories (`TEXT`) operate end-to-end via Firestore (`statuses/{statusId}`) with backend-enforced `audienceUids` privacy (`CONTACTS` default, `CUSTOM`, `EXCLUDE`, `EVERYONE`); photo/video story creation and voice/video calling UI workflows are temporarily disabled while keeping their architecture intact for a future phase.
+> - 1-to-1 voice calling (`ActiveCallScreen`) exchanges SDP/ICE signaling in Firestore (`/calls/{callId}`) and fetches TURN/STUN credentials from `turn-ice`; text, image, and video stories operate via Firestore + `wesal-statuses`.
 > - FCM push notifications suppress foreground banners when the user is already viewing the target conversation (`WesalNotificationHelper.activeChatId`).
-> - Production `/storage.rules`, `/functions/index.js`, `/firestore.indexes.json`, `/supabase/migrations/20260101000000_storage_setup.sql`, and `/supabase/functions/media-gate/index.ts` are included at the repository root for CLI deployment.
+> - Production `/storage.rules`, `/functions/index.js`, `/firestore.indexes.json`, `/supabase/migrations/20260101000000_storage_setup.sql`, `/supabase/functions/media-gate/index.ts`, and `/supabase/functions/turn-ice/index.ts` are included at the repository root for deployment.
 
 ## 2. Firestore Data Model
 - `/users/{userId}` (`PrivateUser`): Private account metadata, email, `photoBase64`, pinned/archived/muted chat lists, `blockedUserIds`, `customFolders`, privacy settings (`lastSeenPrivacy`, `profilePhotoPrivacy`, `storyPrivacyDefault`, `readReceiptsEnabled`), `fcmToken`, and `wallpaperPreset`.
@@ -41,8 +41,8 @@ This project (`wesal-ff549`) connects to Firebase Authentication (Google Sign-In
 - `/directory/{userId}` (`DirectoryUser`): Public searchable non-PII directory with privacy-filtered `showOnlineStatus`, `showPhoto`, and `photoBase64`.
 - `/chats/{chatId}` (`Chat`) & `/chats/{chatId}/messages/{messageId}` (`Message`): Direct 1:1, Group, and Channel conversations with delivery/read ticks (`deliveredTo`, `readBy`), unread counters, pinning, typing indicators, polls, reactions, replies, editing, and soft deletion.
 - `/invites/{inviteCode}` (`ChatInvite`): Direct invite-code lookup (get-only, list disabled).
-- `/statuses/{statusId}` (`StatusItem`): Text (active) and Photo/Video (temporarily paused creation) stories with privacy modes (`CONTACTS`, `EVERYONE`, `EXCLUDE`, `CUSTOM`), `audienceUids`, viewer lists, reactions, archival, and 24-hour `expiresAt`.
-- `/calls/{callId}` (`CallRecord`) & `/calls/{callId}/iceCandidates/{candidateId}`: WebRTC SDP Offer/Answer and ICE signaling architecture (currently paused in UI).
+- `/statuses/{statusId}` (`StatusItem`): Text, image, and video stories with privacy modes (`CONTACTS`, `EVERYONE`, `EXCLUDE`, `CUSTOM`), `audienceUids`, viewer lists, reactions, archival, and 24-hour `expiresAt`.
+- `/calls/{callId}` (`CallRecord`) & `/calls/{callId}/iceCandidates/{candidateId}`: WebRTC SDP Offer/Answer and ICE signaling for active 1-to-1 voice calls.
 - `/reports/{reportId}` (`UserReport`): Authenticated abuse/safety reports.
 
 ## 3. Deploying Rules, Indexes, Storage & Functions via Firebase CLI

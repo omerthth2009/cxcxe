@@ -1,6 +1,5 @@
 package com.example.data.ai
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -22,6 +21,8 @@ private val appCheckLock = Any()
 @Volatile
 private var appCheckConfigured = false
 
+internal fun isAppCheckConfigured(): Boolean = appCheckConfigured
+
 @androidx.annotation.VisibleForTesting
 internal fun resetAppCheckForTest() {
     synchronized(appCheckLock) {
@@ -29,7 +30,6 @@ internal fun resetAppCheckForTest() {
     }
 }
 
-@SuppressLint("ApplySharedPref")
 fun configureAppCheck(context: Context, intent: Intent?) {
     if (appCheckConfigured && intent?.hasExtra(DEBUG_TOKEN_EXTRA) != true) return
     synchronized(appCheckLock) {
@@ -74,30 +74,35 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     Log.d(TAG, "DebugAppCheckProviderFactory installed.")
                 }
             } else {
-                val resId = appContext.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", appContext.packageName)
-                if (resId != 0) {
-                    val siteKey = appContext.getString(resId)
-                    if (siteKey.isNotBlank()) {
-                        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                            RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-                        )
-                        appCheckConfigured = true
-                        Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
+                if (installReleaseAppCheckProvider(appContext)) {
+                    appCheckConfigured = true
+                    Log.d(TAG, "PlayIntegrityAppCheckProviderFactory installed.")
+                } else {
+                    val resId = appContext.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", appContext.packageName)
+                    if (resId != 0) {
+                        val siteKey = appContext.getString(resId)
+                        if (siteKey.isNotBlank()) {
+                            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                                RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+                            )
+                            appCheckConfigured = true
+                            Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
+                        } else {
+                            Log.e(TAG, "Release App Check provider could not be installed and recaptcha_site_key is blank.")
+                            WesalCrashlytics.logWarning(
+                                domain = ErrorDomain.SYSTEM,
+                                stage = "app_check_init",
+                                message = "Release App Check provider unavailable in release build",
+                            )
+                        }
                     } else {
-                        Log.e(TAG, "recaptcha_site_key resource string is blank.")
+                        Log.e(TAG, "Release App Check provider could not be installed.")
                         WesalCrashlytics.logWarning(
                             domain = ErrorDomain.SYSTEM,
                             stage = "app_check_init",
-                            message = "recaptcha_site_key resource string is blank in release build",
+                            message = "Release App Check provider unavailable in release build",
                         )
                     }
-                } else {
-                    Log.e(TAG, "recaptcha_site_key string resource not found in package.")
-                    WesalCrashlytics.logWarning(
-                        domain = ErrorDomain.SYSTEM,
-                        stage = "app_check_init",
-                        message = "recaptcha_site_key string resource not found in package",
-                    )
                 }
             }
         } catch (e: Exception) {

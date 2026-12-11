@@ -634,11 +634,28 @@ test("Calls WebRTC signaling: SDP offer/answer & participant-scoped ICE candidat
     })
   );
 
-  await assertSucceeds(
+  // Direct RINGING -> ACTIVE bypass is blocked for 1:1 calls
+  await assertFails(
     bobDb.collection("calls").doc(callId).update({
       status: "ACTIVE",
       answerSdp: "v=0\no=- 67890 2 IN IP4 127.0.0.1\n",
       updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  // Callee transitions RINGING -> CONNECTING with answerSdp, then CONNECTING -> ACTIVE
+  await assertSucceeds(
+    bobDb.collection("calls").doc(callId).update({
+      status: "CONNECTING",
+      answerSdp: "v=0\no=- 67890 2 IN IP4 127.0.0.1\n",
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("calls").doc(callId).update({
+      status: "ACTIVE",
+      updatedAt: new Date(Date.now() - 600),
     })
   );
 
@@ -666,6 +683,99 @@ test("Calls WebRTC signaling: SDP offer/answer & participant-scoped ICE candidat
     charlieDb.collection("calls").doc(callId).collection("iceCandidates")
       .where("participantIds", "array-contains", BOB_UID)
       .get()
+  );
+});
+
+test("Calls state machine: INITIATING->RINGING->ACCEPTED->CONNECTING->ACTIVE->ENDED and post-terminal immutability", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+  const callId = "call_fsm_1";
+
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).set({
+      callerId: ALICE_UID,
+      callerName: "أحمد",
+      calleeId: BOB_UID,
+      calleeName: "سارة",
+      participantIds: [ALICE_UID, BOB_UID],
+      callType: "AUDIO",
+      status: "INITIATING",
+      durationSeconds: 0,
+      callerVideoEnabled: false,
+      calleeVideoEnabled: false,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).update({
+      status: "RINGING",
+      updatedAt: new Date(Date.now() - 4000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc(callId).update({
+      status: "ACCEPTED",
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc(callId).update({
+      status: "CONNECTING",
+      answerSdp: "v=0\r\n",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).update({
+      status: "ACTIVE",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).update({
+      status: "ENDED",
+      durationSeconds: 18,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Post-terminal mutations are strictly denied
+  await assertFails(
+    bobDb.collection("calls").doc(callId).update({
+      status: "ACTIVE",
+      updatedAt: new Date(),
+    })
+  );
+
+  const rejectedCallId = "call_fsm_rejected";
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(rejectedCallId).set({
+      callerId: ALICE_UID,
+      callerName: "أحمد",
+      calleeId: BOB_UID,
+      calleeName: "سارة",
+      participantIds: [ALICE_UID, BOB_UID],
+      callType: "AUDIO",
+      status: "RINGING",
+      durationSeconds: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc(rejectedCallId).update({
+      status: "REJECTED",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("calls").doc(rejectedCallId).update({
+      status: "RINGING",
+      updatedAt: new Date(),
+    })
   );
 });
 
@@ -1597,6 +1707,7 @@ test("Storage-backed Status stories enforce audienceUids and EVERYONE privacy", 
     bobDb.collection("statuses")
       .where("active", "==", true)
       .where("audienceUids", "array-contains", BOB_UID)
+      .where("expiresAt", ">", new Date())
       .get()
   );
   assert.equal(bobList.size, 1);
@@ -1650,6 +1761,7 @@ test("Storage-backed Status stories enforce audienceUids and EVERYONE privacy", 
     bobDb.collection("statuses")
       .where("active", "==", true)
       .where("audienceUids", "array-contains", BOB_UID)
+      .where("expiresAt", ">", new Date())
       .get()
   );
   assert.equal(bobPublicList.size, 2);
@@ -3004,3 +3116,471 @@ test("Google Sign-In ensureUserProfileSynced initial get, create, update, and se
     })
   );
 });
+
+test("Priority 1 & 6: Private group/channel join requires valid atomic inviteRedemptions + unrevoked unexpired invite, blocking chatId guessing and cross-user tampering", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+  const future = new Date(Date.now() + 3600_000);
+
+  // 1. Non-admin cannot forge an invite for nonexistent or unowned chat
+  await assertFails(
+    bobDb.collection("invites").doc("FORGED_INV").set({
+      chatId: "ghost_chat",
+      chatTitle: "شبح",
+      chatType: "GROUP",
+      createdBy: BOB_UID,
+      createdAt: past,
+    })
+  );
+
+  // 2. Alice atomically creates private group + invite code INV_PRIV_1
+  const createBatch = aliceDb.batch();
+  createBatch.set(aliceDb.collection("chats").doc("grp_priv_1"), {
+    type: "GROUP",
+    title: "مجموعة خاصة",
+    participantIds: [ALICE_UID],
+    participantNames: { [ALICE_UID]: "أحمد" },
+    adminIds: [ALICE_UID],
+    inviteCode: "INV_PRIV_1",
+    lastMessageText: "أنشئت المجموعة",
+    lastMessageType: "SYSTEM",
+    lastMessageSenderId: ALICE_UID,
+    lastMessageAt: past,
+    unreadCounts: { [ALICE_UID]: 0 },
+    createdAt: past,
+    updatedAt: past,
+  });
+  createBatch.set(aliceDb.collection("invites").doc("INV_PRIV_1"), {
+    chatId: "grp_priv_1",
+    chatTitle: "مجموعة خاصة",
+    chatType: "GROUP",
+    createdBy: ALICE_UID,
+    createdAt: past,
+    expiresAt: future,
+    maxUses: 2,
+    revoked: false,
+  });
+  await assertSucceeds(createBatch.commit());
+
+  // 3. Outsider Bob CANNOT self-join private group by guessing chatId without inviteRedemptions
+  await assertFails(
+    bobDb.collection("chats").doc("grp_priv_1").update({
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "سارة" },
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+
+  // 4. Outsider Bob CANNOT join with wrong inviteCode in inviteRedemptions
+  const badCodeBatch = bobDb.batch();
+  badCodeBatch.set(bobDb.collection("chats").doc("grp_priv_1").collection("inviteRedemptions").doc(BOB_UID), {
+    uid: BOB_UID,
+    inviteCode: "WRONG_CODE",
+    redeemedAt: new Date(Date.now() - 2500),
+  });
+  badCodeBatch.update(bobDb.collection("chats").doc("grp_priv_1"), {
+    participantIds: [ALICE_UID, BOB_UID],
+    participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "سارة" },
+    unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+    updatedAt: new Date(Date.now() - 2500),
+  });
+  await assertFails(badCodeBatch.commit());
+
+  // 5. Joining batch CANNOT alter existing members' participantNames or unreadCounts
+  const tamperBatch = bobDb.batch();
+  tamperBatch.set(bobDb.collection("chats").doc("grp_priv_1").collection("inviteRedemptions").doc(BOB_UID), {
+    uid: BOB_UID,
+    inviteCode: "INV_PRIV_1",
+    redeemedAt: new Date(Date.now() - 2000),
+  });
+  tamperBatch.update(bobDb.collection("chats").doc("grp_priv_1"), {
+    participantIds: [ALICE_UID, BOB_UID],
+    participantNames: { [ALICE_UID]: "مخترق", [BOB_UID]: "سارة" },
+    unreadCounts: { [ALICE_UID]: 99, [BOB_UID]: 0 },
+    updatedAt: new Date(Date.now() - 2000),
+  });
+  await assertFails(tamperBatch.commit());
+
+  // 6. Valid atomic invite redemption succeeds for Bob (participantCount 1 -> 2, maxUses=2)
+  const validBatch = bobDb.batch();
+  validBatch.set(bobDb.collection("chats").doc("grp_priv_1").collection("inviteRedemptions").doc(BOB_UID), {
+    uid: BOB_UID,
+    inviteCode: "INV_PRIV_1",
+    redeemedAt: new Date(Date.now() - 1500),
+  });
+  validBatch.update(bobDb.collection("chats").doc("grp_priv_1"), {
+    participantIds: [ALICE_UID, BOB_UID],
+    participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "سارة" },
+    unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+    updatedAt: new Date(Date.now() - 1500),
+  });
+  await assertSucceeds(validBatch.commit());
+
+  // 7. Third user Charlie is blocked because maxUses=2 is exhausted (participantIds.size() == 2)
+  const maxUseBatch = charlieDb.batch();
+  maxUseBatch.set(charlieDb.collection("chats").doc("grp_priv_1").collection("inviteRedemptions").doc(CHARLIE_UID), {
+    uid: CHARLIE_UID,
+    inviteCode: "INV_PRIV_1",
+    redeemedAt: new Date(Date.now() - 1000),
+  });
+  maxUseBatch.update(charlieDb.collection("chats").doc("grp_priv_1"), {
+    participantIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "سارة", [CHARLIE_UID]: "تشارلي" },
+    unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0, [CHARLIE_UID]: 0 },
+    updatedAt: new Date(Date.now() - 1000),
+  });
+  await assertFails(maxUseBatch.commit());
+
+  // 8. Admin Alice revokes INV_PRIV_1; non-admin Bob cannot unrevoke it
+  await assertFails(bobDb.collection("invites").doc("INV_PRIV_1").update({ revoked: false }));
+  await assertSucceeds(aliceDb.collection("invites").doc("INV_PRIV_1").update({ revoked: true }));
+
+  // 9. Private channel cannot be subscribed directly without invite
+  const chanBatch = aliceDb.batch();
+  chanBatch.set(aliceDb.collection("chats").doc("chan_priv_1"), {
+    type: "CHANNEL",
+    title: "قناة خاصة",
+    publicChannel: false,
+    participantIds: [ALICE_UID],
+    participantNames: { [ALICE_UID]: "أحمد" },
+    adminIds: [ALICE_UID],
+    inviteCode: "INV_CHAN_PRIV",
+    subscriberCount: 1,
+    lastMessageText: "أهلاً",
+    lastMessageType: "SYSTEM",
+    lastMessageSenderId: ALICE_UID,
+    lastMessageAt: past,
+    unreadCounts: { [ALICE_UID]: 0 },
+    createdAt: past,
+    updatedAt: past,
+  });
+  chanBatch.set(aliceDb.collection("invites").doc("INV_CHAN_PRIV"), {
+    chatId: "chan_priv_1",
+    chatTitle: "قناة خاصة",
+    chatType: "CHANNEL",
+    createdBy: ALICE_UID,
+    createdAt: past,
+    revoked: false,
+  });
+  await assertSucceeds(chanBatch.commit());
+
+  await assertFails(
+    charlieDb.collection("chats").doc("chan_priv_1").update({
+      participantIds: [ALICE_UID, CHARLIE_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [CHARLIE_UID]: "تشارلي" },
+      unreadCounts: { [ALICE_UID]: 0, [CHARLIE_UID]: 0 },
+      subscriberCount: 2,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Charlie cannot use an expired invite
+  await assertSucceeds(
+    aliceDb.collection("invites").doc("INV_CHAN_PRIV").update({
+      expiresAt: new Date(Date.now() - 100),
+    })
+  );
+  const expiredBatch = charlieDb.batch();
+  expiredBatch.set(charlieDb.collection("chats").doc("chan_priv_1").collection("inviteRedemptions").doc(CHARLIE_UID), {
+    uid: CHARLIE_UID,
+    inviteCode: "INV_CHAN_PRIV",
+    redeemedAt: new Date(),
+  });
+  expiredBatch.update(charlieDb.collection("chats").doc("chan_priv_1"), {
+    participantIds: [ALICE_UID, CHARLIE_UID],
+    participantNames: { [ALICE_UID]: "أحمد", [CHARLIE_UID]: "تشارلي" },
+    unreadCounts: { [ALICE_UID]: 0, [CHARLIE_UID]: 0 },
+    subscriberCount: 2,
+    updatedAt: new Date(),
+  });
+  await assertFails(expiredBatch.commit());
+});
+
+test("Priority 4: Call rules enforce 1:1 participant invariants, per-role SDP/video fields, 120s timeout, and group activeParticipantIds ownership", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+
+  // 1. 1:1 call with calleeId == callerId or calleeId outside participantIds is rejected
+  await assertFails(
+    aliceDb.collection("calls").doc("bad_call_self").set({
+      callerId: ALICE_UID,
+      callerName: "أحمد",
+      calleeId: ALICE_UID,
+      calleeName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      callType: "AUDIO",
+      status: "RINGING",
+      durationSeconds: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("calls").doc("bad_call_outside").set({
+      callerId: ALICE_UID,
+      callerName: "أحمد",
+      calleeId: CHARLIE_UID,
+      calleeName: "تشارلي",
+      participantIds: [ALICE_UID, BOB_UID],
+      callType: "AUDIO",
+      status: "RINGING",
+      durationSeconds: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // 2. Valid 1:1 call created by Alice
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("direct_call_sec").set({
+      callerId: ALICE_UID,
+      callerName: "أحمد",
+      calleeId: BOB_UID,
+      calleeName: "سارة",
+      participantIds: [ALICE_UID, BOB_UID],
+      callType: "VIDEO",
+      status: "RINGING",
+      durationSeconds: 0,
+      callerVideoEnabled: true,
+      calleeVideoEnabled: false,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Caller cannot self-accept or write answerSdp/calleeVideoEnabled
+  await assertFails(
+    aliceDb.collection("calls").doc("direct_call_sec").update({
+      status: "ACCEPTED",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("calls").doc("direct_call_sec").update({
+      answerSdp: "forged",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("calls").doc("direct_call_sec").update({
+      calleeVideoEnabled: true,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Callee cannot overwrite offerSdp or callerVideoEnabled
+  await assertFails(
+    bobDb.collection("calls").doc("direct_call_sec").update({
+      offerSdp: "forged_offer",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("calls").doc("direct_call_sec").update({
+      callerVideoEnabled: false,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // 3. Stale 1:1 call (>120s old) cannot be accepted/connected
+  const oldTime = new Date(Date.now() - 150_000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("calls").doc("stale_call_sec").set({
+      callerId: ALICE_UID,
+      callerName: "أحمد",
+      calleeId: BOB_UID,
+      calleeName: "سارة",
+      participantIds: [ALICE_UID, BOB_UID],
+      callType: "AUDIO",
+      status: "RINGING",
+      durationSeconds: 0,
+      createdAt: oldTime,
+      updatedAt: oldTime,
+    });
+  });
+  await assertFails(
+    bobDb.collection("calls").doc("stale_call_sec").update({
+      status: "ACCEPTED",
+      updatedAt: new Date(),
+    })
+  );
+
+  // 4. Group call: non-caller cannot remove another user from activeParticipantIds
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("grp_call_sec").set({
+      callerId: ALICE_UID,
+      callerName: "أحمد",
+      calleeId: BOB_UID,
+      calleeName: "سارة",
+      participantIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      activeParticipantIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      groupCall: true,
+      callType: "AUDIO",
+      status: "RINGING",
+      durationSeconds: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertFails(
+    bobDb.collection("calls").doc("grp_call_sec").update({
+      activeParticipantIds: [ALICE_UID, BOB_UID],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    charlieDb.collection("calls").doc("grp_call_sec").update({
+      activeParticipantIds: [ALICE_UID, BOB_UID],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Priority 5 & 7: Messages enforce parent participantIds parity and own-UID field updates; expired statuses are unreadable and unqueriable", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_ab_msg").set({
+      type: "DIRECT",
+      title: "",
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "سارة" },
+      adminIds: [ALICE_UID, BOB_UID],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Message create with forged extra participantId Charlie fails
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_ab_msg").collection("messages").doc("m_forged_pids").set({
+      messageId: "m_forged_pids",
+      chatId: "chat_ab_msg",
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      type: "TEXT",
+      text: "تجربة",
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Valid poll + ephemeral message
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_ab_msg").collection("messages").doc("m_poll_sec").set({
+      messageId: "m_poll_sec",
+      chatId: "chat_ab_msg",
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      participantIds: [ALICE_UID, BOB_UID],
+      type: "POLL",
+      text: "سؤال",
+      pollQuestion: "موعد؟",
+      pollOptions: ["صباحاً", "مساءً"],
+      pollVotes: { [ALICE_UID]: "صباحاً" },
+      reactions: { [ALICE_UID]: "👍" },
+      deliveredTo: [ALICE_UID],
+      readBy: [ALICE_UID],
+      deleted: false,
+      createdAt: past,
+    })
+  );
+
+  // Bob CANNOT remove Alice's readBy/deliveredTo or forge Alice's pollVotes/reactions
+  await assertFails(
+    bobDb.collection("chats").doc("chat_ab_msg").collection("messages").doc("m_poll_sec").update({
+      readBy: [BOB_UID],
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("chat_ab_msg").collection("messages").doc("m_poll_sec").update({
+      deliveredTo: [BOB_UID],
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("chat_ab_msg").collection("messages").doc("m_poll_sec").update({
+      pollVotes: { [ALICE_UID]: "مساءً", [BOB_UID]: "مساءً" },
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("chat_ab_msg").collection("messages").doc("m_poll_sec").update({
+      reactions: { [BOB_UID]: "❤️" },
+    })
+  );
+
+  // Bob CAN append himself to readBy/deliveredTo and mutate only his own pollVotes/reactions key
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_ab_msg").collection("messages").doc("m_poll_sec").update({
+      readBy: [ALICE_UID, BOB_UID],
+      deliveredTo: [ALICE_UID, BOB_UID],
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_ab_msg").collection("messages").doc("m_poll_sec").update({
+      pollVotes: { [ALICE_UID]: "صباحاً", [BOB_UID]: "مساءً" },
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_ab_msg").collection("messages").doc("m_poll_sec").update({
+      reactions: { [ALICE_UID]: "👍", [BOB_UID]: "❤️" },
+    })
+  );
+
+  // Expired status: Bob cannot get, list, or react/mark viewed
+  const olderCreated = new Date(Date.now() - 90_000);
+  const expiredAt = new Date(Date.now() - 5_000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("statuses").doc("story_expired_1").set({
+      authorId: ALICE_UID,
+      authorName: "أحمد",
+      authorColorIndex: 2,
+      type: "TEXT",
+      caption: "منتهية",
+      privacyMode: "CONTACTS",
+      audienceUids: [ALICE_UID, BOB_UID],
+      reactions: {},
+      viewerIds: [ALICE_UID],
+      active: true,
+      archived: false,
+      createdAt: olderCreated,
+      expiresAt: expiredAt,
+    });
+  });
+
+  await assertFails(bobDb.collection("statuses").doc("story_expired_1").get());
+  await assertFails(
+    bobDb.collection("statuses")
+      .where("active", "==", true)
+      .where("audienceUids", "array-contains", BOB_UID)
+      .get()
+  );
+  const unexpiredOnly = await assertSucceeds(
+    bobDb.collection("statuses")
+      .where("active", "==", true)
+      .where("audienceUids", "array-contains", BOB_UID)
+      .where("expiresAt", ">", new Date())
+      .get()
+  );
+  assert.equal(unexpiredOnly.size, 0);
+  await assertFails(
+    bobDb.collection("statuses").doc("story_expired_1").update({
+      viewerIds: [ALICE_UID, BOB_UID],
+    })
+  );
+});
+

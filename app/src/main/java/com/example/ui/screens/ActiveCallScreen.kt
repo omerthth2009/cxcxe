@@ -32,9 +32,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -45,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -63,9 +68,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.CallStatus
+import com.example.data.model.CallType
 import com.example.data.model.UiState
 import com.example.data.webrtc.AudioRoute
 import com.example.data.webrtc.CallNetworkStats
@@ -79,41 +86,54 @@ import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WesalDimens
 import com.example.ui.viewmodel.ActiveCallViewModel
 import kotlinx.coroutines.delay
+import org.webrtc.EglBase
+import org.webrtc.RendererCommon
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoTrack
 
 @Composable
 fun ActiveCallScreen(
     viewModel: ActiveCallViewModel,
     autoAccept: Boolean = false,
-    @Suppress("UNUSED_PARAMETER") isInPipMode: Boolean = false,
+    isInPipMode: Boolean = false,
     onSetVideoCallPipEligible: (Boolean) -> Unit = {},
-    @Suppress("UNUSED_PARAMETER") onRequestEnterPip: () -> Unit = {},
+    onRequestEnterPip: () -> Unit = {},
     onCallFinished: () -> Unit,
 ) {
     val context = LocalContext.current
     val glass = LocalWesalColors.current
 
     val callState by viewModel.callState.collectAsStateWithLifecycle()
+    val directoryMap by viewModel.directoryMap.collectAsStateWithLifecycle()
     val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
     val connectionFailed by viewModel.connectionFailed.collectAsStateWithLifecycle()
+    val iceRelayNotice by viewModel.iceRelayNotice.collectAsStateWithLifecycle()
     val audioRoute by viewModel.audioRoute.collectAsStateWithLifecycle()
     val bluetoothAvailable by viewModel.bluetoothAvailable.collectAsStateWithLifecycle()
     val isMuted by viewModel.isMicMuted.collectAsStateWithLifecycle()
+    val isLocalVideoEnabled by viewModel.isLocalVideoEnabled.collectAsStateWithLifecycle()
+    val localVideoTrack by viewModel.localVideoTrack.collectAsStateWithLifecycle()
+    val remoteVideoTrack by viewModel.remoteVideoTrack.collectAsStateWithLifecycle()
     val networkStats by viewModel.networkStats.collectAsStateWithLifecycle()
 
     val call = (callState as? UiState.Success)?.data
     val status = call?.resolvedStatus() ?: CallStatus.RINGING
+    val isVideoCall = call?.resolvedCallType() == CallType.VIDEO
     val isCaller = call?.callerId == viewModel.currentUserId
-    val peerName = if (isCaller) {
-        call.calleeName.ifBlank { "مستخدم وصال" }
-    } else {
-        call?.callerName?.ifBlank { "مستخدم وصال" } ?: "مكالمة صوتية"
+    val peerId = if (isCaller) call?.calleeId.orEmpty() else call?.callerId.orEmpty()
+    val peerDirectory = directoryMap[peerId]
+    val peerName = when {
+        call?.groupCall == true -> call.chatTitle.ifBlank { call.calleeName.ifBlank { "مكالمة جماعية" } }
+        !peerDirectory?.displayName.isNullOrBlank() -> peerDirectory?.displayName.orEmpty()
+        isCaller -> call?.calleeName.orEmpty().ifBlank { "مستخدم وصال" }
+        else -> call?.callerName.orEmpty().ifBlank { if (isVideoCall) "مكالمة فيديو" else "مكالمة صوتية" }
     }
 
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
     var showAudioRouteMenu by remember { mutableStateOf(false) }
     var didTriggerAutoAccept by remember { mutableStateOf(false) }
     var didFinishCall by remember { mutableStateOf(false) }
-    var requestedCallerMic by remember { mutableStateOf(false) }
+    var requestedCallerPermissions by remember { mutableStateOf(false) }
     var micPermissionDenied by remember { mutableStateOf(false) }
 
     val finishCallOnce: () -> Unit = {
@@ -123,79 +143,104 @@ fun ActiveCallScreen(
         }
     }
 
-    var hasAudioPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED
-        )
-    }
+    fun checkMicGranted(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
 
-    val audioPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-        onResult = { granted ->
-            hasAudioPermission = granted ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    fun checkCameraGranted(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+
+    var hasAudioPermission by remember { mutableStateOf(checkMicGranted()) }
+    var hasCameraPermission by remember { mutableStateOf(checkCameraGranted()) }
+
+    val permissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+        onResult = { result ->
+            hasAudioPermission = result[Manifest.permission.RECORD_AUDIO] == true || checkMicGranted()
+            hasCameraPermission = result[Manifest.permission.CAMERA] == true || checkCameraGranted()
             micPermissionDenied = !hasAudioPermission
             viewModel.refreshBluetooth()
             if (hasAudioPermission && call != null) {
+                val enableVideo = isVideoCall && hasCameraPermission
                 if (isCaller) {
-                    viewModel.ensureMediaEngineReady(false)
+                    viewModel.ensureMediaEngineReady(enableVideo)
                 } else {
                     didTriggerAutoAccept = true
-                    viewModel.acceptCall(withVideo = false)
+                    viewModel.acceptCall(withVideo = enableVideo)
                 }
             }
         }
     )
 
-    LaunchedEffect(Unit) {
-        onSetVideoCallPipEligible(false)
+    val isTerminal = status.isTerminal()
+    val wasAnswered = status == CallStatus.ACTIVE ||
+        status == CallStatus.ACCEPTED ||
+        status == CallStatus.CONNECTING ||
+        elapsedSeconds > 0L
+
+    LaunchedEffect(isVideoCall, status, isTerminal) {
+        onSetVideoCallPipEligible(isVideoCall && status == CallStatus.ACTIVE && !isTerminal)
     }
 
-    LaunchedEffect(call?.id, isCaller, autoAccept, hasAudioPermission, status) {
-        if (call == null) return@LaunchedEffect
-        if (status == CallStatus.ENDED || status == CallStatus.DECLINED || status == CallStatus.MISSED) {
-            return@LaunchedEffect
-        }
-        val grantedNow = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        hasAudioPermission = grantedNow
-        if (!grantedNow) {
-            if (isCaller && !requestedCallerMic) {
-                requestedCallerMic = true
-                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    LaunchedEffect(call?.id, isCaller, isVideoCall, autoAccept, hasAudioPermission, status) {
+        if (call == null || isTerminal) return@LaunchedEffect
+        val micNow = checkMicGranted()
+        val camNow = checkCameraGranted()
+        hasAudioPermission = micNow
+        hasCameraPermission = camNow
+
+        val needsCamera = isVideoCall && !camNow
+        if (!micNow || (isCaller && isVideoCall && !requestedCallerPermissions && needsCamera)) {
+            if (isCaller && !requestedCallerPermissions) {
+                requestedCallerPermissions = true
+                val perms = if (isVideoCall) {
+                    arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                } else {
+                    arrayOf(Manifest.permission.RECORD_AUDIO)
+                }
+                permissionsLauncher.launch(perms)
+                return@LaunchedEffect
+            } else if (!micNow) {
+                return@LaunchedEffect
             }
-            return@LaunchedEffect
         }
 
+        val enableVideo = isVideoCall && camNow
         if (isCaller) {
-            viewModel.ensureMediaEngineReady(false)
+            viewModel.ensureMediaEngineReady(enableVideo)
         } else if (autoAccept && !didTriggerAutoAccept) {
             didTriggerAutoAccept = true
-            viewModel.acceptCall(withVideo = false)
+            viewModel.acceptCall(withVideo = enableVideo)
         }
     }
 
     LaunchedEffect(status, connectionState) {
-        if (status == CallStatus.ACTIVE && connectionState == WebRtcConnectionState.CONNECTED) {
+        if ((status == CallStatus.ACTIVE || status == CallStatus.CONNECTING) &&
+            connectionState == WebRtcConnectionState.CONNECTED
+        ) {
             while (true) {
                 delay(1000L)
                 elapsedSeconds++
                 viewModel.updateElapsedSeconds(elapsedSeconds)
             }
-        } else if (status == CallStatus.ENDED || status == CallStatus.DECLINED || status == CallStatus.MISSED) {
+        } else if (status.isTerminal()) {
             delay(1000L)
             finishCallOnce()
         }
     }
 
     BackHandler {
-        viewModel.endCall(
-            durationSeconds = elapsedSeconds,
-            wasAnswered = status == CallStatus.ACTIVE,
-            isCaller = isCaller,
-        )
-        finishCallOnce()
+        if (isVideoCall && status == CallStatus.ACTIVE && !isTerminal) {
+            onRequestEnterPip()
+        } else {
+            viewModel.endCall(
+                durationSeconds = elapsedSeconds,
+                wasAnswered = wasAnswered,
+                isCaller = isCaller,
+            )
+            finishCallOnce()
+        }
     }
 
     val pulseTransition = rememberInfiniteTransition(label = "voiceCallRingPulse")
@@ -220,26 +265,40 @@ fun ActiveCallScreen(
 
     val statusText = when {
         callState is UiState.Error -> "تعذر تحميل المكالمة"
-        connectionFailed -> "تعذر الاتصال — انتهت المكالمة"
+        connectionFailed || status == CallStatus.FAILED -> "تعذر الاتصال — انتهت المكالمة"
         status == CallStatus.ENDED -> "انتهت المكالمة"
-        status == CallStatus.DECLINED -> "تم رفض المكالمة"
+        status == CallStatus.DECLINED || status == CallStatus.REJECTED -> "تم رفض المكالمة"
+        status == CallStatus.CANCELLED -> "تم إلغاء المكالمة"
         status == CallStatus.MISSED -> "مكالمة فائتة"
-        status == CallStatus.RINGING && isCaller ->
-            if (call.offerSdp.isNullOrBlank()) "جارٍ الاتصال…" else "جارٍ الرنين…"
-        status == CallStatus.RINGING && !isCaller -> "مكالمة صوتية واردة…"
         connectionState == WebRtcConnectionState.CONNECTED -> "متصل"
         connectionState == WebRtcConnectionState.RECONNECTING -> "جارٍ إعادة الاتصال…"
-        else -> "جارٍ الاتصال…"
+        status == CallStatus.ACCEPTED -> "تم الرد — جارٍ التجهيز…"
+        status == CallStatus.CONNECTING -> "جارٍ الاتصال…"
+        (status == CallStatus.RINGING || status == CallStatus.INITIATING) && isCaller ->
+            if (call?.offerSdp.isNullOrBlank()) "جارٍ الاتصال…" else "جارٍ الرنين…"
+        (status == CallStatus.RINGING || status == CallStatus.INITIATING) && !isCaller ->
+            if (isVideoCall) "مكالمة فيديو واردة…" else "مكالمة صوتية واردة…"
+        else -> status.labelAr
     }
 
-    val isTerminal = status == CallStatus.ENDED || status == CallStatus.DECLINED || status == CallStatus.MISSED
+    val eglCtx = viewModel.eglContext
+    val showRemoteVideo = isVideoCall && remoteVideoTrack != null && eglCtx != null && !isTerminal
 
     AuroraGlassBackground {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .systemBarsPadding(),
+                .then(if (!isInPipMode) Modifier.systemBarsPadding() else Modifier),
         ) {
+            if (showRemoteVideo && remoteVideoTrack != null && eglCtx != null) {
+                WebRtcVideoSurface(
+                    videoTrack = remoteVideoTrack,
+                    eglContext = eglCtx,
+                    mirror = false,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
             if (callState is UiState.Error) {
                 FrostedGlassSurface(
                     shape = RoundedCornerShape(WesalDimens.RadiusXl),
@@ -272,299 +331,465 @@ fun ActiveCallScreen(
                 return@Box
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .padding(top = 64.dp, start = 24.dp, end = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
+            if (isVideoCall && isLocalVideoEnabled && localVideoTrack != null && eglCtx != null && !isTerminal && !isInPipMode) {
                 Box(
-                    modifier = Modifier.size(180.dp),
-                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 18.dp, end = 16.dp)
+                        .size(width = 104.dp, height = 148.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(18.dp)),
                 ) {
-                    if (!isTerminal) {
-                        Box(
-                            modifier = Modifier
-                                .size(134.dp)
-                                .graphicsLayer {
-                                    scaleX = ringScale
-                                    scaleY = ringScale
-                                    alpha = if (status == CallStatus.RINGING) ringAlpha else ringAlpha * 0.45f
-                                }
-                                .clip(CircleShape)
-                                .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(152.dp)
-                                .graphicsLayer {
-                                    val outerScale = 0.96f + (ringScale - 1f) * 0.65f
-                                    scaleX = outerScale
-                                    scaleY = outerScale
-                                    alpha = if (status == CallStatus.RINGING) ringAlpha * 0.55f else 0.14f
-                                }
-                                .clip(CircleShape)
-                                .border(1.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f), CircleShape)
-                        )
+                    WebRtcVideoSurface(
+                        videoTrack = localVideoTrack,
+                        eglContext = eglCtx,
+                        mirror = true,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+
+            if (isVideoCall && !isInPipMode && status == CallStatus.ACTIVE && !isTerminal) {
+                IconButton(
+                    onClick = onRequestEnterPip,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = 16.dp, start = 16.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(glass.glassHigh),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PictureInPictureAlt,
+                        contentDescription = "صورة داخل صورة",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+
+            if (!isInPipMode && !showRemoteVideo) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .padding(top = 64.dp, start = 24.dp, end = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier.size(180.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (!isTerminal) {
+                            Box(
+                                modifier = Modifier
+                                    .size(134.dp)
+                                    .graphicsLayer {
+                                        scaleX = ringScale
+                                        scaleY = ringScale
+                                        alpha = if (status == CallStatus.RINGING) ringAlpha else ringAlpha * 0.45f
+                                    }
+                                    .clip(CircleShape)
+                                    .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(152.dp)
+                                    .graphicsLayer {
+                                        val outerScale = 0.96f + (ringScale - 1f) * 0.65f
+                                        scaleX = outerScale
+                                        scaleY = outerScale
+                                        alpha = if (status == CallStatus.RINGING) ringAlpha * 0.55f else 0.14f
+                                    }
+                                    .clip(CircleShape)
+                                    .border(1.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f), CircleShape)
+                            )
+                        }
+                        FrostedGlassSurface(
+                            shape = CircleShape,
+                            containerColor = glass.glassHigh,
+                            elevation = 0.dp,
+                            modifier = Modifier.size(128.dp),
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                WesalAvatar(
+                                    name = peerName,
+                                    colorIndex = peerDirectory?.avatarColorIndex?.toInt() ?: 0,
+                                    photoBase64 = peerDirectory?.visiblePhotoBase64(),
+                                    photoUrl = peerDirectory?.visiblePhotoUrl(),
+                                    size = 110.dp,
+                                    isGroup = call?.groupCall == true,
+                                )
+                            }
+                        }
                     }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
                     FrostedGlassSurface(
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(WesalDimens.RadiusXl),
                         containerColor = glass.glassHigh,
                         elevation = 0.dp,
-                        modifier = Modifier.size(128.dp),
+                        modifier = Modifier.widthIn(max = 360.dp),
                     ) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            WesalAvatar(
-                                name = peerName,
-                                size = 110.dp,
-                                isGroup = false,
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(WesalDimens.RadiusXl),
-                    containerColor = glass.glassHigh,
-                    elevation = 0.dp,
-                    modifier = Modifier.widthIn(max = 360.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = peerName,
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (isTerminal) glass.missedCallRed.copy(alpha = 0.12f)
-                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                )
-                                .padding(horizontal = 14.dp, vertical = 6.dp)
-                                .testTag("call_status_badge"),
+                        Column(
+                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Call,
-                                contentDescription = null,
-                                tint = if (isTerminal) glass.missedCallRed else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
                             Text(
-                                text = statusText,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (isTerminal) glass.missedCallRed else MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        if (status == CallStatus.ACTIVE &&
-                            (connectionState == WebRtcConnectionState.CONNECTED || connectionState == WebRtcConnectionState.RECONNECTING || elapsedSeconds > 0L)
-                        ) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = formatDurationSeconds(elapsedSeconds),
-                                style = MaterialTheme.typography.titleLarge,
+                                text = peerName,
+                                style = MaterialTheme.typography.headlineSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.testTag("call_duration_text"),
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            NetworkQualityBadge(stats = networkStats)
-                        }
-                        if (micPermissionDenied && !hasAudioPermission && !isTerminal) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = "يلزم منح صلاحية الميكروفون للاستمرار في المكالمة",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = glass.missedCallRed,
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            OutlinedButton(
-                                onClick = { audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                                modifier = Modifier.testTag("call_retry_mic_permission_button"),
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (isTerminal) glass.missedCallRed.copy(alpha = 0.12f)
+                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                                    .testTag("call_status_badge"),
                             ) {
-                                Text("منح صلاحية الميكروفون")
+                                Icon(
+                                    imageVector = if (isVideoCall) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                                    contentDescription = null,
+                                    tint = if (isTerminal) glass.missedCallRed else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (isTerminal) glass.missedCallRed else MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            if ((status == CallStatus.ACTIVE || status == CallStatus.CONNECTING) &&
+                                (connectionState == WebRtcConnectionState.CONNECTED || connectionState == WebRtcConnectionState.RECONNECTING || elapsedSeconds > 0L)
+                            ) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = formatDurationSeconds(elapsedSeconds),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.testTag("call_duration_text"),
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                NetworkQualityBadge(stats = networkStats)
+                            }
+                            if (!iceRelayNotice.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = iceRelayNotice.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (connectionFailed) glass.missedCallRed else Color(0xFFFFB300),
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (connectionFailed) glass.missedCallRed.copy(alpha = 0.12f)
+                                            else Color(0xFFFFB300).copy(alpha = 0.12f)
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        .testTag("call_turn_warning_banner"),
+                                )
+                            }
+                            if (micPermissionDenied && !hasAudioPermission && !isTerminal) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "يلزم منح صلاحية الميكروفون للاستمرار في المكالمة",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = glass.missedCallRed,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        val perms = if (isVideoCall) {
+                                            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                                        } else {
+                                            arrayOf(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                        permissionsLauncher.launch(perms)
+                                    },
+                                    modifier = Modifier.testTag("call_retry_mic_permission_button"),
+                                ) {
+                                    Text("منح صلاحية الميكروفون")
+                                }
                             }
                         }
                     }
                 }
+            } else if (!isInPipMode && showRemoteVideo) {
+                FrostedGlassSurface(
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = glass.glassHigh.copy(alpha = 0.78f),
+                    elevation = 0.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 18.dp)
+                        .testTag("call_status_badge"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = peerName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = if (elapsedSeconds > 0L) "${formatDurationSeconds(elapsedSeconds)} • $statusText" else statusText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("call_duration_text"),
+                        )
+                    }
+                }
             }
 
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                val showAnswerButton = !isTerminal && !isCaller && status == CallStatus.RINGING && !didTriggerAutoAccept
-
-                FrostedGlassSurface(
-                    shape = RoundedCornerShape(32.dp),
-                    containerColor = glass.glassHigh,
-                    elevation = 16.dp,
+            if (!isInPipMode) {
+                Column(
                     modifier = Modifier
-                        .widthIn(max = 500.dp)
-                        .fillMaxWidth(),
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Row(
+                    val showAnswerButton = !isTerminal &&
+                        !isCaller &&
+                        (status == CallStatus.RINGING || status == CallStatus.INITIATING) &&
+                        !didTriggerAutoAccept
+
+                    FrostedGlassSurface(
+                        shape = RoundedCornerShape(32.dp),
+                        containerColor = glass.glassHigh,
+                        elevation = 16.dp,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 16.dp, horizontal = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .widthIn(max = 520.dp)
+                            .fillMaxWidth(),
                     ) {
-                        if (showAnswerButton) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 16.dp, horizontal = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (showAnswerButton) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    IconButton(
+                                        onClick = {
+                                            val micGranted = checkMicGranted()
+                                            val camGranted = checkCameraGranted()
+                                            if (micGranted && (!isVideoCall || camGranted)) {
+                                                hasAudioPermission = true
+                                                hasCameraPermission = camGranted
+                                                micPermissionDenied = false
+                                                didTriggerAutoAccept = true
+                                                viewModel.acceptCall(withVideo = isVideoCall && camGranted)
+                                            } else {
+                                                val perms = if (isVideoCall) {
+                                                    arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                                                } else {
+                                                    arrayOf(Manifest.permission.RECORD_AUDIO)
+                                                }
+                                                permissionsLauncher.launch(perms)
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .shadow(8.dp, CircleShape, ambientColor = glass.onlinePulse.copy(alpha = 0.45f))
+                                            .clip(CircleShape)
+                                            .background(glass.onlinePulse)
+                                            .testTag("accept_call_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isVideoCall) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                                            contentDescription = "رد",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(30.dp),
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(5.dp))
+                                    Text(
+                                        text = "رد",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = glass.onlinePulse,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            } else {
+                                CallActionCircle(
+                                    icon = if (isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                                    label = if (isMuted) "كتم" else "الميكروفون",
+                                    active = isMuted,
+                                    enabled = !isTerminal,
+                                    onClick = { viewModel.toggleMute() },
+                                    modifier = Modifier.testTag("call_mute_button"),
+                                )
+
+                                if (isVideoCall) {
+                                    CallActionCircle(
+                                        icon = if (isLocalVideoEnabled) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
+                                        label = if (isLocalVideoEnabled) "الكاميرا" else "إيقاف الفيديو",
+                                        active = !isLocalVideoEnabled,
+                                        enabled = !isTerminal,
+                                        onClick = { viewModel.toggleLocalVideo() },
+                                        modifier = Modifier.testTag("call_toggle_video_button"),
+                                    )
+                                    CallActionCircle(
+                                        icon = Icons.Rounded.Cameraswitch,
+                                        label = "تبديل",
+                                        active = false,
+                                        enabled = !isTerminal && isLocalVideoEnabled,
+                                        onClick = { viewModel.switchCamera() },
+                                        modifier = Modifier.testTag("call_switch_camera_button"),
+                                    )
+                                }
+
+                                Box {
+                                    val audioIcon = when (audioRoute) {
+                                        AudioRoute.SPEAKER -> Icons.Rounded.VolumeUp
+                                        AudioRoute.BLUETOOTH -> Icons.Rounded.BluetoothAudio
+                                        AudioRoute.EARPIECE -> Icons.Rounded.Hearing
+                                    }
+                                    CallActionCircle(
+                                        icon = audioIcon,
+                                        label = audioRoute.labelAr,
+                                        active = audioRoute != AudioRoute.EARPIECE,
+                                        enabled = !isTerminal,
+                                        onClick = {
+                                            viewModel.refreshBluetooth()
+                                            if (bluetoothAvailable) {
+                                                showAudioRouteMenu = true
+                                            } else {
+                                                val next = if (audioRoute == AudioRoute.SPEAKER) AudioRoute.EARPIECE else AudioRoute.SPEAKER
+                                                viewModel.selectAudioRoute(next)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("call_audio_route_button"),
+                                    )
+                                    DropdownMenu(
+                                        expanded = showAudioRouteMenu,
+                                        onDismissRequest = { showAudioRouteMenu = false },
+                                        containerColor = glass.glassHigh,
+                                    ) {
+                                        AudioRoute.entries.forEach { route ->
+                                            if (route == AudioRoute.BLUETOOTH && !bluetoothAvailable) return@forEach
+                                            DropdownMenuItem(
+                                                text = { Text(route.labelAr, fontWeight = if (audioRoute == route) FontWeight.Bold else FontWeight.Normal) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        when (route) {
+                                                            AudioRoute.SPEAKER -> Icons.Rounded.VolumeUp
+                                                            AudioRoute.BLUETOOTH -> Icons.Rounded.BluetoothAudio
+                                                            AudioRoute.EARPIECE -> Icons.Rounded.Hearing
+                                                        },
+                                                        contentDescription = null,
+                                                        tint = if (audioRoute == route) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showAudioRouteMenu = false
+                                                    viewModel.selectAudioRoute(route)
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 IconButton(
                                     onClick = {
-                                        val granted = ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.RECORD_AUDIO,
-                                        ) == PackageManager.PERMISSION_GRANTED
-                                        if (granted) {
-                                            hasAudioPermission = true
-                                            micPermissionDenied = false
-                                            didTriggerAutoAccept = true
-                                            viewModel.acceptCall(withVideo = false)
-                                        } else {
-                                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        }
+                                        viewModel.endCall(
+                                            durationSeconds = elapsedSeconds,
+                                            wasAnswered = wasAnswered,
+                                            isCaller = isCaller,
+                                        )
+                                        finishCallOnce()
                                     },
                                     modifier = Modifier
                                         .size(64.dp)
-                                        .shadow(8.dp, CircleShape, ambientColor = glass.onlinePulse.copy(alpha = 0.45f))
+                                        .shadow(10.dp, CircleShape, ambientColor = glass.missedCallRed.copy(alpha = 0.45f))
                                         .clip(CircleShape)
-                                        .background(glass.onlinePulse)
-                                        .testTag("accept_call_button"),
+                                        .background(glass.missedCallRed)
+                                        .testTag("end_call_button"),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Call,
-                                        contentDescription = "رد",
+                                        imageVector = Icons.Rounded.CallEnd,
+                                        contentDescription = "إنهاء المكالمة",
                                         tint = Color.White,
                                         modifier = Modifier.size(30.dp),
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(5.dp))
                                 Text(
-                                    text = "رد",
+                                    text = if ((status == CallStatus.RINGING || status == CallStatus.INITIATING) && !isCaller) "رفض" else "إنهاء",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = glass.onlinePulse,
+                                    color = glass.missedCallRed,
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
-                        } else {
-                            CallActionCircle(
-                                icon = if (isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                                label = if (isMuted) "كتم" else "الميكروفون",
-                                active = isMuted,
-                                enabled = !isTerminal,
-                                onClick = { viewModel.toggleMute() },
-                                modifier = Modifier.testTag("call_mute_button"),
-                            )
-
-                            Box {
-                                val audioIcon = when (audioRoute) {
-                                    AudioRoute.SPEAKER -> Icons.Rounded.VolumeUp
-                                    AudioRoute.BLUETOOTH -> Icons.Rounded.BluetoothAudio
-                                    AudioRoute.EARPIECE -> Icons.Rounded.Hearing
-                                }
-                                CallActionCircle(
-                                    icon = audioIcon,
-                                    label = audioRoute.labelAr,
-                                    active = audioRoute != AudioRoute.EARPIECE,
-                                    enabled = !isTerminal,
-                                    onClick = {
-                                        viewModel.refreshBluetooth()
-                                        if (bluetoothAvailable) {
-                                            showAudioRouteMenu = true
-                                        } else {
-                                            val next = if (audioRoute == AudioRoute.SPEAKER) AudioRoute.EARPIECE else AudioRoute.SPEAKER
-                                            viewModel.selectAudioRoute(next)
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("call_audio_route_button"),
-                                )
-                                DropdownMenu(
-                                    expanded = showAudioRouteMenu,
-                                    onDismissRequest = { showAudioRouteMenu = false },
-                                    containerColor = glass.glassHigh,
-                                ) {
-                                    AudioRoute.entries.forEach { route ->
-                                        if (route == AudioRoute.BLUETOOTH && !bluetoothAvailable) return@forEach
-                                        DropdownMenuItem(
-                                            text = { Text(route.labelAr, fontWeight = if (audioRoute == route) FontWeight.Bold else FontWeight.Normal) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    when (route) {
-                                                        AudioRoute.SPEAKER -> Icons.Rounded.VolumeUp
-                                                        AudioRoute.BLUETOOTH -> Icons.Rounded.BluetoothAudio
-                                                        AudioRoute.EARPIECE -> Icons.Rounded.Hearing
-                                                    },
-                                                    contentDescription = null,
-                                                    tint = if (audioRoute == route) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            },
-                                            onClick = {
-                                                showAudioRouteMenu = false
-                                                viewModel.selectAudioRoute(route)
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            IconButton(
-                                onClick = {
-                                    viewModel.endCall(
-                                        durationSeconds = elapsedSeconds,
-                                        wasAnswered = status == CallStatus.ACTIVE,
-                                        isCaller = isCaller,
-                                    )
-                                    finishCallOnce()
-                                },
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .shadow(10.dp, CircleShape, ambientColor = glass.missedCallRed.copy(alpha = 0.45f))
-                                    .clip(CircleShape)
-                                    .background(glass.missedCallRed)
-                                    .testTag("end_call_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CallEnd,
-                                    contentDescription = "إنهاء المكالمة",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(30.dp),
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(5.dp))
-                            Text(
-                                text = if (status == CallStatus.RINGING && !isCaller) "رفض" else "إنهاء",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = glass.missedCallRed,
-                                fontWeight = FontWeight.Bold,
-                            )
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun WebRtcVideoSurface(
+    videoTrack: VideoTrack?,
+    eglContext: EglBase.Context,
+    mirror: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    var rendererRef by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
+    DisposableEffect(videoTrack, eglContext) {
+        val view = rendererRef
+        if (view != null && videoTrack != null) {
+            runCatching { videoTrack.addSink(view) }
+        }
+        onDispose {
+            if (view != null && videoTrack != null) {
+                runCatching { videoTrack.removeSink(view) }
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { rendererRef?.release() }
+            rendererRef = null
+        }
+    }
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            SurfaceViewRenderer(ctx).apply {
+                init(eglContext, null)
+                setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                setMirror(mirror)
+                setEnableHardwareScaler(true)
+                rendererRef = this
+                if (videoTrack != null) {
+                    runCatching { videoTrack.addSink(this) }
+                }
+            }
+        },
+        update = { view ->
+            view.setMirror(mirror)
+        },
+    )
 }
 
 @Composable

@@ -463,15 +463,9 @@ open class ChatRepository(
                 batch.map { chat ->
                     async {
                         runCatching {
-                            val baseCollection = db.collection("chats").document(chat.id).collection("messages")
-                            val targetQuery = if (
-                                (chat.resolvedType() == ChatType.DIRECT || chat.pendingSync) &&
-                                uid in chat.participantIds
-                            ) {
-                                baseCollection.whereArrayContains("participantIds", uid)
-                            } else {
-                                baseCollection
-                            }
+                            val targetQuery = db.collection("chats")
+                                .document(chat.id)
+                                .collection("messages")
                             val snap = FirestoreProvider.getQueryWithCacheFallback(
                                 targetQuery
                                     .orderBy("createdAt", Query.Direction.ASCENDING)
@@ -645,8 +639,13 @@ open class ChatRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
-            docRef.set(payload).await()
-            registerInviteIndex(inviteCode, docRef.id, cleanTitle, "GROUP", uid)
+            val batch = db.batch()
+            batch.set(docRef, payload)
+            batch.set(
+                db.collection("invites").document(inviteCode),
+                buildInviteIndexPayload(inviteCode, docRef.id, cleanTitle, "GROUP", uid)
+            )
+            batch.commit().await()
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -695,8 +694,13 @@ open class ChatRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
-            docRef.set(payload).await()
-            registerInviteIndex(inviteCode, docRef.id, cleanTitle, "CHANNEL", uid)
+            val batch = db.batch()
+            batch.set(docRef, payload)
+            batch.set(
+                db.collection("invites").document(inviteCode),
+                buildInviteIndexPayload(inviteCode, docRef.id, cleanTitle, "CHANNEL", uid)
+            )
+            batch.commit().await()
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -706,41 +710,35 @@ open class ChatRepository(
         }
     }
 
-    private suspend fun registerInviteIndex(
+    private fun buildInviteIndexPayload(
         inviteCode: String,
         chatId: String,
         title: String,
         chatType: String,
         uid: String,
-    ) {
-        runCatching {
-            db.collection("invites").document(inviteCode).set(
-                mapOf(
-                    "chatId" to chatId,
-                    "chatTitle" to title.take(80),
-                    "chatType" to chatType,
-                    "createdBy" to uid,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
-        }
-    }
+    ): Map<String, Any> = mapOf(
+        "chatId" to chatId,
+        "chatTitle" to title.take(80),
+        "chatType" to chatType,
+        "createdBy" to uid,
+        "revoked" to false,
+        "createdAt" to FieldValue.serverTimestamp(),
+    )
 
     suspend fun subscribeToChannel(chat: Chat, userName: String): Result<String> {
         return try {
             val uid = requireUserId()
             if (uid in chat.participantIds) return Result.success(chat.id)
-            val nextIds = (chat.participantIds + uid).distinct().take(200)
-            val nextNames = chat.participantNames.toMutableMap().apply {
-                put(uid, userName.ifBlank { "مشترك" }.take(60))
+            if (chat.resolvedType() != ChatType.CHANNEL || !chat.publicChannel) {
+                return Result.failure(IllegalStateException("الاشتراك المباشر متاح للقنوات العامة فقط"))
             }
-            val nextUnread = chat.unreadCounts.toMutableMap().apply { put(uid, 0L) }
+            val safeName = userName.ifBlank { "مشترك" }.take(60)
             db.collection("chats").document(chat.id).update(
                 mapOf(
-                    "participantIds" to nextIds,
-                    "participantNames" to nextNames,
-                    "unreadCounts" to nextUnread,
-                    "subscriberCount" to nextIds.size.toLong(),
+                    "participantIds" to FieldValue.arrayUnion(uid),
+                    "participantNames.$uid" to safeName,
+                    "unreadCounts.$uid" to 0L,
+                    "subscriberCount" to (chat.participantIds.size + 1).coerceAtMost(200).toLong(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -764,25 +762,49 @@ open class ChatRepository(
             if (!inviteSnap.exists()) {
                 return Result.failure(IllegalArgumentException("لم يتم العثور على رابط الدعوة أو انتهت صلاحيته"))
             }
+            if (inviteSnap.getBoolean("revoked") == true) {
+                return Result.failure(IllegalArgumentException("تم إلغاء رابط الدعوة هذا"))
+            }
+            val expiresAt = inviteSnap.getTimestamp("expiresAt")
+            if (expiresAt != null && expiresAt.toDate().time <= System.currentTimeMillis()) {
+                return Result.failure(IllegalArgumentException("انتهت صلاحية رابط الدعوة"))
+            }
+            val maxUses = inviteSnap.getLong("maxUses")
             val chatId = inviteSnap.getString("chatId") ?: return Result.failure(IllegalStateException("دعوة غير صالحة"))
-            val chatSnap = db.collection("chats").document(chatId).get().await()
+            val chatRef = db.collection("chats").document(chatId)
+            val chatSnap = chatRef.get().await()
             val chat = chatSnap.toObject(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 ?: return Result.failure(IllegalStateException("المحادثة غير موجودة"))
             if (uid in chat.participantIds) return Result.success(chatId)
-            val nextIds = (chat.participantIds + uid).distinct().take(200)
-            val nextNames = chat.participantNames.toMutableMap().apply {
-                put(uid, userName.ifBlank { "عضو جديد" }.take(60))
+            if (chat.inviteCode != code) {
+                return Result.failure(IllegalArgumentException("رمز الدعوة لم يعد سارياً لهذه المحادثة"))
             }
-            val nextUnread = chat.unreadCounts.toMutableMap().apply { put(uid, 0L) }
-            db.collection("chats").document(chatId).update(
+            if (maxUses != null && chat.participantIds.size >= maxUses) {
+                return Result.failure(IllegalStateException("بلغ رابط الدعوة الحد الأقصى للاستخدام"))
+            }
+            val safeName = userName.ifBlank { "عضو جديد" }.take(60)
+            val nextSize = (chat.participantIds.size + 1).coerceAtMost(200).toLong()
+            val redemptionRef = chatRef.collection("inviteRedemptions").document(uid)
+            val batch = db.batch()
+            batch.set(
+                redemptionRef,
                 mapOf(
-                    "participantIds" to nextIds,
-                    "participantNames" to nextNames,
-                    "unreadCounts" to nextUnread,
-                    "subscriberCount" to nextIds.size.toLong(),
+                    "uid" to uid,
+                    "inviteCode" to code,
+                    "redeemedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.update(
+                chatRef,
+                mapOf(
+                    "participantIds" to FieldValue.arrayUnion(uid),
+                    "participantNames.$uid" to safeName,
+                    "unreadCounts.$uid" to 0L,
+                    "subscriberCount" to nextSize,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-            ).await()
+            )
+            batch.commit().await()
             Result.success(chatId)
         } catch (e: CancellationException) {
             throw e
@@ -799,15 +821,13 @@ open class ChatRepository(
                 return Result.failure(IllegalArgumentException("أنت العضو الوحيد في هذه المحادثة"))
             }
             val nextIds = chat.participantIds.filterNot { it == uid }
-            val nextNames = chat.participantNames.toMutableMap().apply { remove(uid) }
             val nextAdmins = chat.adminIds.filterNot { it == uid }.ifEmpty { listOf(nextIds.first()) }
-            val nextUnread = chat.unreadCounts.toMutableMap().apply { remove(uid) }
             db.collection("chats").document(chat.id).update(
                 mapOf(
                     "participantIds" to nextIds,
-                    "participantNames" to nextNames,
+                    "participantNames.$uid" to FieldValue.delete(),
                     "adminIds" to nextAdmins,
-                    "unreadCounts" to nextUnread,
+                    "unreadCounts.$uid" to FieldValue.delete(),
                     "subscriberCount" to nextIds.size.toLong(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
@@ -824,18 +844,32 @@ open class ChatRepository(
     suspend fun regenerateInviteCode(chat: Chat): Result<String> {
         return try {
             val uid = requireUserId()
-            val oldCode = chat.inviteCode
+            val oldCode = chat.inviteCode?.takeIf { it.isNotBlank() }
             val newCode = "${if (chat.resolvedType() == ChatType.CHANNEL) "CHN" else "GRP"}_${UUID.randomUUID().toString().replace("-", "").take(10).uppercase()}"
-            db.collection("chats").document(chat.id).update(
+            val oldInviteExists = if (oldCode != null) {
+                runCatching { db.collection("invites").document(oldCode).get().await().exists() }.getOrDefault(false)
+            } else {
+                false
+            }
+            val batch = db.batch()
+            batch.update(
+                db.collection("chats").document(chat.id),
                 mapOf(
                     "inviteCode" to newCode,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-            ).await()
-            if (!oldCode.isNullOrBlank()) {
-                runCatching { db.collection("invites").document(oldCode).delete().await() }
+            )
+            if (oldCode != null && oldInviteExists) {
+                batch.update(
+                    db.collection("invites").document(oldCode),
+                    mapOf("revoked" to true)
+                )
             }
-            registerInviteIndex(newCode, chat.id, chat.title, chat.type, uid)
+            batch.set(
+                db.collection("invites").document(newCode),
+                buildInviteIndexPayload(newCode, chat.id, chat.title, chat.type, uid)
+            )
+            batch.commit().await()
             Result.success(newCode)
         } catch (e: CancellationException) {
             throw e
@@ -1057,15 +1091,16 @@ open class ChatRepository(
                     selected.add(optionIndex)
                 }
             }
-            if (selected.isEmpty()) {
-                currentVotes.remove(uid)
+            val fieldPath = "pollVotes.$uid"
+            val fieldValue: Any = if (selected.isEmpty()) {
+                FieldValue.delete()
             } else {
-                currentVotes[uid] = selected.sorted().joinToString(",")
+                selected.sorted().joinToString(",").take(32)
             }
             awaitTaskOfflineAware(
                 db.collection("chats").document(chatId)
                     .collection("messages").document(message.id)
-                    .update("pollVotes", currentVotes),
+                    .update(fieldPath, fieldValue),
                 isOnline = isOnline,
             )
             Result.success(Unit)
@@ -1097,13 +1132,12 @@ open class ChatRepository(
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
         if (uid in message.viewedBy || message.id.isBlank()) return Result.success(Unit)
         return try {
-            val nextViewers = (message.viewedBy + uid).distinct().take(200)
             db.collection("chats").document(chatId)
                 .collection("messages").document(message.id)
                 .update(
                     mapOf(
-                        "viewedBy" to nextViewers,
-                        "viewCount" to maxOf(message.viewCount + 1L, nextViewers.size.toLong()),
+                        "viewedBy" to FieldValue.arrayUnion(uid),
+                        "viewCount" to FieldValue.increment(1L),
                     )
                 )
                 .await()
@@ -1169,10 +1203,9 @@ open class ChatRepository(
         return try {
             val uid = requireUserId()
             if (uid in message.revealedBy) return Result.success(Unit)
-            val next = (message.revealedBy + uid).distinct().take(200)
             db.collection("chats").document(chatId)
                 .collection("messages").document(message.id)
-                .update("revealedBy", next)
+                .update("revealedBy", FieldValue.arrayUnion(uid))
                 .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1192,16 +1225,15 @@ open class ChatRepository(
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
-            val next = currentReactions.toMutableMap()
-            if (next[uid] == emoji) {
-                next.remove(uid)
+            val fieldValue: Any = if (currentReactions[uid] == emoji) {
+                FieldValue.delete()
             } else {
-                next[uid] = emoji
+                emoji.take(16)
             }
             awaitTaskOfflineAware(
                 db.collection("chats").document(chatId)
                     .collection("messages").document(messageId)
-                    .update("reactions", next),
+                    .update("reactions.$uid", fieldValue),
                 isOnline = isOnline,
             )
             Result.success(Unit)
@@ -1894,7 +1926,7 @@ open class ChatRepository(
         emitAll(
             db.collection("users").document(activeUid).collection("outboxMessages")
                 .whereEqualTo("chatId", chatId)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snapshot ->
                     snapshot.toObjects(
                         OutboxMessage::class.java,
@@ -1967,6 +1999,7 @@ open class ChatRepository(
         locationLng: Double? = null,
         locationLabel: String? = null,
         expiresAtMillis: Long? = null,
+        outboxIdOverride: String? = null,
     ): Result<OutboxMessage> {
         val cleanText = text.trim().take(4000)
         if (type == MessageType.TEXT && cleanText.isEmpty()) {
@@ -1997,7 +2030,8 @@ open class ChatRepository(
 
         return try {
             val uid = requireUserId()
-            val outboxId = "out_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val outboxId = outboxIdOverride?.takeIf { it.isNotBlank() }
+                ?: "out_${UUID.randomUUID().toString().replace("-", "").take(16)}"
             val docRef = db.collection("users").document(uid).collection("outboxMessages").document(outboxId)
             val cleanTitle = chatTitle.ifBlank { "محادثة وصال" }.take(80)
             val cleanPollOptions = pollOptions?.map { it.trim().take(80) }?.filter { it.isNotEmpty() }?.take(10)
@@ -2198,13 +2232,15 @@ open class ChatRepository(
             return Result.failure(e)
         } ?: return Result.failure(IllegalStateException("تعذر قراءة بيانات المحادثة"))
 
-        val alreadyDelivered = runCatching {
-            db.collection("chats").document(targetChat.id)
-                .collection("messages").document(item.id)
-                .get(Source.SERVER)
-                .await()
-                .exists()
-        }.getOrDefault(false)
+        val alreadyDelivered = withTimeoutOrNull(1_200L) {
+            runCatching {
+                db.collection("chats").document(targetChat.id)
+                    .collection("messages").document(item.id)
+                    .get(Source.SERVER)
+                    .await()
+                    .exists()
+            }.getOrDefault(false)
+        } ?: false
 
         if (alreadyDelivered) {
             ChatMediaManager.cleanupStagedFiles(item.localFilePath, item.localThumbnailPath)
@@ -2215,6 +2251,12 @@ open class ChatRepository(
 
         // Ensure newly created direct chats exist on Firestore server before running message batch
         ensureDirectChatCommittedIfNeeded(targetChat)
+        val localPath = item.localFilePath?.takeIf { it.isNotBlank() }
+        val localThumbPath = item.localThumbnailPath?.takeIf { it.isNotBlank() }
+        if (!localPath.isNullOrBlank()) {
+            // Ensure the outbox authorization record is visible to media-gate once before signing uploads
+            withTimeoutOrNull(800L) { runCatching { db.waitForPendingWrites().await() } }
+        }
 
         var resolvedMediaBase64 = item.mediaBase64?.takeIf { it.isNotBlank() }
         var resolvedMediaUrl = item.mediaUrl?.takeIf { it.isNotBlank() }
@@ -2223,8 +2265,6 @@ open class ChatRepository(
         var resolvedThumbStoragePath = item.thumbnailStoragePath?.takeIf { it.isNotBlank() }
         var resolvedUploadStatus = if (resolvedMediaUrl != null) "UPLOADED" else null
         var authoritativeFileSize = item.fileSizeBytes
-        val localPath = item.localFilePath?.takeIf { it.isNotBlank() }
-        val localThumbPath = item.localThumbnailPath?.takeIf { it.isNotBlank() }
         val msgType = item.resolvedType()
 
         if (msgType == MessageType.AUDIO && resolvedMediaUrl == null) {
@@ -2257,7 +2297,6 @@ open class ChatRepository(
                 _uploadProgressFlow.update {
                     it + (item.id to MediaUploadProgress.handshake(item.id, actualBytes, "جارٍ تجهيز رفع البصمة الصوتية…"))
                 }
-                withTimeoutOrNull(1_200L) { runCatching { db.waitForPendingWrites().await() } }
                 activeUploadJobs[item.id] = kotlin.coroutines.coroutineContext.job
                 val uploadResult = try {
                     storageRepository.uploadFile(
@@ -2347,7 +2386,6 @@ open class ChatRepository(
                 _uploadProgressFlow.update {
                     it + (item.id to MediaUploadProgress.handshake(item.id, actualBytes, "جارٍ تجهيز رفع المستند…"))
                 }
-                withTimeoutOrNull(1_200L) { runCatching { db.waitForPendingWrites().await() } }
                 activeUploadJobs[item.id] = kotlin.coroutines.coroutineContext.job
                 val uploadResult = try {
                     storageRepository.uploadFile(
@@ -2447,7 +2485,6 @@ open class ChatRepository(
                         _uploadProgressFlow.update {
                             it + (item.id to MediaUploadProgress.handshake(item.id, actualBytes, "جارٍ تجهيز المعاينة…"))
                         }
-                        withTimeoutOrNull(1_200L) { runCatching { db.waitForPendingWrites().await() } }
                         activeUploadJobs[item.id] = kotlin.coroutines.coroutineContext.job
                         val thumbUpload = try {
                             storageRepository.uploadFile(
@@ -2494,7 +2531,6 @@ open class ChatRepository(
                 _uploadProgressFlow.update {
                     it + (item.id to MediaUploadProgress.handshake(item.id, actualBytes, "جارٍ بدء رفع الوسائط…"))
                 }
-                withTimeoutOrNull(1_200L) { runCatching { db.waitForPendingWrites().await() } }
                 activeUploadJobs[item.id] = kotlin.coroutines.coroutineContext.job
                 val mediaUpload = try {
                     storageRepository.uploadFile(

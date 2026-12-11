@@ -209,6 +209,8 @@ class SupabaseStorageRepository(
                     storagePath = cleanPath,
                     forceRefresh = true,
                     operationId = operationId,
+                    chatId = chatId,
+                    messageId = messageId,
                 )
 
             Result.success(

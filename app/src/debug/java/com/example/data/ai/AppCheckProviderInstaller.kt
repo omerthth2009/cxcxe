@@ -1,5 +1,6 @@
 package com.example.data.ai
 
+import android.content.Context
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 
@@ -13,3 +14,5 @@ internal fun installDebugAppCheckProvider(): Boolean {
     )
     return true
 }
+
+internal fun installReleaseAppCheckProvider(context: Context): Boolean = false

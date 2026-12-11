@@ -78,11 +78,11 @@ class WesalMessagingService : FirebaseMessagingService() {
                 data["callType"]?.equals("VIDEO", ignoreCase = true) == true ||
                 body.contains("فيديو")
             val isGroupCall = data["groupCall"]?.equals("true", ignoreCase = true) == true
-            if (!isVideo && !isGroupCall && callId.isNotBlank()) {
+            if (!isGroupCall && callId.isNotBlank()) {
                 WesalNotificationHelper.showIncomingCallNotification(
                     context = applicationContext,
                     callerName = title,
-                    isVideo = false,
+                    isVideo = isVideo,
                     callId = callId,
                 )
             }

@@ -60,7 +60,10 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
+import com.example.BuildConfig
 import com.example.R
+import com.example.ui.components.AppCheckDebugDialog
+import com.example.ui.components.AppCheckDebugEntryButton
 import com.example.lifecycle.ErrorDomain
 import com.example.lifecycle.WesalCrashlytics
 import com.example.data.auth.AuthenticationManager
@@ -252,6 +255,7 @@ fun AuthScreen(
     var isAutoChecking by remember { mutableStateOf(allowAutoSignIn) }
     var showSignInSuccess by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showAppCheckDebugDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(allowAutoSignIn, cachedSessionHint?.uid, authManager) {
         if (!allowAutoSignIn) {
@@ -699,9 +703,22 @@ fun AuthScreen(
                                 .padding(horizontal = 4.dp)
                                 .testTag("guest_limitations_hint"),
                         )
+
+                        if (BuildConfig.DEBUG) {
+                            AppCheckDebugEntryButton(
+                                onClick = { showAppCheckDebugDialog = true },
+                                modifier = Modifier.align(Alignment.CenterHorizontally),
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (BuildConfig.DEBUG && showAppCheckDebugDialog) {
+        AppCheckDebugDialog(
+            onDismiss = { showAppCheckDebugDialog = false },
+        )
     }
 }

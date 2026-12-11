@@ -122,12 +122,19 @@ open class CallRepository(
             if (calleeId.isBlank() || calleeId == uid) {
                 return Result.failure(IllegalStateException("المستخدم غير متاح لإجراء المكالمة"))
             }
+            val targetSnap = db.collection("directory").document(calleeId).get().await()
+            if (!targetSnap.exists()) {
+                return Result.failure(IllegalStateException("لا يمكن بدء المكالمة: الحساب المستهدف غير موجود"))
+            }
+            val resolvedCalleeName = targetSnap.getString("displayName")
+                ?.takeIf { it.isNotBlank() }
+                ?: calleeName.ifBlank { "مستخدم وصال" }
             val docRef = db.collection("calls").document()
             val payload = mapOf(
                 "callerId" to uid,
                 "callerName" to callerName.ifBlank { "مستخدم وصال" }.take(60),
                 "calleeId" to calleeId,
-                "calleeName" to calleeName.ifBlank { "مستخدم وصال" }.take(60),
+                "calleeName" to resolvedCalleeName.take(60),
                 "participantIds" to listOf(uid, calleeId),
                 "activeParticipantIds" to listOf(uid),
                 "groupCall" to false,
@@ -314,25 +321,29 @@ open class CallRepository(
     }
 
     suspend fun acceptCallWithAnswer(callId: String, answerSdp: String?, videoEnabled: Boolean): Result<Unit> {
-        return try {
-            requireUserId()
-            val updates = mutableMapOf<String, Any>(
-                "status" to CallStatus.ACTIVE.name,
-                "calleeVideoEnabled" to videoEnabled,
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
-            if (!answerSdp.isNullOrBlank()) {
-                updates["answerSdp"] = answerSdp.take(30000)
-            }
-            db.collection("calls").document(callId).update(updates).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "calls/$callId")
-            Result.failure(e)
-        }
+        val nextStatus = if (answerSdp.isNullOrBlank()) CallStatus.ACCEPTED else CallStatus.CONNECTING
+        return transitionCallStatus(
+            callId = callId,
+            nextStatus = nextStatus,
+            answerSdp = answerSdp,
+            videoEnabled = videoEnabled,
+        ).map { }
     }
+
+    suspend fun markCallActive(callId: String): Result<CallStatus> =
+        transitionCallStatus(callId = callId, nextStatus = CallStatus.ACTIVE)
+
+    suspend fun rejectCall(callId: String): Result<CallStatus> =
+        transitionCallStatus(callId = callId, nextStatus = CallStatus.REJECTED, durationSeconds = 0L)
+
+    suspend fun cancelCall(callId: String): Result<CallStatus> =
+        transitionCallStatus(callId = callId, nextStatus = CallStatus.CANCELLED, durationSeconds = 0L)
+
+    suspend fun markCallMissed(callId: String): Result<CallStatus> =
+        transitionCallStatus(callId = callId, nextStatus = CallStatus.MISSED, durationSeconds = 0L)
+
+    suspend fun markCallFailed(callId: String, durationSeconds: Long = 0L): Result<CallStatus> =
+        transitionCallStatus(callId = callId, nextStatus = CallStatus.FAILED, durationSeconds = durationSeconds)
 
     suspend fun updateVideoEnabled(callId: String, isCaller: Boolean, enabled: Boolean): Result<Unit> {
         return try {
@@ -383,43 +394,77 @@ open class CallRepository(
         }
     }
 
-    suspend fun updateCallStatus(
+    suspend fun transitionCallStatus(
         callId: String,
-        status: CallStatus,
+        nextStatus: CallStatus,
         durationSeconds: Long = 0L,
-    ): Result<Unit> {
+        answerSdp: String? = null,
+        videoEnabled: Boolean? = null,
+    ): Result<CallStatus> {
         return try {
-            requireUserId()
-            db.collection("calls").document(callId).update(
-                mapOf(
-                    "status" to status.name,
-                    "durationSeconds" to durationSeconds.coerceIn(0L, 86400L),
+            val uid = requireUserId()
+            if (callId.isBlank()) {
+                return Result.failure(IllegalArgumentException("معرّف المكالمة غير صالح"))
+            }
+            val callRef = db.collection("calls").document(callId)
+            val resultingStatus = db.runTransaction { tx ->
+                val snap = tx.get(callRef)
+                if (!snap.exists()) {
+                    throw IllegalStateException("المكالمة غير موجودة")
+                }
+                val participants = (snap.get("participantIds") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                if (uid !in participants) {
+                    throw IllegalStateException("غير مصرح بتحديث هذه المكالمة")
+                }
+                val existingStatus = CallStatus.fromRaw(snap.getString("status"))
+                if (existingStatus.isTerminal()) {
+                    if (nextStatus.isTerminal()) {
+                        return@runTransaction existingStatus
+                    }
+                    throw IllegalStateException("لا يمكن تعديل مكالمة بعد انتهائها (${existingStatus.name})")
+                }
+                if (!existingStatus.canTransitionTo(nextStatus)) {
+                    throw IllegalStateException("انتقال غير صالح من ${existingStatus.name} إلى ${nextStatus.name}")
+                }
+                val existingDuration = (snap.get("durationSeconds") as? Number)?.toLong() ?: 0L
+                val safeDuration = maxOf(existingDuration, durationSeconds).coerceIn(0L, 86400L)
+                val updates = mutableMapOf<String, Any>(
+                    "status" to nextStatus.name,
+                    "durationSeconds" to safeDuration,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-            ).await()
-            Result.success(Unit)
+                if (!answerSdp.isNullOrBlank()) {
+                    updates["answerSdp"] = answerSdp.take(30000)
+                }
+                if (videoEnabled != null) {
+                    updates["calleeVideoEnabled"] = videoEnabled
+                }
+                tx.update(callRef, updates)
+                nextStatus
+            }.await()
+            Result.success(resultingStatus)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val isTerminalUpdate = status == CallStatus.ENDED ||
-                status == CallStatus.MISSED ||
-                status == CallStatus.DECLINED
             val firestoreErr = e as? FirebaseFirestoreException
-            if (isTerminalUpdate && firestoreErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+            if (nextStatus.isTerminal() && firestoreErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
                 val existingStatus = runCatching {
                     db.collection("calls").document(callId).get().await()
                         .getString("status")
                         ?.let { CallStatus.fromRaw(it) }
                 }.getOrNull()
-                if (existingStatus == CallStatus.ENDED ||
-                    existingStatus == CallStatus.MISSED ||
-                    existingStatus == CallStatus.DECLINED
-                ) {
-                    return Result.success(Unit)
+                if (existingStatus?.isTerminal() == true) {
+                    return Result.success(existingStatus)
                 }
             }
             handleFirestoreError(e, OperationType.UPDATE, "calls/$callId")
             Result.failure(e)
         }
     }
+
+    suspend fun updateCallStatus(
+        callId: String,
+        status: CallStatus,
+        durationSeconds: Long = 0L,
+    ): Result<Unit> = transitionCallStatus(callId, status, durationSeconds).map { }
 }

@@ -213,6 +213,7 @@ fun MainAppNavHost(
     launchChatId: String = "",
     launchMessageId: String = "",
     launchCallId: String = "",
+    launchAutoAccept: Boolean = false,
     launchQrUsername: String = "",
     launchRequestNonce: Int = 0,
     isInPipMode: Boolean = false,
@@ -288,17 +289,16 @@ fun MainAppNavHost(
             }
         },
     )
-    val bookmarksAndNotificationsVm: BookmarksAndNotificationsViewModel = viewModel(
-        key = "bookmarks_notifs_$currentUserId",
+    val callsVm: CallsViewModel = viewModel(
+        key = "calls_$currentUserId",
         factory = viewModelFactory {
             initializer {
-                BookmarksAndNotificationsViewModel(
-                    authRepository = authRepository,
-                    chatRepository = chatRepository,
+                CallsViewModel(
                     callRepository = callRepository,
-                    statusRepository = statusRepository,
-                    themePreferencesRepository = themePreferencesRepository,
+                    chatRepository = chatRepository,
+                    authRepository = authRepository,
                     currentUserId = currentUserId,
+                    themePreferencesRepository = themePreferencesRepository,
                 )
             }
         },
@@ -345,21 +345,21 @@ fun MainAppNavHost(
 
     val autoBackupEnabled by themePreferencesRepository.autoBackupEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
     LaunchedEffect(app, currentUserId, autoBackupEnabled) {
-        CloudBackupScheduler.syncAutoBackupSchedule(app, autoBackupEnabled, currentUserId)
-        if (autoBackupEnabled) {
-            withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
+            CloudBackupScheduler.syncAutoBackupSchedule(app, autoBackupEnabled, currentUserId)
+            if (autoBackupEnabled) {
                 CloudBackupScheduler.triggerAutoBackupIfDue(app, themePreferencesRepository)
             }
         }
     }
 
     val currentSessionId by settingsVm.currentSessionId.collectAsStateWithLifecycle()
-    val signOutCredentialManager = remember(context) { CredentialManager.create(context) }
+    val signOutCredentialManagerLazy = remember(context) { lazy { CredentialManager.create(context) } }
     LaunchedEffect(currentUserId, currentSessionId, authRepository) {
         if (currentSessionId.isNotBlank()) {
             authRepository.observeSessionRevoked(currentUserId, currentSessionId).collect { revoked ->
                 if (revoked) {
-                    settingsVm.signOut(signOutCredentialManager)
+                    settingsVm.signOut(signOutCredentialManagerLazy.value)
                 }
             }
         }
@@ -420,9 +420,9 @@ fun MainAppNavHost(
             wasOffline = true
         } else if (wasOffline) {
             wasOffline = false
-            MessageOutboxScheduler.enqueueFlush(app)
             val senderName = currentUserProfile?.displayName?.ifBlank { "مستخدم وصال" } ?: "مستخدم وصال"
             launch(Dispatchers.IO) {
+                MessageOutboxScheduler.enqueueFlush(app)
                 runCatching { chatRepository.processPendingOutbox(senderName) }
             }
             launch(Dispatchers.IO) {
@@ -437,14 +437,18 @@ fun MainAppNavHost(
     LaunchedEffect(currentUserId, chatRepository, app) {
         chatRepository.observeScheduledMessages(currentUserId)
             .collect { scheduledList ->
-                ScheduledMessageScheduler.syncPending(app, scheduledList)
+                withContext(Dispatchers.IO) {
+                    ScheduledMessageScheduler.syncPending(app, scheduledList)
+                }
             }
     }
 
     LaunchedEffect(currentUserId, chatRepository, app) {
         chatRepository.observePendingOutboxMessages(currentUserId)
             .collect { pendingOutbox ->
-                MessageOutboxScheduler.syncPending(app, pendingOutbox)
+                withContext(Dispatchers.IO) {
+                    MessageOutboxScheduler.syncPending(app, pendingOutbox)
+                }
             }
     }
 
@@ -465,11 +469,11 @@ fun MainAppNavHost(
         }
     }
 
-    LaunchedEffect(launchRequestNonce, launchChatId, launchMessageId, launchCallId, launchQrUsername) {
+    LaunchedEffect(launchRequestNonce, launchChatId, launchMessageId, launchCallId, launchAutoAccept, launchQrUsername) {
         when {
             launchCallId.isNotBlank() -> {
                 WesalNotificationHelper.cancelCallNotification(context, launchCallId)
-                navController.navigate(Routes.callRoute(launchCallId, autoAccept = false)) {
+                navController.navigate(Routes.callRoute(launchCallId, autoAccept = launchAutoAccept)) {
                     launchSingleTop = true
                 }
                 onConsumeLaunchTarget()
@@ -497,16 +501,16 @@ fun MainAppNavHost(
             }
             return@LaunchedEffect
         }
-        val isOneToOneAudio = !ringing.groupCall && ringing.resolvedCallType() == CallType.AUDIO
+        val isOneToOneCall = !ringing.groupCall
         val isBackgrounded = !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-        if (isOneToOneAudio && isBackgrounded && ringing.id != lastNotifiedCallId && notificationsEnabled && callAlertsEnabled) {
+        if (isOneToOneCall && isBackgrounded && ringing.id != lastNotifiedCallId && notificationsEnabled && callAlertsEnabled) {
             lastNotifiedCallId = ringing.id
             val callerName = directoryMap[ringing.callerId]?.displayName?.takeIf { it.isNotBlank() }
                 ?: ringing.callerName
             WesalNotificationHelper.showIncomingCallNotification(
                 context = context,
                 callerName = callerName,
-                isVideo = false,
+                isVideo = ringing.resolvedCallType() == CallType.VIDEO,
                 callId = ringing.id,
             )
         }
@@ -597,6 +601,7 @@ fun MainAppNavHost(
             HomeTabsShell(
                 homeViewModel = homeVm,
                 statusViewModel = statusVm,
+                callsViewModel = callsVm,
                 settingsViewModel = settingsVm,
                 authRepository = authRepository,
                 onOpenChat = { chatId ->
@@ -607,6 +612,12 @@ fun MainAppNavHost(
                 },
                 onOpenContacts = {
                     navController.navigate(Routes.CONTACTS)
+                },
+                onOpenCall = { callId ->
+                    if (callId.isNotBlank()) navController.navigate(Routes.callRoute(callId, autoAccept = false))
+                },
+                onAcceptCall = { callId ->
+                    if (callId.isNotBlank()) navController.navigate(Routes.callRoute(callId, autoAccept = true))
                 },
                 onOpenContactInfo = { peerId ->
                     if (peerId.isNotBlank()) navController.navigate(Routes.contactInfoRoute(peerId))
@@ -669,7 +680,7 @@ fun MainAppNavHost(
                     if (peerId.isNotBlank()) navController.navigate(Routes.contactInfoRoute(peerId))
                 },
                 onOpenNewGroup = {
-                    requestedHomeTab = 2
+                    requestedHomeTab = 3
                     homeCreateGroupTrigger++
                     navController.popBackStack()
                 },
@@ -928,6 +939,22 @@ fun MainAppNavHost(
         }
 
         composable(Routes.BOOKMARKS) {
+            val bookmarksAndNotificationsVm: BookmarksAndNotificationsViewModel = viewModel(
+                viewModelStoreOwner = sessionViewModelStoreOwner,
+                key = "bookmarks_notifs_$currentUserId",
+                factory = viewModelFactory {
+                    initializer {
+                        BookmarksAndNotificationsViewModel(
+                            authRepository = authRepository,
+                            chatRepository = chatRepository,
+                            callRepository = callRepository,
+                            statusRepository = statusRepository,
+                            themePreferencesRepository = themePreferencesRepository,
+                            currentUserId = currentUserId,
+                        )
+                    }
+                },
+            )
             StarredMessagesScreen(
                 viewModel = bookmarksAndNotificationsVm,
                 onBack = { navController.popBackStack() },
@@ -938,6 +965,22 @@ fun MainAppNavHost(
         }
 
         composable(Routes.NOTIFICATIONS) {
+            val bookmarksAndNotificationsVm: BookmarksAndNotificationsViewModel = viewModel(
+                viewModelStoreOwner = sessionViewModelStoreOwner,
+                key = "bookmarks_notifs_$currentUserId",
+                factory = viewModelFactory {
+                    initializer {
+                        BookmarksAndNotificationsViewModel(
+                            authRepository = authRepository,
+                            chatRepository = chatRepository,
+                            callRepository = callRepository,
+                            statusRepository = statusRepository,
+                            themePreferencesRepository = themePreferencesRepository,
+                            currentUserId = currentUserId,
+                        )
+                    }
+                },
+            )
             NotificationsCenterScreen(
                 viewModel = bookmarksAndNotificationsVm,
                 directoryMap = directoryMap,
@@ -1043,16 +1086,14 @@ fun MainAppNavHost(
         }
     }
 
-        val activeAudioIncoming = incomingCall?.takeIf {
-            !it.groupCall && it.resolvedCallType() == CallType.AUDIO
-        }
+        val activeIncomingCall = incomingCall?.takeIf { !it.groupCall }
         AnimatedVisibility(
-            visible = activeAudioIncoming != null && currentRoute != Routes.CALL,
+            visible = activeIncomingCall != null && currentRoute != Routes.CALL,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding(),
         ) {
-            val ringing = activeAudioIncoming
+            val ringing = activeIncomingCall
             if (ringing != null) {
                 IncomingCallGlassBanner(
                     call = ringing,
@@ -1088,13 +1129,13 @@ fun MainAppNavHost(
 internal fun HomeTabsShell(
     homeViewModel: HomeViewModel,
     statusViewModel: StatusViewModel,
-    @Suppress("UNUSED_PARAMETER") callsViewModel: CallsViewModel? = null,
+    callsViewModel: CallsViewModel? = null,
     settingsViewModel: SettingsViewModel,
     authRepository: AuthRepository,
     onOpenChat: (String) -> Unit,
     onOpenRealtimeChat: (String) -> Unit = {},
     onOpenContacts: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onOpenCall: (String) -> Unit = {},
+    onOpenCall: (String) -> Unit = {},
     @Suppress("UNUSED_PARAMETER") onAcceptCall: (String) -> Unit = {},
     onOpenContactInfo: (String) -> Unit,
     onOpenGlobalSearch: () -> Unit,
@@ -1120,6 +1161,7 @@ internal fun HomeTabsShell(
         listOf(
             BottomTab(R.string.tab_chats, Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, "tab_chats"),
             BottomTab(R.string.tab_status, Icons.Rounded.DonutLarge, Icons.Outlined.DonutLarge, "tab_status"),
+            BottomTab(R.string.tab_calls, Icons.Rounded.Call, Icons.Outlined.Call, "tab_calls"),
             BottomTab(R.string.tab_communities, Icons.Rounded.Groups, Icons.Outlined.Groups, "tab_communities"),
             BottomTab(R.string.tab_settings, Icons.Rounded.Settings, Icons.Outlined.Settings, "tab_settings"),
         )
@@ -1129,15 +1171,16 @@ internal fun HomeTabsShell(
     var openFoldersTrigger by remember { mutableIntStateOf(0) }
     var openChannelsTrigger by remember { mutableIntStateOf(0) }
     var photoStatusTrigger by remember { mutableIntStateOf(0) }
+    var newCallTrigger by remember { mutableIntStateOf(0) }
     var createCommunityTrigger by remember { mutableIntStateOf(0) }
     var joinInviteTrigger by remember { mutableIntStateOf(0) }
     var communitiesSearchTrigger by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(externalSelectedTab, externalCreateGroupTrigger, externalOpenChannelsTrigger) {
         if (externalCreateGroupTrigger > 0) {
-            selectedTabIndex = 2
+            selectedTabIndex = 3
             createCommunityTrigger++
-            onExternalTabConsumed(2)
+            onExternalTabConsumed(3)
             onCreateGroupTriggerConsumed()
         } else if (externalOpenChannelsTrigger > 0) {
             selectedTabIndex = 0
@@ -1152,6 +1195,7 @@ internal fun HomeTabsShell(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val allChats by homeViewModel.allChats.collectAsStateWithLifecycle()
+    val missedCallsCount by (callsViewModel?.missedCallsCount ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0) }).collectAsStateWithLifecycle()
     val tokens = WesalThemeTokens.colors
 
     val totalUnread = remember(allChats) {
@@ -1182,16 +1226,21 @@ internal fun HomeTabsShell(
 
             val chatsTabLabel = stringResource(tabs[0].titleRes)
             val statusTabLabel = stringResource(tabs[1].titleRes)
-            val communitiesTabLabel = stringResource(tabs[2].titleRes)
-            val settingsTabLabel = stringResource(tabs[3].titleRes)
-            val dockItems = remember(totalUnread, chatsTabLabel, statusTabLabel, communitiesTabLabel, settingsTabLabel) {
-                val labels = listOf(chatsTabLabel, statusTabLabel, communitiesTabLabel, settingsTabLabel)
+            val callsTabLabel = stringResource(tabs[2].titleRes)
+            val communitiesTabLabel = stringResource(tabs[3].titleRes)
+            val settingsTabLabel = stringResource(tabs[4].titleRes)
+            val dockItems = remember(totalUnread, missedCallsCount, chatsTabLabel, statusTabLabel, callsTabLabel, communitiesTabLabel, settingsTabLabel) {
+                val labels = listOf(chatsTabLabel, statusTabLabel, callsTabLabel, communitiesTabLabel, settingsTabLabel)
                 tabs.mapIndexed { index, tab ->
                     DockTabItem(
                         title = labels[index],
                         selectedIcon = tab.selectedIcon,
                         unselectedIcon = tab.unselectedIcon,
-                        badgeCount = if (index == 0) totalUnread else 0,
+                        badgeCount = when (index) {
+                            0 -> totalUnread
+                            2 -> missedCallsCount
+                            else -> 0
+                        },
                         testTag = tab.testTag,
                     )
                 }
@@ -1346,6 +1395,24 @@ internal fun HomeTabsShell(
                                 }
 
                                 2 -> FloatingActionButton(
+                                    onClick = { newCallTrigger++ },
+                                    interactionSource = fabInteraction,
+                                    elevation = fabElevation,
+                                    containerColor = tokens.accentSolid,
+                                    contentColor = tokens.onAccentSolid,
+                                    shape = fabShape,
+                                    modifier = Modifier
+                                        .wesalPressScale(fabInteraction, pressedScale = WesalMotion.PressScaleCompact)
+                                        .testTag("new_call_fab"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Call,
+                                        contentDescription = "مكالمة جديدة",
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+
+                                3 -> FloatingActionButton(
                                     onClick = { createCommunityTrigger++ },
                                     interactionSource = fabInteraction,
                                     elevation = fabElevation,
@@ -1397,7 +1464,7 @@ internal fun HomeTabsShell(
                                         onOpenContacts = onOpenContacts,
                                         onOpenBookmarks = onOpenBookmarks,
                                         onCreateGroupClick = {
-                                            selectedTabIndex = 2
+                                            selectedTabIndex = 3
                                             createCommunityTrigger++
                                         },
                                         onOpenRealtimeChat = onOpenRealtimeChat,
@@ -1412,9 +1479,19 @@ internal fun HomeTabsShell(
                                         onOpenChat = onOpenChat,
                                         onOpenContactInfo = onOpenContactInfo,
                                         followedChannels = followedChannels,
-                                        onOpenCommunities = { selectedTabIndex = 2 },
+                                        onOpenCommunities = { selectedTabIndex = 3 },
                                     )
-                                    2 -> CommunitiesTabScreen(
+                                    2 -> if (callsViewModel != null) {
+                                        CallsTabScreen(
+                                            viewModel = callsViewModel,
+                                            onOpenCall = onOpenCall,
+                                            onOpenContactInfo = onOpenContactInfo,
+                                            onOpenContacts = onOpenContacts,
+                                            bottomPadding = bottomPad,
+                                            newCallTrigger = newCallTrigger,
+                                        )
+                                    }
+                                    3 -> CommunitiesTabScreen(
                                         viewModel = homeViewModel,
                                         onOpenChat = onOpenChat,
                                         bottomPadding = bottomPad,
@@ -1422,7 +1499,7 @@ internal fun HomeTabsShell(
                                         joinInviteTrigger = joinInviteTrigger,
                                         toggleSearchTrigger = communitiesSearchTrigger,
                                     )
-                                    3 -> SettingsTabScreen(
+                                    4 -> SettingsTabScreen(
                                         viewModel = settingsViewModel,
                                         authRepository = authRepository,
                                         onOpenChat = onOpenChat,
@@ -1524,7 +1601,7 @@ private fun IncomingCallGlassBanner(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "مكالمة صوتية واردة…",
+                    text = if (call.resolvedCallType() == CallType.VIDEO) "مكالمة فيديو واردة…" else "مكالمة صوتية واردة…",
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.accentInk,
                 )

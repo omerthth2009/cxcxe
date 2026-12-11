@@ -28,6 +28,7 @@ import com.example.data.model.MessageTranslationUiState
 import com.example.data.model.MessageType
 import com.example.data.model.NotificationTonePreset
 import com.example.data.model.OutboxMessage
+import com.example.data.model.OutboxStatus
 import com.example.data.model.PrivateUser
 import com.example.data.model.RsvpResponse
 import com.example.data.model.ScheduledMessage
@@ -168,27 +169,24 @@ class ChatRoomViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
     }
 
+    private val _optimisticMessages = MutableStateFlow<List<Message>>(emptyList())
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private val liveMessagesFlow = if (chatId.isBlank() || currentUserId.isBlank()) {
         flowOf(emptyList())
     } else {
         chatState
-            .map { state ->
-                val chat = (state as? UiState.Success)?.data
-                if (chat == null) null
-                else (chat.resolvedType() == ChatType.DIRECT || chat.pendingSync) &&
-                    (currentUserId in chat.participantIds)
-            }
+            .map { state -> (state as? UiState.Success)?.data != null }
             .distinctUntilChanged()
-            .flatMapLatest { filterByParticipant ->
-                if (filterByParticipant == null) {
+            .flatMapLatest { hasChat ->
+                if (!hasChat) {
                     flowOf(emptyList())
                 } else {
                     chatRepository.observeMessages(
                         chatId = chatId,
                         uid = currentUserId,
                         pageSize = PAGE_SIZE.toLong(),
-                        filterByParticipant = filterByParticipant,
+                        filterByParticipant = false,
                     )
                 }
             }
@@ -196,12 +194,17 @@ class ChatRoomViewModel(
     private val restoredMessagesFlow = authRepository.observeRestoredMessagesForChat(currentUserId, chatId)
         .catch { emit(emptyList()) }
 
+    val chatOutboxMessages: StateFlow<List<OutboxMessage>> = chatRepository.observeChatOutboxMessages(chatId, currentUserId)
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     val messagesState: StateFlow<UiState<List<Message>>> = combine(
         chatState,
         liveMessagesFlow,
         _olderMessages,
         restoredMessagesFlow,
-    ) { chatUi, live, older, restored ->
+        combine(_optimisticMessages, chatOutboxMessages) { opt, out -> opt to out },
+    ) { chatUi, live, older, restored, (optimistic, outbox) ->
         when (chatUi) {
             is UiState.Loading -> UiState.Loading
             is UiState.Error -> UiState.Error(chatUi.message)
@@ -209,24 +212,49 @@ class ChatRoomViewModel(
                 if (!paginationExhausted && live.size >= PAGE_SIZE) {
                     _hasMoreHistory.value = true
                 }
-                val activeKeys = HashSet<String>()
+                val activeChat = chatUi.data
+                val senderDisplay = currentUserProfile.value?.displayName?.takeIf { it.isNotBlank() } ?: "مستخدم وصال"
+                val activeParticipants = activeChat?.participantIds ?: emptyList()
+
+                val committedKeys = HashSet<String>()
                 older.forEach { msg ->
-                    if (msg.id.isNotBlank()) activeKeys.add(msg.id)
-                    msg.messageId?.takeIf { it.isNotBlank() }?.let { activeKeys.add(it) }
+                    if (msg.id.isNotBlank()) committedKeys.add(msg.id)
+                    msg.messageId?.takeIf { it.isNotBlank() }?.let { committedKeys.add(it) }
                 }
                 live.forEach { msg ->
-                    if (msg.id.isNotBlank()) activeKeys.add(msg.id)
-                    msg.messageId?.takeIf { it.isNotBlank() }?.let { activeKeys.add(it) }
+                    if (msg.id.isNotBlank()) committedKeys.add(msg.id)
+                    msg.messageId?.takeIf { it.isNotBlank() }?.let { committedKeys.add(it) }
                 }
+
                 val merged = LinkedHashMap<String, Message>()
                 restored.forEach { r ->
                     val key = r.effectiveMessageId()
-                    if (key.isNotBlank() && !r.deleted && key !in activeKeys && r.id !in activeKeys) {
+                    if (key.isNotBlank() && !r.deleted && key !in committedKeys && r.id !in committedKeys) {
                         merged[key] = r
                     }
                 }
-                older.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
-                live.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
+                older.forEach { if (it.id.isNotBlank()) merged[it.effectiveMessageId()] = it }
+                live.forEach { if (it.id.isNotBlank()) merged[it.effectiveMessageId()] = it }
+
+                // Outbox messages stay visible inline in the chat timeline until Firestore commits them
+                outbox.forEach { ob ->
+                    if (ob.id.isNotBlank() && ob.id !in committedKeys) {
+                        merged[ob.id] = ob.toPendingChatMessage(
+                            senderId = currentUserId,
+                            senderName = senderDisplay,
+                            participantIds = activeParticipants,
+                        )
+                    }
+                }
+
+                // Synchronous optimistic messages bridge the gap before Firestore/outbox snapshot emits
+                optimistic.forEach { opt ->
+                    val key = opt.effectiveMessageId()
+                    if (key.isNotBlank() && key !in committedKeys && opt.id !in committedKeys && !merged.containsKey(key)) {
+                        merged[key] = opt
+                    }
+                }
+
                 val sorted = merged.values.sortedWith(
                     compareBy<Message> { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                         .thenBy { it.id }
@@ -417,10 +445,6 @@ class ChatRoomViewModel(
 
     val chatScheduledMessages: StateFlow<List<ScheduledMessage>> = chatRepository.observeScheduledMessages(currentUserId)
         .map { list -> list.filter { it.chatId == chatId && it.status == "PENDING" } }
-        .catch { emit(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-
-    val chatOutboxMessages: StateFlow<List<OutboxMessage>> = chatRepository.observeChatOutboxMessages(chatId, currentUserId)
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -619,11 +643,12 @@ class ChatRoomViewModel(
         val oldestCursor = current.firstNotNullOfOrNull { it.createdAt } ?: return
         viewModelScope.launch {
             _isLoadingOlder.value = true
-            val activeChat = (chatState.value as? UiState.Success)?.data
-            val filterByParticipant = activeChat != null &&
-                (activeChat.resolvedType() == ChatType.DIRECT || activeChat.pendingSync) &&
-                (currentUserId in activeChat.participantIds)
-            chatRepository.fetchOlderMessages(chatId, oldestCursor, PAGE_SIZE, filterByParticipant)
+            chatRepository.fetchOlderMessages(
+                chatId = chatId,
+                beforeTimestamp = oldestCursor,
+                pageSize = PAGE_SIZE,
+                filterByParticipant = false,
+            )
                 .onSuccess { page ->
                     if (page.messages.isNotEmpty()) {
                         _olderMessages.update { prev ->
@@ -1263,11 +1288,69 @@ class ChatRoomViewModel(
         locationLng: Double? = null,
         locationLabel: String? = null,
         clearReplyAndDraftOnQueue: Boolean = false,
+        preallocatedId: String? = null,
         onQueued: (Boolean) -> Unit = {},
     ) {
         val senderName = currentUserProfile.value?.displayName ?: "مستخدم وصال"
+        val requiresStorageUpload = !localFilePath.isNullOrBlank()
+        val clientId = preallocatedId?.takeIf { it.isNotBlank() }
+            ?: if (requiresStorageUpload) {
+                "out_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            } else {
+                "msg_${UUID.randomUUID().toString().replace("-", "").take(20)}"
+            }
+        val activeChatCached = (chatState.value as? UiState.Success)?.data
+        val optimisticMessage = Message(
+            id = clientId,
+            messageId = clientId,
+            chatId = chatId,
+            senderId = currentUserId,
+            senderName = senderName,
+            participantIds = activeChatCached?.participantIds ?: emptyList(),
+            type = type.name,
+            text = text.trim().take(4000),
+            mediaBase64 = mediaBase64?.takeIf { it.isNotBlank() },
+            mediaUrl = mediaUrl?.takeIf { it.isNotBlank() },
+            storagePath = storagePath?.takeIf { it.isNotBlank() },
+            uploadStatus = if (requiresStorageUpload) OutboxStatus.QUEUED.name else null,
+            deliveryStatus = "SENDING",
+            thumbnailBase64 = thumbnailBase64?.takeIf { it.isNotBlank() },
+            thumbnailUrl = thumbnailUrl?.takeIf { it.isNotBlank() },
+            thumbnailStoragePath = thumbnailStoragePath?.takeIf { it.isNotBlank() },
+            width = width,
+            height = height,
+            fileName = fileName,
+            mimeType = mimeType,
+            fileSizeBytes = fileSizeBytes,
+            durationMs = durationMs,
+            waveform = waveform,
+            replyToId = replyToId,
+            replyPreview = replyPreview,
+            forwardedFrom = forwardedFrom,
+            pollQuestion = pollQuestion,
+            pollOptions = pollOptions ?: emptyList(),
+            pollAnonymous = pollAnonymous ?: false,
+            pollMultiChoice = pollMultiChoice ?: false,
+            ephemeral = ephemeral,
+            locationLat = locationLat,
+            locationLng = locationLng,
+            locationLabel = locationLabel,
+            deliveredTo = listOf(currentUserId).filter { it.isNotBlank() },
+            readBy = listOf(currentUserId).filter { it.isNotBlank() },
+            createdAt = Timestamp.now(),
+            pendingSync = true,
+            localFilePath = localFilePath,
+            localThumbnailPath = localThumbnailPath,
+        )
+        addOptimisticMessage(optimisticMessage)
+        if (clearReplyAndDraftOnQueue) {
+            _replyingTo.value = null
+            themePreferencesRepository?.clearChatDraft(chatId)
+        }
+
         val chat = resolveActiveChat()
         if (chat != null && !chat.canPost(currentUserId)) {
+            removeOptimisticMessage(clientId)
             _events.emit("النشر متاح للمشرفين فقط")
             onQueued(false)
             return
@@ -1277,11 +1360,9 @@ class ChatRoomViewModel(
         } else {
             null
         }
-        val requiresStorageUpload = !localFilePath.isNullOrBlank()
 
         // Pure Firestore messages (TEXT, POLL, LOCATION, inline attachments without local Storage upload)
-        // write straight into Firestore's persistent write queue so they appear immediately with pendingSync = true
-        // when offline, and sync automatically on reconnection without duplicate OutboxQueueStrip items.
+        // write straight into Firestore's persistent write queue while optimisticMessage displays at 0ms.
         if (!requiresStorageUpload && chat != null) {
             val directResult = chatRepository.sendMessage(
                 chat = chat,
@@ -1314,6 +1395,7 @@ class ChatRoomViewModel(
                 locationLng = locationLng,
                 locationLabel = locationLabel,
                 expiresAt = expiresAtMillis?.takeIf { it > 0L }?.let { Timestamp(Date(it)) },
+                messageId = clientId,
                 isOnline = isOnline.value,
             )
             directResult.onSuccess {
@@ -1321,13 +1403,12 @@ class ChatRoomViewModel(
                     enabled = inAppSoundsEnabled.value,
                     tone = notificationTone.value,
                 )
-                if (clearReplyAndDraftOnQueue) {
-                    _replyingTo.value = null
-                    themePreferencesRepository?.clearChatDraft(chatId)
-                }
+                removeOptimisticMessage(clientId)
                 onQueued(true)
             }.onFailure { err ->
-                _events.emit(err.localizedMessage ?: "تعذر إرسال الرسالة")
+                val reason = err.localizedMessage ?: "تعذر إرسال الرسالة"
+                markOptimisticMessageFailed(clientId, reason)
+                _events.emit(reason)
                 onQueued(false)
             }
             return
@@ -1366,13 +1447,19 @@ class ChatRoomViewModel(
             locationLng = locationLng,
             locationLabel = locationLabel,
             expiresAtMillis = expiresAtMillis,
+            outboxIdOverride = clientId,
         )
 
         val outbox = queuedResult.getOrElse { err ->
-            _events.emit(err.localizedMessage ?: "تعذر حفظ الرسالة للإرسال")
+            val reason = err.localizedMessage ?: "تعذر حفظ الرسالة للإرسال"
+            markOptimisticMessageFailed(clientId, reason)
+            _events.emit(reason)
             onQueued(false)
             return
         }
+
+        // Outbox flow now owns the pending card with identical ID; drop transient optimistic duplicate.
+        removeOptimisticMessage(clientId)
 
         // Schedule durable WorkManager delivery before attempting fast dispatch so process death never drops the message.
         appContext?.let { ctx -> MessageOutboxScheduler.enqueueFlush(ctx, outbox.id) }
@@ -1380,11 +1467,6 @@ class ChatRoomViewModel(
             enabled = inAppSoundsEnabled.value,
             tone = notificationTone.value,
         )
-
-        if (clearReplyAndDraftOnQueue) {
-            _replyingTo.value = null
-            themePreferencesRepository?.clearChatDraft(chatId)
-        }
         onQueued(true)
 
         if (!isOnline.value) {
@@ -1413,6 +1495,84 @@ class ChatRoomViewModel(
                 }
             }
         }
+    }
+
+    private fun addOptimisticMessage(message: Message) {
+        _optimisticMessages.update { existing ->
+            (existing.filterNot { it.id == message.id } + message)
+        }
+    }
+
+    private fun removeOptimisticMessage(messageId: String) {
+        _optimisticMessages.update { existing ->
+            existing.filterNot { it.id == messageId }
+        }
+    }
+
+    private fun markOptimisticMessageFailed(messageId: String, reason: String) {
+        _optimisticMessages.update { existing ->
+            existing.map { msg ->
+                if (msg.id == messageId) {
+                    msg.copy(deliveryStatus = "FAILED", sendFailedError = reason)
+                } else {
+                    msg
+                }
+            }
+        }
+    }
+
+    fun retryMessageSend(message: Message) {
+        val outboxMatch = chatOutboxMessages.value.firstOrNull { it.id == message.id }
+        if (outboxMatch != null) {
+            retryOutboxMessage(outboxMatch)
+            return
+        }
+        val optimisticMatch = _optimisticMessages.value.firstOrNull { it.id == message.id } ?: return
+        val cleared = optimisticMatch.copy(deliveryStatus = "SENDING", sendFailedError = null)
+        addOptimisticMessage(cleared)
+        viewModelScope.launch {
+            enqueueAndDispatchOutbox(
+                type = cleared.resolvedType(),
+                text = cleared.text,
+                mediaBase64 = cleared.mediaBase64,
+                mediaUrl = cleared.mediaUrl,
+                storagePath = cleared.storagePath,
+                localFilePath = cleared.localFilePath,
+                thumbnailBase64 = cleared.thumbnailBase64,
+                thumbnailUrl = cleared.thumbnailUrl,
+                thumbnailStoragePath = cleared.thumbnailStoragePath,
+                localThumbnailPath = cleared.localThumbnailPath,
+                width = cleared.width,
+                height = cleared.height,
+                fileName = cleared.fileName,
+                mimeType = cleared.mimeType,
+                fileSizeBytes = cleared.fileSizeBytes,
+                durationMs = cleared.durationMs,
+                waveform = cleared.waveform,
+                replyToId = cleared.replyToId,
+                replyPreview = cleared.replyPreview,
+                forwardedFrom = cleared.forwardedFrom,
+                pollQuestion = cleared.pollQuestion,
+                pollOptions = cleared.pollOptions.takeIf { it.isNotEmpty() },
+                pollAnonymous = cleared.pollAnonymous,
+                pollMultiChoice = cleared.pollMultiChoice,
+                ephemeral = cleared.ephemeral,
+                locationLat = cleared.locationLat,
+                locationLng = cleared.locationLng,
+                locationLabel = cleared.locationLabel,
+                clearReplyAndDraftOnQueue = false,
+                preallocatedId = cleared.id,
+            )
+        }
+    }
+
+    fun dismissOrCancelPendingMessage(messageId: String) {
+        val outboxMatch = chatOutboxMessages.value.firstOrNull { it.id == messageId }
+        if (outboxMatch != null) {
+            cancelOutboxMessage(outboxMatch.id)
+            return
+        }
+        removeOptimisticMessage(messageId)
     }
 
     fun retryOutboxMessage(item: OutboxMessage) {
@@ -1446,6 +1606,7 @@ class ChatRoomViewModel(
 
     fun cancelOutboxMessage(outboxId: String) {
         val existing = chatOutboxMessages.value.firstOrNull { it.id == outboxId }
+        removeOptimisticMessage(outboxId)
         viewModelScope.launch {
             val res = if (existing != null) {
                 chatRepository.cancelActiveUpload(existing)
@@ -1575,30 +1736,94 @@ class ChatRoomViewModel(
     }
 
     fun sendText(text: String, onResult: (Boolean) -> Unit = {}) {
+        val cleanText = text.trim().take(4000)
+        if (cleanText.isEmpty()) {
+            onResult(false)
+            return
+        }
         val reply = _replyingTo.value
+        val replyId = reply?.id?.takeIf { it.isNotBlank() }
+        val replyPrev = reply?.let { buildReplyPreview(it) }
+        val clientMsgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(20)}"
+        val senderName = currentUserProfile.value?.displayName ?: "مستخدم وصال"
+        val activeChatCached = (chatState.value as? UiState.Success)?.data
+        addOptimisticMessage(
+            Message(
+                id = clientMsgId,
+                messageId = clientMsgId,
+                chatId = chatId,
+                senderId = currentUserId,
+                senderName = senderName,
+                participantIds = activeChatCached?.participantIds ?: emptyList(),
+                type = MessageType.TEXT.name,
+                text = cleanText,
+                deliveryStatus = "SENDING",
+                replyToId = replyId,
+                replyPreview = replyPrev,
+                deliveredTo = listOf(currentUserId).filter { it.isNotBlank() },
+                readBy = listOf(currentUserId).filter { it.isNotBlank() },
+                createdAt = Timestamp.now(),
+                pendingSync = true,
+            )
+        )
+        _replyingTo.value = null
+        themePreferencesRepository?.let { repo -> viewModelScope.launch { repo.clearChatDraft(chatId) } }
+        onResult(true)
         clearTypingNow()
         viewModelScope.launch {
             enqueueAndDispatchOutbox(
                 type = MessageType.TEXT,
-                text = text,
-                replyToId = reply?.id?.takeIf { it.isNotBlank() },
-                replyPreview = reply?.let { buildReplyPreview(it) },
+                text = cleanText,
+                replyToId = replyId,
+                replyPreview = replyPrev,
                 clearReplyAndDraftOnQueue = true,
-                onQueued = onResult,
+                preallocatedId = clientMsgId,
+                onQueued = {},
             )
         }
     }
 
     fun sendThreadReply(replyTo: Message, text: String, onResult: (Boolean) -> Unit = {}) {
+        val cleanText = text.trim().take(4000)
+        if (cleanText.isEmpty()) {
+            onResult(false)
+            return
+        }
+        val replyId = replyTo.id.takeIf { it.isNotBlank() }
+        val replyPrev = buildReplyPreview(replyTo)
+        val clientMsgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(20)}"
+        val senderName = currentUserProfile.value?.displayName ?: "مستخدم وصال"
+        val activeChatCached = (chatState.value as? UiState.Success)?.data
+        addOptimisticMessage(
+            Message(
+                id = clientMsgId,
+                messageId = clientMsgId,
+                chatId = chatId,
+                senderId = currentUserId,
+                senderName = senderName,
+                participantIds = activeChatCached?.participantIds ?: emptyList(),
+                type = MessageType.TEXT.name,
+                text = cleanText,
+                deliveryStatus = "SENDING",
+                replyToId = replyId,
+                replyPreview = replyPrev,
+                deliveredTo = listOf(currentUserId).filter { it.isNotBlank() },
+                readBy = listOf(currentUserId).filter { it.isNotBlank() },
+                createdAt = Timestamp.now(),
+                pendingSync = true,
+            )
+        )
+        onResult(true)
         clearTypingNow()
         viewModelScope.launch {
             enqueueAndDispatchOutbox(
                 type = MessageType.TEXT,
-                text = text,
-                replyToId = replyTo.id.takeIf { it.isNotBlank() },
-                replyPreview = buildReplyPreview(replyTo),
+                text = cleanText,
+                replyToId = replyId,
+                replyPreview = replyPrev,
                 clearReplyAndDraftOnQueue = false,
-                onQueued = onResult,
+                preallocatedId = clientMsgId,
+                onQueued = {},
             )
         }
     }

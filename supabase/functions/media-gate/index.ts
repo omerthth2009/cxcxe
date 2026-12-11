@@ -11,28 +11,37 @@ import { createRemoteJWKSet, jwtVerify } from "https://esm.sh/jose@5.9.6";
 const EXPECTED_FIREBASE_PROJECT_ID = "wesal-ff549";
 const EXPECTED_FIRESTORE_DATABASE_ID = "(default)";
 
-const RAW_FIREBASE_PROJECT_ID =
-  typeof Deno !== "undefined" ? Deno.env.get("FIREBASE_PROJECT_ID")?.trim() : undefined;
-const RAW_FIRESTORE_DATABASE_ID =
-  typeof Deno !== "undefined" ? Deno.env.get("FIRESTORE_DATABASE_ID")?.trim() : undefined;
+function getRuntimeEnv(name: string): string {
+  if (typeof Deno === "undefined") return "";
+  return Deno.env.get(name)?.trim() ?? "";
+}
 
-const FIREBASE_PROJECT_ID =
-  RAW_FIREBASE_PROJECT_ID && RAW_FIREBASE_PROJECT_ID.length > 0
-    ? RAW_FIREBASE_PROJECT_ID
-    : EXPECTED_FIREBASE_PROJECT_ID;
-const FIRESTORE_DATABASE_ID =
-  RAW_FIRESTORE_DATABASE_ID && RAW_FIRESTORE_DATABASE_ID.length > 0
-    ? RAW_FIRESTORE_DATABASE_ID
-    : EXPECTED_FIRESTORE_DATABASE_ID;
-
-function validateEdgeRuntimeConfig(): string | null {
-  if (FIREBASE_PROJECT_ID !== EXPECTED_FIREBASE_PROJECT_ID) {
-    return `Server misconfiguration: FIREBASE_PROJECT_ID is '${FIREBASE_PROJECT_ID}' (expected '${EXPECTED_FIREBASE_PROJECT_ID}')`;
+export function validateEdgeRuntimeConfig(
+  envProvider: (name: string) => string = getRuntimeEnv,
+):
+  | { ok: true; firebaseProjectId: string; firestoreDatabaseId: string }
+  | { ok: false; error: string } {
+  const firebaseProjectId = envProvider("FIREBASE_PROJECT_ID").trim();
+  const firestoreDatabaseId = envProvider("FIRESTORE_DATABASE_ID").trim();
+  if (!firebaseProjectId) {
+    return { ok: false, error: "Server misconfiguration: missing FIREBASE_PROJECT_ID secret" };
   }
-  if (FIRESTORE_DATABASE_ID !== EXPECTED_FIRESTORE_DATABASE_ID) {
-    return `Server misconfiguration: FIRESTORE_DATABASE_ID is '${FIRESTORE_DATABASE_ID}' (expected '${EXPECTED_FIRESTORE_DATABASE_ID}')`;
+  if (firebaseProjectId !== EXPECTED_FIREBASE_PROJECT_ID) {
+    return {
+      ok: false,
+      error: `Server misconfiguration: FIREBASE_PROJECT_ID is '${firebaseProjectId}' (expected '${EXPECTED_FIREBASE_PROJECT_ID}')`,
+    };
   }
-  return null;
+  if (!firestoreDatabaseId) {
+    return { ok: false, error: "Server misconfiguration: missing FIRESTORE_DATABASE_ID secret" };
+  }
+  if (firestoreDatabaseId !== EXPECTED_FIRESTORE_DATABASE_ID) {
+    return {
+      ok: false,
+      error: `Server misconfiguration: FIRESTORE_DATABASE_ID is '${firestoreDatabaseId}' (expected '${EXPECTED_FIRESTORE_DATABASE_ID}')`,
+    };
+  }
+  return { ok: true, firebaseProjectId, firestoreDatabaseId };
 }
 
 const FIREBASE_JWKS = createRemoteJWKSet(
@@ -69,7 +78,7 @@ interface GateRequest {
 type PathTarget =
   | { kind: "voice"; bucket: "wesal-voice"; chatId: string; messageId: string }
   | { kind: "chat_media"; bucket: "wesal-chat-media"; chatId: string; messageId: string }
-  | { kind: "chat_file"; bucket: "wesal-chat-media"; chatId: string; ownerUid: string }
+  | { kind: "chat_file"; bucket: "wesal-chat-media"; chatId: string; ownerUid: string; fileName: string }
   | { kind: "status"; bucket: "wesal-statuses"; ownerUid: string; statusId: string }
   | { kind: "avatar"; bucket: "wesal-avatars"; ownerUid: string };
 
@@ -119,7 +128,13 @@ export function parseStoragePath(rawPath: string): { cleanPath: string; target: 
   if (parts.length === 4 && parts[0] === "chats" && isValidId(parts[1]) && isValidId(parts[2])) {
     return {
       cleanPath: clean,
-      target: { kind: "chat_file", bucket: "wesal-chat-media", chatId: parts[1], ownerUid: parts[2] },
+      target: {
+        kind: "chat_file",
+        bucket: "wesal-chat-media",
+        chatId: parts[1],
+        ownerUid: parts[2],
+        fileName: parts[3],
+      },
     };
   }
 
@@ -149,7 +164,10 @@ export function parseStoragePath(rawPath: string): { cleanPath: string; target: 
   return null;
 }
 
-async function verifyFirebaseToken(req: Request): Promise<{ uid: string; token: string } | null> {
+async function verifyFirebaseToken(
+  req: Request,
+  firebaseProjectId: string,
+): Promise<{ uid: string; token: string } | null> {
   const xFirebase = req.headers.get("x-firebase-auth")?.trim();
   const authHeader = req.headers.get("authorization")?.trim();
   const raw = xFirebase || authHeader || "";
@@ -158,8 +176,8 @@ async function verifyFirebaseToken(req: Request): Promise<{ uid: string; token: 
 
   try {
     const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
-      issuer: `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`,
-      audience: FIREBASE_PROJECT_ID,
+      issuer: `https://securetoken.google.com/${firebaseProjectId}`,
+      audience: firebaseProjectId,
       algorithms: ["RS256"],
     });
     const uid = typeof payload.sub === "string" ? payload.sub : "";
@@ -223,10 +241,12 @@ export interface AuthorizeDeps {
 async function fetchFirestoreDocument(
   docPath: string,
   firebaseIdToken: string,
+  firebaseProjectId: string,
+  firestoreDatabaseId: string,
 ): Promise<{ status: number; doc: FirestoreDocument | null }> {
   const url =
-    `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}` +
-    `/databases/${FIRESTORE_DATABASE_ID}/documents/${docPath}`;
+    `https://firestore.googleapis.com/v1/projects/${firebaseProjectId}` +
+    `/databases/${firestoreDatabaseId}/documents/${docPath}`;
   const resp = await fetch(url, {
     headers: {
       Authorization: `Bearer ${firebaseIdToken}`,
@@ -248,7 +268,20 @@ export async function authorizeRequest(
   reqBody: GateRequest,
   deps: AuthorizeDeps = {},
 ): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
-  const fetchDoc = deps.fetchDoc ?? fetchFirestoreDocument;
+  const fetchDoc =
+    deps.fetchDoc ??
+    ((docPath: string, token: string) => {
+      const cfg = validateEdgeRuntimeConfig();
+      if (!cfg.ok) {
+        throw new Error(cfg.error);
+      }
+      return fetchFirestoreDocument(
+        docPath,
+        token,
+        cfg.firebaseProjectId,
+        cfg.firestoreDatabaseId,
+      );
+    });
   const nowMs = deps.nowMs ?? (() => Date.now());
   const sizeBytes = Number(reqBody.fileSizeBytes ?? 0);
   const contentType = (reqBody.contentType ?? "").toLowerCase();
@@ -291,12 +324,15 @@ export async function authorizeRequest(
           );
           const msgFields = destMsgRes.doc?.fields;
           const isDeleted = getBoolean(msgFields, "deleted", false);
+          const fwdExpiresAtMs = getTimestampMillis(msgFields, "expiresAt");
+          const isExpired = fwdExpiresAtMs !== null && fwdExpiresAtMs <= nowMs();
           const msgStoragePath = getString(msgFields, "storagePath");
           const msgThumbStoragePath = getString(msgFields, "thumbnailStoragePath");
           if (
             destMsgRes.status === 200 &&
             !!msgFields &&
             !isDeleted &&
+            !isExpired &&
             (msgStoragePath === cleanPath || msgThumbStoragePath === cleanPath)
           ) {
             return { ok: true };
@@ -308,6 +344,34 @@ export async function authorizeRequest(
 
     if (!fields) {
       return { ok: false, status: 403, message: "Not authorized to access this conversation" };
+    }
+
+    function resolveChatFileCandidateIds(fileName: string, bodyMessageId: string): string[] {
+      if (bodyMessageId) {
+        return isValidId(bodyMessageId) && fileName.startsWith(`${bodyMessageId}_`)
+          ? [bodyMessageId]
+          : [];
+      }
+      const parts = fileName.split("_");
+      if (parts.length < 2) return [];
+      const maxParts = Math.min(parts.length - 1, 4);
+      const lengths: number[] = [];
+      if (fileName.startsWith("out_") || fileName.startsWith("msg_")) {
+        for (let k = 2; k <= maxParts; k++) lengths.push(k);
+        lengths.push(1);
+      } else {
+        for (let k = 1; k <= maxParts; k++) lengths.push(k);
+      }
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const k of lengths) {
+        const candidate = parts.slice(0, k).join("_");
+        if (isValidId(candidate) && !seen.has(candidate)) {
+          seen.add(candidate);
+          out.push(candidate);
+        }
+      }
+      return out;
     }
 
     if (action === "sign-upload") {
@@ -339,13 +403,31 @@ export async function authorizeRequest(
       ) {
         return { ok: false, status: 403, message: "messageId does not match target storagePath" };
       }
+      if (
+        bodyMessageId &&
+        target.kind === "chat_file" &&
+        (!isValidId(bodyMessageId) || !target.fileName.startsWith(`${bodyMessageId}_`))
+      ) {
+        return { ok: false, status: 403, message: "messageId does not match chat_file storagePath prefix" };
+      }
 
-      if (target.kind === "voice" || target.kind === "chat_media") {
-        // Verify the caller owns either the committed message (senderId === uid)
-        // or an uncommitted pending/retry outbox item targeting this exact chat & messageId
-        // before minting an upsert-enabled signed upload URL.
+      const candidateMessageIds =
+        target.kind === "voice" || target.kind === "chat_media"
+          ? (isValidId(target.messageId) ? [target.messageId] : [])
+          : resolveChatFileCandidateIds(target.fileName, bodyMessageId);
+
+      if (candidateMessageIds.length === 0) {
+        return { ok: false, status: 403, message: "messageId is required for media upload" };
+      }
+
+      // Verify the caller owns either the committed message (senderId === uid)
+      // or an uncommitted pending/retry outbox item targeting this exact chat & messageId
+      // before minting an upsert-enabled signed upload URL.
+      let authorizedUpload = false;
+      let explicitDenyMessage: string | null = null;
+      for (const targetMessageId of candidateMessageIds) {
         const msgRes = await fetchDoc(
-          `chats/${target.chatId}/messages/${target.messageId}`,
+          `chats/${target.chatId}/messages/${targetMessageId}`,
           firebaseToken,
         );
         if (msgRes.status === 200 && msgRes.doc?.fields) {
@@ -358,63 +440,58 @@ export async function authorizeRequest(
             msgSenderId !== uid ||
             isDeleted ||
             (msgChatId && msgChatId !== target.chatId) ||
-            (msgIdField && msgIdField !== target.messageId)
+            (msgIdField && msgIdField !== targetMessageId)
           ) {
-            return {
-              ok: false,
-              status: 403,
-              message: "Cannot overwrite or upload media for another sender's message",
-            };
+            explicitDenyMessage = "Cannot overwrite or upload media for another sender's message";
+            break;
           }
-        } else if (msgRes.status === 404) {
+          authorizedUpload = true;
+          break;
+        }
+        if (msgRes.status === 404) {
           const outboxRes = await fetchDoc(
-            `users/${uid}/outboxMessages/${target.messageId}`,
+            `users/${uid}/outboxMessages/${targetMessageId}`,
             firebaseToken,
           );
-          if (outboxRes.status !== 200 || !outboxRes.doc?.fields) {
-            return {
-              ok: false,
-              status: 403,
-              message: "Pending outbox upload not found for caller",
-            };
-          }
-          const outboxFields = outboxRes.doc.fields;
-          const outboxChatId = getString(outboxFields, "chatId");
-          const outboxStatus = getString(outboxFields, "status");
-          const outboxType = getString(outboxFields, "type");
-          if (outboxChatId !== target.chatId || outboxStatus === "CANCELLED") {
-            return {
-              ok: false,
-              status: 403,
-              message: "Outbox item does not authorize upload for this chat",
-            };
-          }
-          if (target.kind === "voice" && outboxType && outboxType !== "AUDIO") {
-            return {
-              ok: false,
-              status: 403,
-              message: "Outbox item type does not permit voice upload",
-            };
-          }
-          if (
-            target.kind === "chat_media" &&
-            outboxType &&
-            outboxType !== "IMAGE" &&
-            outboxType !== "VIDEO"
-          ) {
-            return {
-              ok: false,
-              status: 403,
-              message: "Outbox item type does not permit chat media upload",
-            };
+          if (outboxRes.status === 200 && outboxRes.doc?.fields) {
+            const outboxFields = outboxRes.doc.fields;
+            const outboxChatId = getString(outboxFields, "chatId");
+            const outboxStatus = getString(outboxFields, "status");
+            const outboxType = getString(outboxFields, "type");
+            if (outboxChatId !== target.chatId || outboxStatus === "CANCELLED") {
+              explicitDenyMessage = "Outbox item does not authorize upload for this chat";
+              break;
+            }
+            if (target.kind === "voice" && outboxType && outboxType !== "AUDIO") {
+              explicitDenyMessage = "Outbox item type does not permit voice upload";
+              break;
+            }
+            if (
+              target.kind === "chat_media" &&
+              outboxType &&
+              outboxType !== "IMAGE" &&
+              outboxType !== "VIDEO"
+            ) {
+              explicitDenyMessage = "Outbox item type does not permit chat media upload";
+              break;
+            }
+            if (target.kind === "chat_file" && outboxType && outboxType !== "FILE") {
+              explicitDenyMessage = "Outbox item type does not permit document upload";
+              break;
+            }
+            authorizedUpload = true;
+            break;
           }
         } else {
-          return {
-            ok: false,
-            status: 403,
-            message: "Unable to verify target message ownership",
-          };
+          explicitDenyMessage = "Unable to verify target message ownership";
+          break;
         }
+      }
+      if (explicitDenyMessage) {
+        return { ok: false, status: 403, message: explicitDenyMessage };
+      }
+      if (!authorizedUpload) {
+        return { ok: false, status: 403, message: "Pending outbox upload not found for caller" };
       }
 
       if (target.kind === "voice") {
@@ -463,7 +540,82 @@ export async function authorizeRequest(
       return { ok: true };
     }
 
-    return { ok: true };
+    // action === "sign-download" for origin chat media:
+    // Enforce committed message state (!deleted, !expired, matching storagePath) or sender pre-commit outbox.
+    const bodyChatId = (reqBody.chatId ?? "").trim();
+    if (bodyChatId && bodyChatId !== target.chatId) {
+      return { ok: false, status: 403, message: "chatId does not match target storagePath" };
+    }
+    const bodyMessageId = (reqBody.messageId ?? "").trim();
+    if (
+      bodyMessageId &&
+      (target.kind === "voice" || target.kind === "chat_media") &&
+      bodyMessageId !== target.messageId
+    ) {
+      return { ok: false, status: 403, message: "messageId does not match target storagePath" };
+    }
+    if (
+      bodyMessageId &&
+      target.kind === "chat_file" &&
+      (!isValidId(bodyMessageId) || !target.fileName.startsWith(`${bodyMessageId}_`))
+    ) {
+      return { ok: false, status: 403, message: "messageId does not match chat_file storagePath prefix" };
+    }
+
+    const candidateMessageIds =
+      target.kind === "voice" || target.kind === "chat_media"
+        ? (isValidId(target.messageId) ? [target.messageId] : [])
+        : resolveChatFileCandidateIds(target.fileName, bodyMessageId);
+
+    if (candidateMessageIds.length === 0) {
+      return { ok: false, status: 403, message: "messageId is required for media download" };
+    }
+
+    for (const targetMessageId of candidateMessageIds) {
+      const msgRes = await fetchDoc(
+        `chats/${target.chatId}/messages/${targetMessageId}`,
+        firebaseToken,
+      );
+      if (msgRes.status === 200 && msgRes.doc?.fields) {
+        const msgFields = msgRes.doc.fields;
+        if (getBoolean(msgFields, "deleted", false)) {
+          return { ok: false, status: 403, message: "Media is no longer available (message deleted)" };
+        }
+        const expiresAtMs = getTimestampMillis(msgFields, "expiresAt");
+        if (expiresAtMs !== null && expiresAtMs <= nowMs()) {
+          return { ok: false, status: 403, message: "Media has expired" };
+        }
+        const msgStoragePath = getString(msgFields, "storagePath");
+        const msgThumbStoragePath = getString(msgFields, "thumbnailStoragePath");
+        if (
+          (msgStoragePath || msgThumbStoragePath) &&
+          msgStoragePath !== cleanPath &&
+          msgThumbStoragePath !== cleanPath
+        ) {
+          return { ok: false, status: 403, message: "Storage path does not match target message" };
+        }
+        return { ok: true };
+      }
+
+      if (msgRes.status === 404) {
+        const outboxRes = await fetchDoc(
+          `users/${uid}/outboxMessages/${targetMessageId}`,
+          firebaseToken,
+        );
+        if (outboxRes.status === 200 && outboxRes.doc?.fields) {
+          const outboxFields = outboxRes.doc.fields;
+          const outboxChatId = getString(outboxFields, "chatId");
+          const outboxStatus = getString(outboxFields, "status");
+          if (outboxChatId === target.chatId && outboxStatus !== "CANCELLED") {
+            return { ok: true };
+          }
+        }
+      } else {
+        return { ok: false, status: 403, message: "Unable to verify target message access" };
+      }
+    }
+
+    return { ok: false, status: 403, message: "Target message not found or deleted" };
   }
 
   if (target.kind === "status") {
@@ -554,12 +706,12 @@ if (typeof Deno !== "undefined" && typeof Deno.serve === "function") {
   if (!supabaseUrl || !serviceRoleKey) {
     return jsonResponse({ error: "Server Supabase configuration missing" }, 500);
   }
-  const configError = validateEdgeRuntimeConfig();
-  if (configError) {
-    return jsonResponse({ error: configError }, 500);
+  const configResult = validateEdgeRuntimeConfig();
+  if (!configResult.ok) {
+    return jsonResponse({ error: configResult.error }, 500);
   }
 
-  const verified = await verifyFirebaseToken(req);
+  const verified = await verifyFirebaseToken(req, configResult.firebaseProjectId);
   if (!verified) {
     return jsonResponse({ error: "Invalid or expired Firebase ID token" }, 401);
   }

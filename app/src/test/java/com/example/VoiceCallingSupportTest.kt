@@ -9,12 +9,24 @@ import com.example.data.webrtc.IceServerConfigBuilder
 import com.example.data.webrtc.IceServerRepository
 import com.example.data.webrtc.WebRtcConnectionState
 import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class VoiceCallingSupportTest {
 
     @Test
@@ -127,5 +139,60 @@ class VoiceCallingSupportTest {
         assertFalse(noTokenResult.fromServer)
         assertFalse(noTokenResult.hasTurnRelay)
         assertEquals(3, noTokenResult.specs.size)
+        assertNotNull(noTokenResult.failureReason)
+    }
+
+    @Test
+    fun `iceServerRepository surfaces failureReason on HTTP 503 and reports TTL on valid TURN response`() = runBlocking {
+        var responseCode = 503
+        var responseJson = """{"error":"TURN relay secrets are not configured","configured":false,"ttlSeconds":0,"iceServers":[{"urls":["stun:stun.relay.metered.ca:80"]}]}"""
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(responseCode)
+                    .message("Response")
+                    .body(responseJson.toResponseBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val repo = IceServerRepository(
+            configProvider = {
+                SupabaseStorageConfig(
+                    baseUrl = "https://fdljfaohfwlqdcroxpen.supabase.co",
+                    anonKey = "sb_publishable_test_key",
+                )
+            },
+            okHttpClient = client,
+            firebaseTokenProvider = { "valid-token" },
+        )
+
+        val res503 = repo.fetchIceServersForCall("call_503")
+        assertFalse(res503.fromServer)
+        assertFalse(res503.hasTurnRelay)
+        assertEquals(0L, res503.ttlSeconds)
+        assertEquals(503, res503.httpStatusCode)
+        assertEquals("TURN relay secrets are not configured", res503.failureReason)
+
+        responseCode = 200
+        responseJson = """{"configured":true,"ttlSeconds":3600,"iceServers":[{"urls":["stun:stun.relay.metered.ca:80"]},{"urls":["turn:global.relay.metered.ca:80","turns:global.relay.metered.ca:443?transport=tcp"],"username":"u1","credential":"c1"}]}"""
+        val res200 = repo.fetchIceServersForCall("call_200")
+        assertTrue(res200.fromServer)
+        assertTrue(res200.hasTurnRelay)
+        assertEquals(3600L, res200.ttlSeconds)
+        assertEquals(200, res200.httpStatusCode)
+        assertNull(res200.failureReason)
+
+        val expired = IceServerRepository.parseEdgeIceServersJson(
+            rawJson = """{"configured":true,"ttlSeconds":0,"iceServers":[{"urls":["turn:global.relay.metered.ca:80"],"username":"u1","credential":"c1"}]}""",
+            fromServer = true,
+            httpStatusCode = 200,
+        )
+        assertFalse(expired.hasTurnRelay)
+        assertFalse(expired.fromServer)
+        assertEquals(0L, expired.ttlSeconds)
+        assertNotNull(expired.failureReason)
     }
 }

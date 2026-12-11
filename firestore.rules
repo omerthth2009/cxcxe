@@ -39,6 +39,17 @@ service cloud.firestore {
       return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
     }
 
+    function isOwnUidAppendOnlyList(newList, oldList, maxLen) {
+      return isBoundedStringList(newList, maxLen) &&
+             newList.hasAll(oldList) &&
+             newList.toSet().difference(oldList.toSet()).hasOnly([request.auth.uid]);
+    }
+
+    function isOwnUidMapMutation(newMap, oldMap) {
+      return newMap is map &&
+             newMap.diff(oldMap).affectedKeys().hasOnly([request.auth.uid]);
+    }
+
     // --- Validation Helpers ---
 
     function isReservedUsername(key) {
@@ -421,6 +432,7 @@ service cloud.firestore {
       return data.authorId == request.auth.uid || (
         data.active == true &&
         data.get('archived', false) == false &&
+        data.expiresAt > request.time &&
         !(request.auth.uid in data.get('excludedViewerIds', [])) &&
         (
           ('audienceUids' in data && request.auth.uid in data.audienceUids) ||
@@ -456,7 +468,10 @@ service cloud.firestore {
              (!('chatTitle' in data) || (data.chatTitle is string && data.chatTitle.size() <= 80)) &&
              (!('activeParticipantIds' in data) || isBoundedStringList(data.activeParticipantIds, 32)) &&
              data.callType in ['AUDIO', 'VIDEO'] &&
-             data.status in ['RINGING', 'ACTIVE', 'ENDED', 'MISSED', 'DECLINED'] &&
+             data.status in [
+               'INITIATING', 'RINGING', 'ACCEPTED', 'CONNECTING', 'ACTIVE',
+               'REJECTED', 'DECLINED', 'MISSED', 'CANCELLED', 'ENDED', 'FAILED'
+             ] &&
              data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
              (!('offerSdp' in data) || (data.offerSdp is string && data.offerSdp.size() <= 30000)) &&
              (!('answerSdp' in data) || (data.answerSdp is string && data.answerSdp.size() <= 30000)) &&
@@ -464,6 +479,47 @@ service cloud.firestore {
              (!('calleeVideoEnabled' in data) || data.calleeVideoEnabled is bool) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isTerminalCallStatus(status) {
+      return status in ['REJECTED', 'DECLINED', 'MISSED', 'CANCELLED', 'ENDED', 'FAILED'];
+    }
+
+    function isValidCallStatusTransition(prevStatus, nextStatus) {
+      return !isTerminalCallStatus(prevStatus) && (
+        nextStatus == prevStatus ||
+        (prevStatus == 'INITIATING' && nextStatus in ['RINGING', 'CANCELLED', 'FAILED', 'ENDED']) ||
+        (prevStatus == 'RINGING' && nextStatus in ['ACCEPTED', 'CONNECTING', 'ACTIVE', 'REJECTED', 'DECLINED', 'MISSED', 'CANCELLED', 'ENDED', 'FAILED']) ||
+        (prevStatus == 'ACCEPTED' && nextStatus in ['CONNECTING', 'ACTIVE', 'ENDED', 'FAILED', 'CANCELLED']) ||
+        (prevStatus == 'CONNECTING' && nextStatus in ['ACTIVE', 'ENDED', 'FAILED']) ||
+        (prevStatus == 'ACTIVE' && nextStatus in ['ENDED', 'FAILED'])
+      );
+    }
+
+    function isValidDirectCallTransition(prevStatus, nextStatus, callerId, calleeId, createdAt) {
+      return !isTerminalCallStatus(prevStatus) && (
+        nextStatus == prevStatus ||
+        (prevStatus == 'INITIATING' && (
+          (nextStatus == 'RINGING' && request.auth.uid == callerId) ||
+          (nextStatus == 'CANCELLED' && request.auth.uid == callerId) ||
+          (nextStatus in ['REJECTED', 'DECLINED'] && request.auth.uid == calleeId) ||
+          (nextStatus in ['ACCEPTED', 'CONNECTING'] && request.auth.uid == calleeId && request.time <= createdAt + duration.value(120, 's')) ||
+          (nextStatus in ['MISSED', 'FAILED'])
+        )) ||
+        (prevStatus == 'RINGING' && (
+          (nextStatus in ['ACCEPTED', 'CONNECTING'] && request.auth.uid == calleeId && request.time <= createdAt + duration.value(120, 's')) ||
+          (nextStatus in ['REJECTED', 'DECLINED'] && request.auth.uid == calleeId) ||
+          (nextStatus == 'CANCELLED' && request.auth.uid == callerId) ||
+          (nextStatus in ['MISSED', 'FAILED'])
+        )) ||
+        (prevStatus == 'ACCEPTED' && (
+          (nextStatus == 'CONNECTING' && request.auth.uid == calleeId) ||
+          (nextStatus == 'CANCELLED' && request.auth.uid == callerId) ||
+          (nextStatus in ['ACTIVE', 'ENDED', 'FAILED'])
+        )) ||
+        (prevStatus == 'CONNECTING' && nextStatus in ['ACTIVE', 'ENDED', 'FAILED']) ||
+        (prevStatus == 'ACTIVE' && nextStatus in ['ENDED', 'FAILED'])
+      );
     }
 
     // --- Collection 0: /usernames/{normalizedUsername} (Unique Username Index) ---
@@ -768,6 +824,141 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
+    function matchesInviteRedemption(redemptionData, inviteCode) {
+      return redemptionData.uid == request.auth.uid &&
+             redemptionData.inviteCode == inviteCode &&
+             redemptionData.redeemedAt >= request.time - duration.value(5, 'm');
+    }
+
+    function matchesValidInviteData(inviteData, chatId, currentParticipantCount) {
+      return inviteData.chatId == chatId &&
+             inviteData.get('revoked', false) == false &&
+             (!('expiresAt' in inviteData) || inviteData.expiresAt > request.time) &&
+             (!('maxUses' in inviteData) || currentParticipantCount < inviteData.maxUses);
+    }
+
+    function canJoinChatViaInvite(chatId, inviteCode) {
+      return inviteCode != '' &&
+             existsAfter(/databases/$(database)/documents/chats/$(chatId)/inviteRedemptions/$(request.auth.uid)) &&
+             matchesInviteRedemption(
+               getAfter(/databases/$(database)/documents/chats/$(chatId)/inviteRedemptions/$(request.auth.uid)).data,
+               inviteCode
+             ) &&
+             exists(/databases/$(database)/documents/invites/$(inviteCode)) &&
+             matchesValidInviteData(
+               get(/databases/$(database)/documents/invites/$(inviteCode)).data,
+               chatId,
+               existing().participantIds.size()
+             );
+    }
+
+    function canUpdateChatWithChangedKeys(chatId, changedKeys) {
+      return (
+        // Action 1: Participant updates last message preview or unread counts
+        (
+          changedKeys.hasOnly(['lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'updatedAt']) &&
+          request.auth.uid in existing().participantIds &&
+          incoming().participantIds == existing().participantIds &&
+          incoming().adminIds == existing().adminIds
+        ) ||
+        // Action 2: Group/Channel admin edits info, membership, permissions, or invite link
+        (
+          existing().type in ['GROUP', 'CHANNEL'] &&
+          changedKeys.hasOnly([
+            'title', 'description', 'participantIds', 'participantNames', 'adminIds',
+            'publicChannel', 'channelHandle', 'inviteCode', 'memberPermissions',
+            'subscriberCount', 'disappearAfterSeconds', 'themePreset', 'updatedAt'
+          ]) &&
+          request.auth.uid in existing().participantIds &&
+          request.auth.uid in existing().adminIds
+        ) ||
+        // Action 3: Participant pins or unpins a message in chat
+        (
+          changedKeys.hasOnly(['pinnedMessageId', 'pinnedMessagePreview', 'updatedAt']) &&
+          request.auth.uid in existing().participantIds &&
+          incoming().participantIds == existing().participantIds &&
+          incoming().adminIds == existing().adminIds
+        ) ||
+        // Action 4: Participant updates live typing status (own UID key only)
+        (
+          changedKeys.hasOnly(['typingUsers']) &&
+          request.auth.uid in existing().participantIds &&
+          incoming().participantIds == existing().participantIds &&
+          incoming().adminIds == existing().adminIds &&
+          'typingUsers' in incoming() &&
+          incoming().typingUsers.diff(existing().get('typingUsers', {})).affectedKeys().hasOnly([request.auth.uid]) &&
+          (!(request.auth.uid in incoming().typingUsers) || (incoming().typingUsers[request.auth.uid] is timestamp && incoming().typingUsers[request.auth.uid] <= request.time))
+        ) ||
+        // Action 5: Signed-in user subscribes to public channel OR joins private group/channel with verified invite redemption
+        (
+          existing().type in ['GROUP', 'CHANNEL'] &&
+          changedKeys.hasOnly(['participantIds', 'participantNames', 'unreadCounts', 'subscriberCount', 'updatedAt']) &&
+          !(request.auth.uid in existing().participantIds) &&
+          existing().participantIds.size() < 200 &&
+          request.auth.uid in incoming().participantIds &&
+          incoming().participantIds.hasAll(existing().participantIds) &&
+          incoming().participantIds.size() == existing().participantIds.size() + 1 &&
+          incoming().adminIds == existing().adminIds &&
+          isOwnUidMapMutation(incoming().participantNames, existing().participantNames) &&
+          (request.auth.uid in incoming().participantNames) &&
+          incoming().participantNames[request.auth.uid] is string &&
+          incoming().participantNames[request.auth.uid].size() >= 1 &&
+          incoming().participantNames[request.auth.uid].size() <= 60 &&
+          isOwnUidMapMutation(incoming().unreadCounts, existing().unreadCounts) &&
+          incoming().unreadCounts[request.auth.uid] == 0 &&
+          (!('subscriberCount' in incoming()) || incoming().subscriberCount == incoming().participantIds.size()) &&
+          (
+            (existing().type == 'CHANNEL' && existing().get('publicChannel', false) == true) ||
+            canJoinChatViaInvite(chatId, existing().get('inviteCode', ''))
+          )
+        ) ||
+        // Action 6: Existing member unsubscribes/leaves group or channel (own profile/unread keys only)
+        (
+          existing().type in ['GROUP', 'CHANNEL'] &&
+          changedKeys.hasOnly(['participantIds', 'participantNames', 'adminIds', 'unreadCounts', 'subscriberCount', 'updatedAt']) &&
+          request.auth.uid in existing().participantIds &&
+          !(request.auth.uid in incoming().participantIds) &&
+          existing().participantIds.hasAll(incoming().participantIds) &&
+          incoming().participantIds.size() == existing().participantIds.size() - 1 &&
+          isOwnUidMapMutation(incoming().participantNames, existing().participantNames) &&
+          !(request.auth.uid in incoming().participantNames) &&
+          isOwnUidMapMutation(incoming().unreadCounts, existing().unreadCounts) &&
+          !(request.auth.uid in incoming().unreadCounts) &&
+          (!('subscriberCount' in incoming()) || incoming().subscriberCount == incoming().participantIds.size()) &&
+          (
+            (!(request.auth.uid in existing().adminIds) && incoming().adminIds == existing().adminIds) ||
+            (
+              request.auth.uid in existing().adminIds &&
+              (
+                (existing().adminIds.size() > 1 && existing().adminIds.hasAll(incoming().adminIds) && incoming().adminIds.size() == existing().adminIds.size() - 1 && !(request.auth.uid in incoming().adminIds)) ||
+                (existing().adminIds.size() == 1 && incoming().adminIds.size() == 1 && incoming().participantIds.hasAll(incoming().adminIds))
+              )
+            )
+          )
+        ) ||
+        // Action 7: Participant configures disappearing timer or chat theme preset (admin-only on channels)
+        (
+          changedKeys.hasOnly(['disappearAfterSeconds', 'themePreset', 'updatedAt']) &&
+          request.auth.uid in existing().participantIds &&
+          incoming().participantIds == existing().participantIds &&
+          incoming().adminIds == existing().adminIds &&
+          (existing().type != 'CHANNEL' || request.auth.uid in existing().adminIds)
+        )
+      );
+    }
+
+    function matchesChatForRedemption(chatData, inviteCode) {
+      return chatData.type in ['GROUP', 'CHANNEL'] &&
+             !(request.auth.uid in chatData.participantIds) &&
+             chatData.get('inviteCode', '') == inviteCode;
+    }
+
+    function matchesInviteForRedemption(inviteData, chatId) {
+      return inviteData.chatId == chatId &&
+             inviteData.get('revoked', false) == false &&
+             (!('expiresAt' in inviteData) || inviteData.expiresAt > request.time);
+    }
+
     // --- Collection 3: /chats/{chatId} & Messages Subcollection ---
     match /chats/{chatId} {
       allow get: if isSignedIn() && isValidId(chatId) && (
@@ -797,75 +988,33 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(chatId) &&
-                       isValidChat(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().type == existing().type && (
-                         // Action 1: Participant updates last message preview or unread counts
-                         (
-                           request.auth.uid in existing().participantIds &&
-                           incoming().participantIds == existing().participantIds &&
-                           incoming().adminIds == existing().adminIds &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'updatedAt'])
-                         ) ||
-                         // Action 2: Group/Channel admin edits info, membership, permissions, or invite link
-                         (
-                           existing().type in ['GROUP', 'CHANNEL'] &&
-                           request.auth.uid in existing().participantIds &&
-                           request.auth.uid in existing().adminIds &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'title', 'description', 'participantIds', 'participantNames', 'adminIds',
-                             'publicChannel', 'channelHandle', 'inviteCode', 'memberPermissions',
-                             'subscriberCount', 'disappearAfterSeconds', 'themePreset', 'updatedAt'
-                           ])
-                         ) ||
-                         // Action 3: Participant pins or unpins a message in chat
-                         (
-                           request.auth.uid in existing().participantIds &&
-                           incoming().participantIds == existing().participantIds &&
-                           incoming().adminIds == existing().adminIds &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['pinnedMessageId', 'pinnedMessagePreview', 'updatedAt'])
-                         ) ||
-                         // Action 4: Participant updates live typing status (own UID key only)
-                         (
-                           request.auth.uid in existing().participantIds &&
-                           incoming().participantIds == existing().participantIds &&
-                           incoming().adminIds == existing().adminIds &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['typingUsers']) &&
-                           'typingUsers' in incoming() &&
-                           incoming().typingUsers.diff(existing().get('typingUsers', {})).affectedKeys().hasOnly([request.auth.uid]) &&
-                           (!(request.auth.uid in incoming().typingUsers) || (incoming().typingUsers[request.auth.uid] is timestamp && incoming().typingUsers[request.auth.uid] <= request.time))
-                         ) ||
-                         // Action 5: Signed-in user subscribes to public channel or joins via valid inviteCode
-                         (
-                           existing().type in ['GROUP', 'CHANNEL'] &&
-                           ((existing().type == 'CHANNEL' && existing().get('publicChannel', false) == true) || existing().get('inviteCode', '') != '') &&
-                           !(request.auth.uid in existing().participantIds) &&
-                           request.auth.uid in incoming().participantIds &&
-                           incoming().participantIds.hasAll(existing().participantIds) &&
-                           incoming().participantIds.size() == existing().participantIds.size() + 1 &&
-                           incoming().adminIds == existing().adminIds &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'participantNames', 'unreadCounts', 'subscriberCount', 'updatedAt'])
-                         ) ||
-                         // Action 6: Existing member unsubscribes/leaves group or channel
-                         (
-                           existing().type in ['GROUP', 'CHANNEL'] &&
-                           request.auth.uid in existing().participantIds &&
-                           !(request.auth.uid in incoming().participantIds) &&
-                           existing().participantIds.hasAll(incoming().participantIds) &&
-                           incoming().participantIds.size() == existing().participantIds.size() - 1 &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'participantNames', 'adminIds', 'unreadCounts', 'subscriberCount', 'updatedAt'])
-                         ) ||
-                         // Action 7: Participant configures disappearing timer or chat theme preset (admin-only on channels)
-                         (
-                           request.auth.uid in existing().participantIds &&
-                           incoming().participantIds == existing().participantIds &&
-                           incoming().adminIds == existing().adminIds &&
-                           (existing().type != 'CHANNEL' || request.auth.uid in existing().adminIds) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['disappearAfterSeconds', 'themePreset', 'updatedAt'])
-                         )
-                       );
+                       incoming().type == existing().type &&
+                       isValidChat(incoming()) &&
+                       canUpdateChatWithChangedKeys(chatId, incoming().diff(existing()).affectedKeys());
 
       allow delete: if false;
+
+      match /inviteRedemptions/{uid} {
+        allow get: if isSignedIn() && isValidId(chatId) && isValidId(uid) && request.auth.uid == uid;
+        allow list: if false;
+
+        allow create, update: if isSignedIn() &&
+                                 isValidId(chatId) &&
+                                 isValidId(uid) &&
+                                 request.auth.uid == uid &&
+                                 incoming().keys().hasAll(['uid', 'inviteCode', 'redeemedAt']) &&
+                                 incoming().keys().hasOnly(['uid', 'inviteCode', 'redeemedAt']) &&
+                                 incoming().uid == request.auth.uid &&
+                                 incoming().inviteCode is string && isValidId(incoming().inviteCode) &&
+                                 incoming().redeemedAt is timestamp && incoming().redeemedAt <= request.time &&
+                                 exists(/databases/$(database)/documents/chats/$(chatId)) &&
+                                 matchesChatForRedemption(get(/databases/$(database)/documents/chats/$(chatId)).data, incoming().inviteCode) &&
+                                 exists(/databases/$(database)/documents/invites/$(incoming().inviteCode)) &&
+                                 matchesInviteForRedemption(get(/databases/$(database)/documents/invites/$(incoming().inviteCode)).data, chatId);
+
+        allow delete: if false;
+      }
 
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && (
@@ -905,13 +1054,16 @@ service cloud.firestore {
                          incoming().senderId == request.auth.uid &&
                          request.auth.uid in incoming().participantIds &&
                          exists(/databases/$(database)/documents/chats/$(chatId)) &&
-                         request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+                         request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds &&
+                         incoming().participantIds.size() == get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds.size() &&
+                         incoming().participantIds.hasAll(get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds) &&
+                         get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds.hasAll(incoming().participantIds);
 
         // Consolidated rule structure; affectedKeys().hasOnly(...) preserves immutable fields without expanding full isValidMessage().
         allow update: if isSignedIn() &&
                          isValidId(chatId) &&
                          isValidId(messageId) && (
-                           // Branch A: Participant-only actions (read/delivery receipt, reveal ephemeral, important flag)
+                           // Branch A: Participant-only actions (append-only own UID for receipts/ephemeral reveal, important flag)
                            (
                              (
                                request.auth.uid in existing().participantIds ||
@@ -919,8 +1071,8 @@ service cloud.firestore {
                              ) && (
                                (
                                  incoming().diff(existing()).affectedKeys().hasOnly(['readBy', 'deliveredTo']) &&
-                                 (!('readBy' in incoming()) || isBoundedStringList(incoming().readBy, 200)) &&
-                                 (!('deliveredTo' in incoming()) || isBoundedStringList(incoming().deliveredTo, 200))
+                                 (!('readBy' in incoming().diff(existing()).affectedKeys()) || isOwnUidAppendOnlyList(incoming().readBy, existing().get('readBy', []), 200)) &&
+                                 (!('deliveredTo' in incoming().diff(existing()).affectedKeys()) || isOwnUidAppendOnlyList(incoming().deliveredTo, existing().get('deliveredTo', []), 200))
                                ) ||
                                (
                                  existing().deleted == false &&
@@ -931,7 +1083,7 @@ service cloud.firestore {
                                  existing().deleted == false &&
                                  existing().get('ephemeral', false) == true &&
                                  incoming().diff(existing()).affectedKeys().hasOnly(['revealedBy']) &&
-                                 isBoundedStringList(incoming().revealedBy, 200)
+                                 isOwnUidAppendOnlyList(incoming().revealedBy, existing().get('revealedBy', []), 200)
                                )
                              )
                            ) ||
@@ -961,7 +1113,7 @@ service cloud.firestore {
                              incoming().diff(existing()).affectedKeys().hasOnly(['pollClosed']) &&
                              (request.auth.uid == existing().senderId || request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.adminIds)
                            ) ||
-                           // Branch D: Participant or public-channel viewer reactions, poll votes, or view counters
+                           // Branch D: Participant or public-channel viewer reactions, poll votes, or view counters (own UID key only)
                            (
                              (
                                request.auth.uid in existing().participantIds ||
@@ -970,20 +1122,24 @@ service cloud.firestore {
                              ) && (
                                (
                                  existing().deleted == false &&
-                                 incoming().reactions is map &&
-                                 incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
+                                 incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) &&
+                                 isOwnUidMapMutation(incoming().reactions, existing().get('reactions', {})) &&
+                                 (!(request.auth.uid in incoming().reactions) || (incoming().reactions[request.auth.uid] is string && incoming().reactions[request.auth.uid].size() >= 1 && incoming().reactions[request.auth.uid].size() <= 16))
                                ) ||
                                (
                                  existing().deleted == false &&
                                  existing().type == 'POLL' &&
                                  existing().get('pollClosed', false) == false &&
-                                 incoming().pollVotes is map &&
-                                 incoming().diff(existing()).affectedKeys().hasOnly(['pollVotes'])
+                                 incoming().diff(existing()).affectedKeys().hasOnly(['pollVotes']) &&
+                                 isOwnUidMapMutation(incoming().pollVotes, existing().get('pollVotes', {})) &&
+                                 (!(request.auth.uid in incoming().pollVotes) || (incoming().pollVotes[request.auth.uid] is string && incoming().pollVotes[request.auth.uid].size() <= 32))
                                ) ||
                                (
                                  incoming().diff(existing()).affectedKeys().hasOnly(['viewedBy', 'viewCount']) &&
-                                 isBoundedStringList(incoming().viewedBy, 200) &&
-                                 incoming().viewCount is int && incoming().viewCount >= 0
+                                 isOwnUidAppendOnlyList(incoming().viewedBy, existing().get('viewedBy', []), 200) &&
+                                 incoming().viewCount is int &&
+                                 incoming().viewCount >= existing().get('viewCount', 0) &&
+                                 incoming().viewCount <= existing().get('viewCount', 0) + 1
                                )
                              )
                            )
@@ -1043,7 +1199,7 @@ service cloud.firestore {
       }
     }
 
-    // --- Collection 4: /invites/{inviteCode} (Direct exact-ID invite lookup, no enumeration) ---
+    // --- Collection 4: /invites/{inviteCode} (Admin-owned invite registry, no enumeration) ---
     match /invites/{inviteCode} {
       allow get: if isSignedIn() && isValidId(inviteCode);
       allow list: if false;
@@ -1051,15 +1207,39 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(inviteCode) &&
                        incoming().keys().hasAll(['chatId', 'chatTitle', 'chatType', 'createdBy', 'createdAt']) &&
-                       incoming().keys().hasOnly(['chatId', 'chatTitle', 'chatType', 'createdBy', 'createdAt']) &&
+                       incoming().keys().hasOnly(['chatId', 'chatTitle', 'chatType', 'createdBy', 'createdAt', 'expiresAt', 'maxUses', 'revoked']) &&
                        incoming().createdBy == request.auth.uid &&
                        incoming().chatId is string && isValidId(incoming().chatId) &&
                        incoming().chatTitle is string && incoming().chatTitle.size() <= 80 &&
                        incoming().chatType in ['GROUP', 'CHANNEL'] &&
-                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().get('revoked', false) == false &&
+                       (!('expiresAt' in incoming()) || (incoming().expiresAt is timestamp && incoming().expiresAt > incoming().createdAt)) &&
+                       (!('maxUses' in incoming()) || (incoming().maxUses is int && incoming().maxUses >= 1 && incoming().maxUses <= 10000)) &&
+                       existsAfter(/databases/$(database)/documents/chats/$(incoming().chatId)) &&
+                       getAfter(/databases/$(database)/documents/chats/$(incoming().chatId)).data.type == incoming().chatType &&
+                       request.auth.uid in getAfter(/databases/$(database)/documents/chats/$(incoming().chatId)).data.adminIds &&
+                       request.auth.uid in getAfter(/databases/$(database)/documents/chats/$(incoming().chatId)).data.participantIds &&
+                       getAfter(/databases/$(database)/documents/chats/$(incoming().chatId)).data.get('inviteCode', '') == inviteCode;
 
-      allow update: if false;
-      allow delete: if isSignedIn() && resource != null && isValidId(inviteCode) && existing().createdBy == request.auth.uid;
+      allow update: if isSignedIn() &&
+                       resource != null &&
+                       isValidId(inviteCode) &&
+                       exists(/databases/$(database)/documents/chats/$(existing().chatId)) &&
+                       request.auth.uid in get(/databases/$(database)/documents/chats/$(existing().chatId)).data.adminIds &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'expiresAt']) &&
+                       (!('revoked' in incoming()) || incoming().revoked is bool) &&
+                       (!('expiresAt' in incoming()) || (incoming().expiresAt is timestamp && incoming().expiresAt > existing().createdAt));
+
+      allow delete: if isSignedIn() &&
+                       resource != null &&
+                       isValidId(inviteCode) && (
+                         existing().createdBy == request.auth.uid ||
+                         (
+                           exists(/databases/$(database)/documents/chats/$(existing().chatId)) &&
+                           request.auth.uid in get(/databases/$(database)/documents/chats/$(existing().chatId)).data.adminIds
+                         )
+                       );
     }
 
     // --- Collection 5: /statuses/{statusId} ---
@@ -1072,6 +1252,7 @@ service cloud.firestore {
         resource.data.authorId == request.auth.uid ||
         (
           resource.data.active == true &&
+          resource.data.expiresAt > request.time &&
           ('audienceUids' in resource.data && request.auth.uid in resource.data.audienceUids)
         )
       );
@@ -1096,12 +1277,17 @@ service cloud.firestore {
                        incoming().authorId == existing().authorId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().expiresAt == existing().expiresAt && (
-                         // Action 1: Authorized viewer marks story seen or reacts to story
+                         // Action 1: Authorized viewer marks story seen or reacts to story (own UID only)
                          (
                            canViewerAccessStatus(existing()) &&
                            existing().active == true &&
                            existing().get('archived', false) == false &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['viewerIds', 'reactions'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['viewerIds', 'reactions']) &&
+                           (!('viewerIds' in incoming().diff(existing()).affectedKeys()) || isOwnUidAppendOnlyList(incoming().viewerIds, existing().get('viewerIds', []), 200)) &&
+                           (!('reactions' in incoming().diff(existing()).affectedKeys()) || (
+                             isOwnUidMapMutation(incoming().reactions, existing().get('reactions', {})) &&
+                             (!(request.auth.uid in incoming().reactions) || (incoming().reactions[request.auth.uid] is string && incoming().reactions[request.auth.uid].size() >= 1 && incoming().reactions[request.auth.uid].size() <= 16))
+                           ))
                          ) ||
                          // Action 2: Author updates caption, privacy/audience settings, or archive state
                          (
@@ -1114,6 +1300,50 @@ service cloud.firestore {
                        );
 
       allow delete: if isSignedIn() && resource != null && isValidId(statusId) && existing().authorId == request.auth.uid;
+    }
+
+    function isOwnUidActiveParticipantMutation(nextSet, prevSet) {
+      return nextSet.difference(prevSet).hasOnly([request.auth.uid]) &&
+             prevSet.difference(nextSet).hasOnly([request.auth.uid]);
+    }
+
+    function canUpdateCallFields(changedKeys) {
+      return changedKeys.hasOnly([
+        'status', 'durationSeconds', 'offerSdp', 'answerSdp',
+        'activeParticipantIds', 'callerVideoEnabled', 'calleeVideoEnabled', 'updatedAt'
+      ]) && (
+        (
+          existing().get('groupCall', false) == false &&
+          (!('offerSdp' in changedKeys) || (
+            request.auth.uid == existing().callerId &&
+            existing().status in ['INITIATING', 'RINGING', 'ACCEPTED', 'CONNECTING']
+          )) &&
+          (!('answerSdp' in changedKeys) || (
+            request.auth.uid == existing().calleeId &&
+            existing().status in ['INITIATING', 'RINGING', 'ACCEPTED', 'CONNECTING'] &&
+            incoming().status in ['ACCEPTED', 'CONNECTING']
+          )) &&
+          (!('callerVideoEnabled' in changedKeys) || request.auth.uid == existing().callerId) &&
+          (!('calleeVideoEnabled' in changedKeys) || request.auth.uid == existing().calleeId) &&
+          isValidDirectCallTransition(existing().status, incoming().status, existing().callerId, existing().calleeId, existing().createdAt)
+        ) ||
+        (
+          existing().get('groupCall', false) == true &&
+          isValidCallStatusTransition(existing().status, incoming().status) &&
+          (
+            !('activeParticipantIds' in changedKeys) ||
+            (
+              incoming().status == 'ENDED' &&
+              request.auth.uid == existing().callerId &&
+              incoming().activeParticipantIds.size() == 0
+            ) ||
+            isOwnUidActiveParticipantMutation(
+              incoming().activeParticipantIds.toSet(),
+              existing().get('activeParticipantIds', []).toSet()
+            )
+          )
+        )
+      );
     }
 
     // --- Collection 6: /calls/{callId} & WebRTC ICE Candidates ---
@@ -1136,22 +1366,35 @@ service cloud.firestore {
                        isValidCall(incoming()) &&
                        incoming().callerId == request.auth.uid &&
                        request.auth.uid in incoming().participantIds &&
-                       incoming().status == 'RINGING';
+                       incoming().status in ['INITIATING', 'RINGING'] &&
+                       (
+                         incoming().get('groupCall', false) == true ||
+                         (
+                           incoming().participantIds.size() == 2 &&
+                           incoming().calleeId in incoming().participantIds &&
+                           incoming().calleeId != incoming().callerId
+                         )
+                       ) &&
+                       (
+                         incoming().get('groupCall', false) == false ||
+                         !('chatId' in incoming()) ||
+                         !exists(/databases/$(database)/documents/chats/$(incoming().chatId)) ||
+                         request.auth.uid in get(/databases/$(database)/documents/chats/$(incoming().chatId)).data.participantIds
+                       );
 
       allow update: if isSignedIn() &&
                        isValidId(callId) &&
-                       isValidCall(incoming()) &&
                        request.auth.uid in existing().participantIds &&
-                       !(existing().status in ['ENDED', 'MISSED', 'DECLINED']) &&
+                       !isTerminalCallStatus(existing().status) &&
                        incoming().callerId == existing().callerId &&
                        incoming().calleeId == existing().calleeId &&
                        incoming().participantIds == existing().participantIds &&
                        incoming().callType == existing().callType &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'status', 'durationSeconds', 'offerSdp', 'answerSdp',
-                         'activeParticipantIds', 'callerVideoEnabled', 'calleeVideoEnabled', 'updatedAt'
-                       ]);
+                       incoming().get('groupCall', false) == existing().get('groupCall', false) &&
+                       incoming().durationSeconds >= existing().durationSeconds &&
+                       isValidCall(incoming()) &&
+                       canUpdateCallFields(incoming().diff(existing()).affectedKeys());
 
       allow delete: if false;
 

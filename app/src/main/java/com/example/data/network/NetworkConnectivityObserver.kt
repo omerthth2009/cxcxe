@@ -6,9 +6,13 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import com.example.lifecycle.ErrorDomain
 import com.example.lifecycle.WesalCrashlytics
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * Shared connectivity monitor backed by ConnectivityManager.NetworkCallback.
@@ -21,7 +25,10 @@ object NetworkConnectivityObserver {
     private var sharedReadOnlyFlow: StateFlow<Boolean>? = null
     @Volatile
     private var registered = false
+    @Volatile
+    private var registrationScheduled = false
     private val lock = Any()
+    private val observerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun isCurrentlyOnline(context: Context): Boolean {
         val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -38,7 +45,7 @@ object NetworkConnectivityObserver {
 
     fun observeOnlineStatus(context: Context): StateFlow<Boolean> {
         sharedReadOnlyFlow?.let { existing ->
-            if (registered) return existing
+            if (registered || registrationScheduled) return existing
         }
         val appCtx = context.applicationContext
         val flow = stateFlow ?: synchronized(lock) {
@@ -47,11 +54,24 @@ object NetworkConnectivityObserver {
                 sharedReadOnlyFlow = created.asStateFlow()
             }
         }
-        if (!registered) {
-            synchronized(lock) {
-                if (!registered) {
-                    flow.value = isCurrentlyOnline(appCtx)
-                    registered = registerCallback(appCtx, flow)
+        if (!registered && !registrationScheduled) {
+            val shouldRegister = synchronized(lock) {
+                if (!registered && !registrationScheduled) {
+                    registrationScheduled = true
+                    true
+                } else {
+                    false
+                }
+            }
+            if (shouldRegister) {
+                observerScope.launch {
+                    val current = runCatching { isCurrentlyOnline(appCtx) }.getOrDefault(flow.value)
+                    flow.value = current
+                    val ok = registerCallback(appCtx, flow)
+                    synchronized(lock) {
+                        registered = ok
+                        if (!ok) registrationScheduled = false
+                    }
                 }
             }
         }

@@ -26,6 +26,7 @@ registerHooks({
 const {
   authorizeCallParticipant,
   resolveIceServersFromSecrets,
+  validateEdgeRuntimeConfig,
 } = await import("./index.ts");
 
 function makeFetchDoc(docsMap) {
@@ -46,54 +47,65 @@ function docFields(obj) {
   return fields;
 }
 
-test("authorizeCallParticipant allows active 1-to-1 call participants and blocks outsiders or ended calls", async () => {
+test("authorizeCallParticipant allows active 1-to-1 call participants across non-terminal states and blocks outsiders or terminal calls", async () => {
+  const makeCallDoc = (status, groupCall = false) => ({
+    fields: docFields({
+      callerId: "uid_a",
+      calleeId: groupCall ? "chat_1" : "uid_b",
+      participantIds: groupCall ? ["uid_a", "uid_b", "uid_c"] : ["uid_a", "uid_b"],
+      groupCall,
+      status,
+    }),
+  });
   const docs = {
-    "calls/call_active": {
-      fields: docFields({
-        callerId: "uid_a",
-        calleeId: "uid_b",
-        participantIds: ["uid_a", "uid_b"],
-        groupCall: false,
-        status: "RINGING",
-      }),
-    },
-    "calls/call_ended": {
-      fields: docFields({
-        callerId: "uid_a",
-        calleeId: "uid_b",
-        participantIds: ["uid_a", "uid_b"],
-        groupCall: false,
-        status: "ENDED",
-      }),
-    },
-    "calls/call_group": {
-      fields: docFields({
-        callerId: "uid_a",
-        calleeId: "chat_1",
-        participantIds: ["uid_a", "uid_b", "uid_c"],
-        groupCall: true,
-        status: "ACTIVE",
-      }),
-    },
+    "calls/call_initiating": makeCallDoc("INITIATING"),
+    "calls/call_ringing": makeCallDoc("RINGING"),
+    "calls/call_accepted": makeCallDoc("ACCEPTED"),
+    "calls/call_connecting": makeCallDoc("CONNECTING"),
+    "calls/call_active": makeCallDoc("ACTIVE"),
+    "calls/call_ended": makeCallDoc("ENDED"),
+    "calls/call_rejected": makeCallDoc("REJECTED"),
+    "calls/call_declined": makeCallDoc("DECLINED"),
+    "calls/call_missed": makeCallDoc("MISSED"),
+    "calls/call_cancelled": makeCallDoc("CANCELLED"),
+    "calls/call_failed": makeCallDoc("FAILED"),
+    "calls/call_group": makeCallDoc("ACTIVE", true),
   };
   const deps = { fetchDoc: makeFetchDoc(docs) };
 
-  assert.deepEqual(
-    await authorizeCallParticipant("call_active", "uid_a", "tok_a", deps),
-    { ok: true },
-  );
-  assert.deepEqual(
-    await authorizeCallParticipant("call_active", "uid_b", "tok_b", deps),
-    { ok: true },
-  );
+  for (const callId of [
+    "call_initiating",
+    "call_ringing",
+    "call_accepted",
+    "call_connecting",
+    "call_active",
+  ]) {
+    assert.deepEqual(
+      await authorizeCallParticipant(callId, "uid_a", "tok_a", deps),
+      { ok: true },
+    );
+    assert.deepEqual(
+      await authorizeCallParticipant(callId, "uid_b", "tok_b", deps),
+      { ok: true },
+    );
+  }
 
-  const outsider = await authorizeCallParticipant("call_active", "uid_eve", "tok_e", deps);
+  const outsider = await authorizeCallParticipant("call_accepted", "uid_eve", "tok_e", deps);
   assert.equal(outsider.ok, false);
   assert.equal(outsider.status, 403);
 
-  const ended = await authorizeCallParticipant("call_ended", "uid_a", "tok_a", deps);
-  assert.equal(ended.ok, false);
-  assert.equal(ended.status, 403);
+  for (const terminalCallId of [
+    "call_ended",
+    "call_rejected",
+    "call_declined",
+    "call_missed",
+    "call_cancelled",
+    "call_failed",
+  ]) {
+    const res = await authorizeCallParticipant(terminalCallId, "uid_a", "tok_a", deps);
+    assert.equal(res.ok, false);
+    assert.equal(res.status, 403);
+  }
 
   const groupCall = await authorizeCallParticipant("call_group", "uid_a", "tok_a", deps);
   assert.equal(groupCall.ok, false);
@@ -162,4 +174,20 @@ test("resolveIceServersFromSecrets prefers dynamic Metered API credentials when 
   const turnEntry = resolved.iceServers.find((e) => e.username === "ephemeral_user");
   assert.ok(turnEntry);
   assert.equal(turnEntry.credential, "ephemeral_pass");
+});
+
+test("validateEdgeRuntimeConfig fails closed when Firebase runtime secrets are missing or mismatched", () => {
+  assert.equal(validateEdgeRuntimeConfig(() => "").ok, false);
+  assert.equal(
+    validateEdgeRuntimeConfig((k) => (k === "FIREBASE_PROJECT_ID" ? "wrong-id" : "(default)")).ok,
+    false,
+  );
+  assert.equal(
+    validateEdgeRuntimeConfig((k) => (k === "FIREBASE_PROJECT_ID" ? "wesal-ff549" : "custom-db")).ok,
+    false,
+  );
+  assert.deepEqual(
+    validateEdgeRuntimeConfig((k) => (k === "FIREBASE_PROJECT_ID" ? "wesal-ff549" : "(default)")),
+    { ok: true, projectId: "wesal-ff549", databaseId: "(default)" },
+  );
 });

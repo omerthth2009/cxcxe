@@ -11,7 +11,7 @@ This procedure verifies a clean clone/import of Wesal in **any** Google AI Studi
 | Firestore Database ID | `app/src/main/res/values/firebase_applet_config.xml` & `firebase.json` | `(default)` |
 | Supabase Client URL & Publishable Key | `backend-config.properties` | `https://fdljfaohfwlqdcroxpen.supabase.co` & `sb_publishable_HtPkF9lBmXfhqV1LhQH4cw_JLu61cFq` |
 | Supabase Project Ref & Edge Function Config | `supabase/config.toml` | `project_id = "fdljfaohfwlqdcroxpen"`, `[functions.media-gate] verify_jwt = false` |
-| Debug Signing Certificate | `debug.keystore.base64` -> `debug.keystore` | Alias `androiddebugkey`, SHA-1 `CF:8A:5A:8E:7F:92:CF:E7:23:E8:16:68:06:E7:19:E0:DC:BA:B1:66` |
+| Debug Signing Certificate | `debug.keystore.base64` -> `debug.keystore` | Alias `androiddebugkey`, SHA-1 `55:5F:DB:BF:BA:A7:A9:94:7F:04:2A:92:73:DA:4A:EB:F8:C6:2D:C4` |
 
 Conflicting `.env` or environment variable overrides for `SUPABASE_URL` / `SUPABASE_ANON_KEY`, `googleServices.missing.passthrough=true`, and any missing/mismatched `app/google-services.json` automatically fail the Gradle build via `validateBackendConfig`.
 
@@ -48,8 +48,8 @@ Conflicting `.env` or environment variable overrides for `SUPABASE_URL` / `SUPAB
 ### Debug Signing (Active in Debug Builds)
 - Keystore file: `debug.keystore` (decoded from `debug.keystore.base64`), alias `androiddebugkey`.
 - Fingerprints:
-  - **SHA-1:** `CF:8A:5A:8E:7F:92:CF:E7:23:E8:16:68:06:E7:19:E0:DC:BA:B1:66` (`cf8a5a8e7f92cfe723e8166806e719e0dcbab166`)
-  - **SHA-256:** `CD:3F:66:DB:6C:E0:1D:B3:64:E1:3C:01:42:32:16:AA:63:4D:11:FD:51:BA:B6:BD:63:7B:6D:B9:F0:CC:B2:E5`
+  - **SHA-1:** `55:5F:DB:BF:BA:A7:A9:94:7F:04:2A:92:73:DA:4A:EB:F8:C6:2D:C4` (`555fdbbfbaa7a9947f042a9273da4aebf8c62dc4`)
+  - **SHA-256:** `CB:89:28:B8:89:0C:41:33:27:22:14:73:46:AD:E0:84:4D:62:C2:BA:24:C2:CF:D8:E3:0D:16:5F:19:84:F5:2F`
 - Both SHA-1 and SHA-256 must be registered in Firebase Console -> Project `wesal-ff549` -> Android app `com.wesal.messaging.wesalff549` (`1:88281940418:android:09cc7d6eff5f30b85f965b`), followed by downloading the updated `app/google-services.json`.
 
 ### Release Signing (Separate Production Requirement)

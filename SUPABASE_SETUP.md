@@ -3,71 +3,60 @@
 > **Permanent Supabase Configuration (GitHub Single Source of Truth):**
 > - **Project Reference:** `fdljfaohfwlqdcroxpen` (tracked in `supabase/config.toml`)
 > - **Project URL:** `https://fdljfaohfwlqdcroxpen.supabase.co` (tracked in `backend-config.properties`)
-> - **Required Server-Side Edge Function Secrets (`media-gate`):** `FIREBASE_PROJECT_ID=wesal-ff549`, `FIRESTORE_DATABASE_ID=(default)`
+> - **Required Server-Side Edge Function Secrets (`media-gate` & `turn-ice`):** `FIREBASE_PROJECT_ID=wesal-ff549`, `FIRESTORE_DATABASE_ID=(default)`
+> - **Required Server-Side TURN Secrets (`turn-ice`):** `METERED_TURN_USERNAME` + `METERED_TURN_CREDENTIAL` (or dynamic `METERED_API_KEY` + `METERED_APP_DOMAIN`)
 > - Never create another Supabase project, replace `fdljfaohfwlqdcroxpen`, overwrite production secrets with guesses, or commit `SUPABASE_SERVICE_ROLE_KEY`.
 
-Wesal uses **Firebase Authentication** and **Cloud Firestore** for user identity, contacts, chat metadata, and security rules, and **Supabase Storage (Free plan)** for media files (voice messages up to 2 minutes, chat images/videos/documents, image/video stories, and profile avatars).
+Wesal uses **Firebase Authentication** and **Cloud Firestore** for user identity, contacts, chat metadata, and security rules, and **Supabase** (`fdljfaohfwlqdcroxpen`) for:
+- **Storage** (`wesal-voice`, `wesal-chat-media`, `wesal-statuses`, `wesal-avatars`), gated by Edge Function `media-gate`.
+- **WebRTC TURN/STUN Issuance**, gated by Edge Function `turn-ice` for active 1-to-1 voice calls.
 
-All media buckets are locked behind a Supabase Edge Function (`media-gate`) that:
-1. Verifies the caller's **Firebase Auth ID Token** using Google's public JWKS.
-2. Verifies **Cloud Firestore permissions** (conversation `participantIds`, admin/send permissions, and story audience rules) using the caller's Firebase ID token.
-3. Mints short-lived **signed upload/download URLs** using `SUPABASE_SERVICE_ROLE_KEY` strictly on the server—never inside the Android app.
-
----
-
-## 1. Create a Free Supabase Project (No Payment Card Required)
-1. Go to [https://supabase.com](https://supabase.com) and sign in / create a free account.
-2. Click **New Project**, choose the **Free** plan, pick a region near your users, and create the project.
-3. Once provisioned, open **Project Settings -> API** and copy:
-   - **Project URL** (`https://<your-project-ref>.supabase.co`)
-   - **anon / public** key (`eyJ...`)
-   > ⚠️ Never copy `service_role` into Android `.env`, `BuildConfig`, or client source code.
+Both Edge Functions:
+1. Verify the caller's **Firebase Auth ID Token** (`X-Firebase-Auth`) using Google's public JWKS (`wesal-ff549`).
+2. Verify **Cloud Firestore permissions** (`(default)` database) using the caller's Firebase ID token.
+3. Keep `SUPABASE_SERVICE_ROLE_KEY` and Metered TURN credentials strictly server-side in Supabase Secrets.
 
 ---
 
-## 2. Create Storage Buckets & Zero-Trust RLS Policies
-1. Open **SQL Editor** in your Supabase Dashboard.
-2. Paste and run the contents of `/supabase/storage_setup.sql`.
-3. Verify under **Storage -> Buckets** that these 4 buckets exist:
-   - `wesal-voice` (Private, 10 MB limit)
-   - `wesal-chat-media` (Private, 30 MB limit)
-   - `wesal-statuses` (Private, 30 MB limit)
-   - `wesal-avatars` (Public read-only, 5 MB limit; writes gated)
+## 1. Existing Supabase Project (Do Not Replace)
+- **Project Ref:** `fdljfaohfwlqdcroxpen`
+- **Project URL:** `https://fdljfaohfwlqdcroxpen.supabase.co`
+- **Publishable Key:** configured in `/backend-config.properties` (`sb_publishable_...`)
+> ⚠️ Never copy `service_role`, `sb_secret_`, or TURN passwords into Android `.env`, `BuildConfig`, or client source code.
 
 ---
 
-## 3. Deploy the `media-gate` Edge Function (Free Plan)
-You can deploy via the Supabase CLI (recommended) or the Supabase Dashboard **Edge Functions** UI.
+## 2. Storage Buckets & Zero-Trust RLS Policies
+Tracked migration: `/supabase/migrations/20260101000000_storage_setup.sql`
 
-### Option A — Supabase CLI
+Provisioned buckets:
+- `wesal-voice` (Private, 10 MB limit)
+- `wesal-chat-media` (Private, 30 MB limit)
+- `wesal-statuses` (Private, 30 MB limit)
+- `wesal-avatars` (Public read-only, 5 MB limit; writes/deletes gated by `media-gate`)
+
+---
+
+## 3. Deploy the `media-gate` & `turn-ice` Edge Functions
+Both functions disable Supabase's built-in JWT check (`verify_jwt = false` in `/supabase/config.toml`) because callers authenticate with Firebase Auth ID tokens (`X-Firebase-Auth`).
+
 ```bash
-npm install -g supabase
-supabase login
-supabase link --project-ref <your-project-ref>
-
-# Optional overrides (already defaulted to this project):
-supabase secrets set \
-  FIREBASE_PROJECT_ID=wesal-ff549 \
-  FIRESTORE_DATABASE_ID="(default)"
+supabase link --project-ref fdljfaohfwlqdcroxpen
 
 supabase functions deploy media-gate --no-verify-jwt
+supabase functions deploy turn-ice --no-verify-jwt
 ```
-*(Supabase automatically injects `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` into Edge Functions. `--no-verify-jwt` is safe and recommended because `media-gate` verifies the Firebase ID Token via `X-Firebase-Auth` directly against Google's public JWKS.)*
-
-### Option B — Supabase Dashboard UI (No CLI needed)
-1. In Supabase Dashboard, go to **Edge Functions -> Create a new function** and name it `media-gate`.
-2. Copy the contents of `/supabase/functions/media-gate/index.ts` into the editor, turn off **Verify JWT** in function settings (since verification uses Firebase Auth tokens), and click **Deploy**.
 
 ---
 
-## 4. Configure Tracked Android Client Config (Single Authoritative Source)
+## 4. Authoritative Android Client Config
 Tracked non-secret client configuration lives strictly in `/backend-config.properties`:
 - `SUPABASE_URL` = `https://fdljfaohfwlqdcroxpen.supabase.co`
 - `SUPABASE_ANON_KEY` = `sb_publishable_HtPkF9lBmXfhqV1LhQH4cw_JLu61cFq`
 
-Do **NOT** duplicate or override `SUPABASE_URL` or `SUPABASE_ANON_KEY` in `.env`, `local.properties`, or AI Studio Secrets—Gradle `validateBackendConfig` rejects conflicting client overrides so clean GitHub imports stay pinned to `fdljfaohfwlqdcroxpen`. Never store `SUPABASE_SERVICE_ROLE_KEY` on the client.
+Do **NOT** duplicate or override `SUPABASE_URL` or `SUPABASE_ANON_KEY` in `.env`, `local.properties`, or AI Studio Secrets—Gradle `validateBackendConfig` rejects conflicting client overrides so clean GitHub imports stay pinned to `fdljfaohfwlqdcroxpen`.
 
-Verify clean-import consistency at any time without creating new projects:
+Verify consistency at any time:
 ```bash
-gradle verifyCleanImport
+./gradlew :app:validateBackendConfig
 ```

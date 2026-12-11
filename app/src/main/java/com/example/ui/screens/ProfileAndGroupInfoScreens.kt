@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -62,6 +63,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Report
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -529,6 +531,30 @@ fun ContactProfileScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("profile_save_contact_button"),
+                            )
+                        }
+                    }
+                    if (viewModel.peerId != viewModel.currentUserId && !isBlocked) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            ProfileQuickActionCard(
+                                icon = Icons.Rounded.Call,
+                                label = "مكالمة صوتية",
+                                onClick = { viewModel.startCall(com.example.data.model.CallType.AUDIO, onStartCall) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_audio_call_button"),
+                            )
+                            ProfileQuickActionCard(
+                                icon = Icons.Rounded.Videocam,
+                                label = "مكالمة فيديو",
+                                onClick = { viewModel.startCall(com.example.data.model.CallType.VIDEO, onStartCall) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_video_call_button"),
                             )
                         }
                     }

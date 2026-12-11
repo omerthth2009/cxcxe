@@ -140,9 +140,11 @@ class WebRtcCallManager(
     private val context: Context,
     private val isVideoCall: Boolean,
     private val sharedEglBase: EglBase? = null,
-    private val iceServerSpecs: List<IceServerSpec> = IceServerConfigBuilder.defaultStunSpecs(),
+    iceServerSpecs: List<IceServerSpec> = IceServerConfigBuilder.defaultStunSpecs(),
     private val onLocalIceCandidate: (IceCandidate) -> Unit,
 ) {
+    @Volatile
+    private var currentIceServerSpecs: List<IceServerSpec> = iceServerSpecs
     private val ownsEglBase = isVideoCall && sharedEglBase == null
     val eglBase: EglBase? = if (isVideoCall) (sharedEglBase ?: EglBase.create()) else null
 
@@ -202,12 +204,30 @@ class WebRtcCallManager(
     private val groupPendingIce = ConcurrentHashMap<String, MutableList<IceCandidate>>()
 
     private fun buildIceConfig(): PeerConnection.RTCConfiguration {
-        val iceServers = IceServerConfigBuilder.buildIceServers(iceServerSpecs)
+        val iceServers = IceServerConfigBuilder.buildIceServers(currentIceServerSpecs)
         return PeerConnection.RTCConfiguration(iceServers).apply {
             iceTransportsType = PeerConnection.IceTransportsType.ALL
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
         }
+    }
+
+    fun updateIceConfiguration(newSpecs: List<IceServerSpec>): Boolean {
+        if (disposed || newSpecs.isEmpty()) return false
+        currentIceServerSpecs = newSpecs
+        val config = buildIceConfig()
+        var updated = true
+        peerConnection?.let { pc ->
+            if (!runCatching { pc.setConfiguration(config) }.getOrDefault(false)) {
+                updated = false
+            }
+        }
+        groupPeers.values.forEach { pc ->
+            if (!runCatching { pc.setConfiguration(config) }.getOrDefault(false)) {
+                updated = false
+            }
+        }
+        return updated
     }
 
     private fun ensureFactoryAndLocalTracks(): PeerConnectionFactory? {

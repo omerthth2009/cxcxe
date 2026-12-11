@@ -171,7 +171,7 @@ class SettingsViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val sid = themePreferencesRepository.getOrCreateDeviceSessionId()
             _currentSessionId.value = sid
             authRepository.registerDeviceSession(sid)
@@ -398,7 +398,11 @@ class SettingsViewModel(
     fun setAutoBackupEnabled(enabled: Boolean) {
         viewModelScope.launch {
             themePreferencesRepository.setAutoBackupEnabled(enabled)
-            appContext?.let { CloudBackupScheduler.syncAutoBackupSchedule(it, enabled) }
+            appContext?.let { ctx ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    CloudBackupScheduler.syncAutoBackupSchedule(ctx, enabled)
+                }
+            }
         }
     }
 

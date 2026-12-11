@@ -111,6 +111,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -122,8 +123,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.media.MediaCompressor
+import com.example.data.media.MediaUploadProgress
 import com.example.data.media.PlaybackState
 import com.example.data.model.Message
 import com.example.data.model.MessageTranslationUiState
@@ -133,12 +137,15 @@ import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WesalDimens
 import com.example.ui.theme.WesalMotion
 import com.example.ui.theme.WesalThemeTokens
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.rounded.BrokenImage
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material3.LinearProgressIndicator
 import com.example.data.media.ChatMediaManager
 
 val QuickReactionEmojis = listOf("❤️", "👍", "😂", "😮", "😢", "🙏")
@@ -313,6 +320,9 @@ fun GlassMessageBubble(
     onTranscribeAudio: (() -> Unit)? = null,
     isFirstInCluster: Boolean = true,
     isLastInCluster: Boolean = true,
+    uploadProgress: MediaUploadProgress? = null,
+    onRetryUpload: (() -> Unit)? = null,
+    onCancelUpload: (() -> Unit)? = null,
 ) {
     if (message.resolvedType() == MessageType.SYSTEM) {
         GlassDateSeparator(label = message.text, modifier = modifier)
@@ -773,6 +783,10 @@ fun GlassMessageBubble(
                                                 .background(tokens.canvasVoid),
                                             contentAlignment = Alignment.Center,
                                         ) {
+                                            val localImageFile = (
+                                                message.localThumbnailPath?.takeIf { it.isNotBlank() }
+                                                    ?: message.localFilePath?.takeIf { it.isNotBlank() }
+                                                )?.let { File(it) }?.takeIf { it.exists() }
                                             when {
                                                 thumbOrUrl != null || !storageForImage.isNullOrBlank() -> {
                                                     SupabaseStorageAsyncImage(
@@ -811,26 +825,38 @@ fun GlassMessageBubble(
                                                         },
                                                     )
                                                 }
-                                            legacyBmp != null -> {
-                                                val readyLegacyBmp = legacyBmp
-                                                if (readyLegacyBmp != null) {
-                                                    Image(
-                                                        bitmap = readyLegacyBmp.asImageBitmap(),
-                                                        contentDescription = "صورة مرسلة",
+                                                localImageFile != null -> {
+                                                    AsyncImage(
+                                                        model = ImageRequest.Builder(LocalContext.current)
+                                                            .data(localImageFile)
+                                                            .size(720)
+                                                            .crossfade(true)
+                                                            .build(),
+                                                        contentDescription = "صورة قيد الرفع",
                                                         contentScale = ContentScale.Crop,
                                                         modifier = Modifier.fillMaxSize(),
                                                     )
                                                 }
+                                                legacyBmp != null -> {
+                                                    val readyLegacyBmp = legacyBmp
+                                                    if (readyLegacyBmp != null) {
+                                                        Image(
+                                                            bitmap = readyLegacyBmp.asImageBitmap(),
+                                                            contentDescription = "صورة مرسلة",
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                        )
+                                                    }
+                                                }
+                                                else -> {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.BrokenImage,
+                                                        contentDescription = "صورة غير متاحة",
+                                                        tint = tokens.onAccentSolid.copy(alpha = 0.6f),
+                                                        modifier = Modifier.size(32.dp),
+                                                    )
+                                                }
                                             }
-                                            else -> {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.BrokenImage,
-                                                    contentDescription = "صورة غير متاحة",
-                                                    tint = tokens.onAccentSolid.copy(alpha = 0.6f),
-                                                    modifier = Modifier.size(32.dp),
-                                                )
-                                            }
-                                        }
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1103,6 +1129,7 @@ fun GlassMessageBubble(
                                                             val readByOther = message.readBy.any { it != currentUserId }
                                                             val deliveredToOther = message.deliveredTo.any { it != currentUserId }
                                                             val deliveryStage = when {
+                                                                !message.sendFailedError.isNullOrBlank() -> -1
                                                                 message.pendingSync -> 0
                                                                 readByOther -> 2
                                                                 deliveredToOther -> 1
@@ -1115,17 +1142,20 @@ fun GlassMessageBubble(
                                                             ) { stage ->
                                                                 Icon(
                                                                     imageVector = when (stage) {
+                                                                        -1 -> Icons.Rounded.ErrorOutline
                                                                         0 -> Icons.Rounded.Schedule
                                                                         1, 2 -> Icons.Rounded.DoneAll
                                                                         else -> Icons.Rounded.Done
                                                                     },
                                                                     contentDescription = when (stage) {
+                                                                        -1 -> "تعذر الإرسال"
                                                                         0 -> "في انتظار المزامنة"
                                                                         2 -> "تمت القراءة"
                                                                         1 -> "تم التسليم"
                                                                         else -> "تم الإرسال"
                                                                     },
                                                                     tint = when (stage) {
+                                                                        -1 -> tokens.statusError
                                                                         2 -> glass.readCheckSky
                                                                         else -> subTextColor
                                                                     },
@@ -1385,6 +1415,7 @@ fun GlassMessageBubble(
                                     val readByOther = message.readBy.any { it != currentUserId }
                                     val deliveredToOther = message.deliveredTo.any { it != currentUserId }
                                     val deliveryStage = when {
+                                        !message.sendFailedError.isNullOrBlank() -> -1
                                         message.pendingSync -> 0
                                         readByOther -> 2
                                         deliveredToOther -> 1
@@ -1397,21 +1428,135 @@ fun GlassMessageBubble(
                                     ) { stage ->
                                         Icon(
                                             imageVector = when (stage) {
+                                                -1 -> Icons.Rounded.ErrorOutline
                                                 0 -> Icons.Rounded.Schedule
                                                 1, 2 -> Icons.Rounded.DoneAll
                                                 else -> Icons.Rounded.Done
                                             },
                                             contentDescription = when (stage) {
+                                                -1 -> "تعذر الإرسال"
                                                 0 -> "في انتظار المزامنة"
                                                 2 -> "تمت القراءة"
                                                 1 -> "تم التسليم"
                                                 else -> "تم الإرسال"
                                             },
                                             tint = when (stage) {
+                                                -1 -> tokens.statusError
                                                 2 -> glass.readCheckSky
                                                 else -> subTextColor
                                             },
                                             modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isMine && !message.deleted && (uploadProgress != null || !message.sendFailedError.isNullOrBlank())) {
+                            Spacer(modifier = Modifier.height(5.dp))
+                            if (!message.sendFailedError.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(WesalDimens.RadiusXs),
+                                    color = tokens.statusError.copy(alpha = 0.22f),
+                                    modifier = innerTextPad.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ErrorOutline,
+                                            contentDescription = null,
+                                            tint = tokens.onAccentSolid,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = message.sendFailedError,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = tokens.onAccentSolid,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (onRetryUpload != null) {
+                                            Text(
+                                                text = "إعادة",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = tokens.onAccentSolid,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(tokens.onAccentSolid.copy(alpha = 0.2f))
+                                                    .clickable(onClick = onRetryUpload)
+                                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                                                    .testTag("bubble_retry_send_${message.id}"),
+                                            )
+                                        }
+                                        if (onCancelUpload != null) {
+                                            Text(
+                                                text = "حذف",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = tokens.onAccentSolid.copy(alpha = 0.9f),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable(onClick = onCancelUpload)
+                                                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                                                    .testTag("bubble_cancel_send_${message.id}"),
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (uploadProgress != null) {
+                                Column(
+                                    modifier = innerTextPad.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = uploadProgress.formattedHeaderLabel(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = tokens.onAccentSolid.copy(alpha = 0.9f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (onCancelUpload != null) {
+                                            Text(
+                                                text = "إلغاء",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = tokens.onAccentSolid,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable(onClick = onCancelUpload)
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    .testTag("bubble_cancel_upload_${message.id}"),
+                                            )
+                                        }
+                                    }
+                                    if (uploadProgress.isIndeterminate) {
+                                        LinearProgressIndicator(
+                                            color = tokens.onAccentSolid,
+                                            trackColor = tokens.onAccentSolid.copy(alpha = 0.24f),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(4.dp)
+                                                .clip(CircleShape),
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            progress = { uploadProgress.fraction.coerceIn(0f, 1f) },
+                                            color = tokens.onAccentSolid,
+                                            trackColor = tokens.onAccentSolid.copy(alpha = 0.24f),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(4.dp)
+                                                .clip(CircleShape),
                                         )
                                     }
                                 }

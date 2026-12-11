@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.ai.configureAppCheck
+import com.example.data.ai.isAppCheckConfigured
 import com.example.data.auth.AuthSessionState
 import com.example.data.auth.AuthenticationManager
 import com.example.data.firestore.FirestoreProvider
@@ -91,6 +92,7 @@ private data class LaunchNotificationTarget(
     val chatId: String = "",
     val messageId: String = "",
     val callId: String = "",
+    val autoAcceptCall: Boolean = false,
     val qrUsername: String = "",
     val requestNonce: Int = 0,
 )
@@ -103,24 +105,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyEdgeToEdgeSafely(isDark = true)
         val launchIntent = intent
-        try {
-            configureAppCheck(this, launchIntent)
-        } catch (t: Throwable) {
-            Log.e(TAG, "AppCheck setup failed in onCreate", t)
-            WesalActivityLifecycleLogger.logCompositionError("app_check_on_create", t)
+        if (!isAppCheckConfigured() || launchIntent?.hasExtra("FIREBASE_APPCHECK_DEBUG_TOKEN") == true) {
+            try {
+                configureAppCheck(this, launchIntent)
+            } catch (t: Throwable) {
+                Log.e(TAG, "AppCheck setup failed in onCreate", t)
+                WesalActivityLifecycleLogger.logCompositionError("app_check_on_create", t)
+            }
         }
         launchTargetConsumed = savedInstanceState?.getBoolean(KEY_LAUNCH_TARGET_CONSUMED, false) ?: false
         if (!launchTargetConsumed) {
             extractLaunchTarget(launchIntent, nonce = 1)?.let { launchTargetState = it }
         }
-        applyEdgeToEdgeSafely()
         setContent {
             val target = launchTargetState
             WesalRootApp(
                 launchChatId = target.chatId,
                 launchMessageId = target.messageId,
                 launchCallId = target.callId,
+                launchAutoAccept = target.autoAcceptCall,
                 launchQrUsername = target.qrUsername,
                 launchRequestNonce = target.requestNonce,
                 isInPipMode = isInPipModeState,
@@ -142,7 +147,6 @@ class MainActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         WesalActivityLifecycleLogger.logConfigurationChange(this, newConfig)
-        applyEdgeToEdgeSafely()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -183,11 +187,16 @@ class MainActivity : ComponentActivity() {
         WesalActivityLifecycleLogger.logConfigurationChange(this, newConfig)
     }
 
-    private fun applyEdgeToEdgeSafely() {
+    internal fun applyEdgeToEdgeSafely(isDark: Boolean) {
         runCatching {
+            val barStyle = if (isDark) {
+                SystemBarStyle.dark(Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            }
             enableEdgeToEdge(
-                statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-                navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+                statusBarStyle = barStyle,
+                navigationBarStyle = barStyle,
             )
         }.onFailure { err ->
             Log.w(TAG, "enableEdgeToEdge skipped/failed: ${err.message}", err)
@@ -219,6 +228,7 @@ class MainActivity : ComponentActivity() {
             val chatId = intent.getStringExtra(WesalNotificationHelper.EXTRA_CHAT_ID).orEmpty()
             val messageId = intent.getStringExtra(WesalNotificationHelper.EXTRA_MESSAGE_ID).orEmpty()
             val callId = intent.getStringExtra(WesalNotificationHelper.EXTRA_CALL_ID).orEmpty()
+            val autoAccept = intent.getBooleanExtra(WesalNotificationHelper.EXTRA_AUTO_ACCEPT, false)
             val dataUri = intent.data?.toString().orEmpty()
             val qrUsername = if (dataUri.startsWith("wesal://u/", ignoreCase = true)) {
                 UsernamePolicy.normalizeKey(dataUri.substringAfter("wesal://u/").substringBefore("?"))
@@ -228,6 +238,7 @@ class MainActivity : ComponentActivity() {
                 chatId = chatId,
                 messageId = messageId,
                 callId = callId,
+                autoAcceptCall = autoAccept,
                 qrUsername = qrUsername,
                 requestNonce = nonce,
             )
@@ -244,6 +255,7 @@ fun WesalRootApp(
     launchChatId: String = "",
     launchMessageId: String = "",
     launchCallId: String = "",
+    launchAutoAccept: Boolean = false,
     launchQrUsername: String = "",
     launchRequestNonce: Int = 0,
     isInPipMode: Boolean = false,
@@ -274,13 +286,17 @@ fun WesalRootApp(
     LaunchedEffect(accentPalette.isDark, activity) {
         if (accentPalette.isDark != lastAppliedDark) {
             lastAppliedDark = accentPalette.isDark
-            activity?.window?.let { win ->
-                runCatching {
-                    val controller = WindowCompat.getInsetsController(win, win.decorView)
-                    controller.isAppearanceLightStatusBars = !accentPalette.isDark
-                    controller.isAppearanceLightNavigationBars = !accentPalette.isDark
-                }.onFailure { err ->
-                    Log.w(TAG, "Failed updating system bar appearance", err)
+            if (activity is MainActivity) {
+                activity.applyEdgeToEdgeSafely(isDark = accentPalette.isDark)
+            } else {
+                activity?.window?.let { win ->
+                    runCatching {
+                        val controller = WindowCompat.getInsetsController(win, win.decorView)
+                        controller.isAppearanceLightStatusBars = !accentPalette.isDark
+                        controller.isAppearanceLightNavigationBars = !accentPalette.isDark
+                    }.onFailure { err ->
+                        Log.w(TAG, "Failed updating system bar appearance", err)
+                    }
                 }
             }
         }
@@ -298,6 +314,7 @@ fun WesalRootApp(
                 launchChatId = launchChatId,
                 launchMessageId = launchMessageId,
                 launchCallId = launchCallId,
+                launchAutoAccept = launchAutoAccept,
                 launchQrUsername = launchQrUsername,
                 launchRequestNonce = launchRequestNonce,
                 isInPipMode = isInPipMode,
@@ -315,6 +332,7 @@ private fun AppAuthGate(
     launchChatId: String = "",
     launchMessageId: String = "",
     launchCallId: String = "",
+    launchAutoAccept: Boolean = false,
     launchQrUsername: String = "",
     launchRequestNonce: Int = 0,
     isInPipMode: Boolean = false,
@@ -665,6 +683,7 @@ private fun AppAuthGate(
                             launchChatId = launchChatId,
                             launchMessageId = launchMessageId,
                             launchCallId = launchCallId,
+                            launchAutoAccept = launchAutoAccept,
                             launchQrUsername = launchQrUsername,
                             launchRequestNonce = launchRequestNonce,
                             isInPipMode = isInPipMode,

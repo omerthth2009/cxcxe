@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -198,6 +199,7 @@ fun ChatRoomScreen(
     val voiceTranscripts by viewModel.voiceTranscripts.collectAsStateWithLifecycle()
     val typingNames by viewModel.activeTypingNames.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val uploadProgressMap by viewModel.uploadProgressMap.collectAsStateWithLifecycle()
     val pendingMessagesCount = remember(messagesState) {
         (messagesState as? UiState.Success)?.data?.count { it.pendingSync } ?: 0
     }
@@ -392,7 +394,7 @@ fun ChatRoomScreen(
 
     var firstUnreadId by remember { mutableStateOf<String?>(null) }
     var lastTailId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(rawMessages.lastOrNull()?.id, rawMessages.size) {
+    LaunchedEffect(displayedMessages.lastOrNull()?.id, displayedMessages.size, showInChatSearch) {
         if (firstUnreadId == null && rawMessages.isNotEmpty()) {
             firstUnreadId = rawMessages.firstOrNull {
                 it.senderId != viewModel.currentUserId && viewModel.currentUserId !in it.readBy
@@ -571,6 +573,23 @@ fun ChatRoomScreen(
             } else {
                 scope.launch {
                     snackbarHostState.showSnackbar("يرجى منح صلاحية الميكروفون لإجراء المكالمة الصوتية")
+                }
+            }
+        }
+    )
+
+    val videoCallPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+        onResult = { result ->
+            val hasMic = result[Manifest.permission.RECORD_AUDIO] == true ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            val hasCam = result[Manifest.permission.CAMERA] == true ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            if (hasMic && hasCam) {
+                viewModel.initiateCall(CallType.VIDEO, onStartCall)
+            } else {
+                scope.launch {
+                    snackbarHostState.showSnackbar("يرجى منح صلاحيتي الميكروفون والكاميرا لإجراء مكالمة الفيديو")
                 }
             }
         }
@@ -962,6 +981,45 @@ fun ChatRoomScreen(
                                     )
                                 }
                             }
+
+                            IconButton(
+                                onClick = {
+                                    val hasMic = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO,
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    val hasCam = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA,
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasMic && hasCam) {
+                                        viewModel.initiateCall(CallType.VIDEO, onStartCall)
+                                    } else {
+                                        videoCallPermissionsLauncher.launch(
+                                            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("start_video_call_button"),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(themedGlass.surfaceTierInner.copy(alpha = 0.85f))
+                                        .border(0.7.dp, themedGlass.glassBorderSubtle.copy(alpha = 0.45f), CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Videocam,
+                                        contentDescription = "مكالمة فيديو",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
                         }
 
                         WesalOverflowMenuButton(
@@ -1215,7 +1273,11 @@ fun ChatRoomScreen(
                                             isLastInCluster = isLastInCluster,
                                             onToggleAudio = {
                                                 val b64 = message.mediaBase64.orEmpty()
-                                                if (!message.mediaUrl.isNullOrBlank() || !message.storagePath.isNullOrBlank() || b64.isNotBlank()) {
+                                                if (!message.mediaUrl.isNullOrBlank() ||
+                                                    !message.storagePath.isNullOrBlank() ||
+                                                    !message.localFilePath.isNullOrBlank() ||
+                                                    b64.isNotBlank()
+                                                ) {
                                                     voiceManager.togglePlayback(
                                                         messageId = message.effectiveMessageId(),
                                                         base64 = b64,
@@ -1224,6 +1286,7 @@ fun ChatRoomScreen(
                                                         chatId = message.chatId.takeIf { it.isNotBlank() } ?: viewModel.chatId,
                                                         mediaUrl = message.mediaUrl,
                                                         storagePath = message.storagePath,
+                                                        localFilePath = message.localFilePath,
                                                     )
                                                 }
                                             },
@@ -1333,6 +1396,9 @@ fun ChatRoomScreen(
                                             onTranscribeAudio = {
                                                 viewModel.transcribeVoiceNote(message, voiceManager)
                                             },
+                                            uploadProgress = uploadProgressMap[message.id],
+                                            onRetryUpload = { viewModel.retryMessageSend(message) },
+                                            onCancelUpload = { viewModel.dismissOrCancelPendingMessage(message.id) },
                                         )
                                         }
                                     }

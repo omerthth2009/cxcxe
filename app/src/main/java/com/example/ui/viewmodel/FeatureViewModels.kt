@@ -447,21 +447,23 @@ class BookmarksAndNotificationsViewModel(
             }
         }
 
-        // 2. Missed or incoming calls (temporarily paused while calling features are disabled)
-        if (false) {
-            inputs.calls.take(20).forEach { call ->
+        // 2. Missed, rejected, cancelled, or active incoming calls
+        inputs.calls.take(20).forEach { call ->
             val isIncoming = call.calleeId == currentUserId
             val peerId = if (isIncoming) call.callerId else call.calleeId
             val st = call.resolvedStatus()
-            if (peerId !in blockedIds && (isIncoming || st == CallStatus.MISSED || st == CallStatus.DECLINED)) {
+            if (peerId !in blockedIds && (isIncoming || st.isMissedOrRejected())) {
                 val peerName = dirMap[peerId]?.displayName?.takeIf { it.isNotBlank() }
                     ?: if (isIncoming) call.callerName else call.calleeName
                 val label = when {
                     st == CallStatus.MISSED -> "مكالمة فائتة"
-                    st == CallStatus.DECLINED -> "مكالمة مرفوضة"
-                    st == CallStatus.RINGING && isIncoming -> "مكالمة واردة الآن"
-                    call.resolvedCallType() == CallType.VIDEO -> "مكالمة فيديو واردة"
-                    else -> "مكالمة صوتية واردة"
+                    st == CallStatus.REJECTED || st == CallStatus.DECLINED -> "مكالمة مرفوضة"
+                    st == CallStatus.CANCELLED -> "مكالمة ملغاة"
+                    st == CallStatus.FAILED -> "فشل الاتصال"
+                    (st == CallStatus.RINGING || st == CallStatus.INITIATING) && isIncoming ->
+                        if (call.resolvedCallType() == CallType.VIDEO) "مكالمة فيديو واردة الآن" else "مكالمة صوتية واردة الآن"
+                    call.resolvedCallType() == CallType.VIDEO -> "مكالمة فيديو"
+                    else -> "مكالمة صوتية"
                 }
                 val id = "call_${call.id}"
                 list.add(
@@ -476,7 +478,6 @@ class BookmarksAndNotificationsViewModel(
                         timestampMillis = call.createdAt?.toDate()?.time ?: 0L,
                     )
                 )
-            }
             }
         }
 

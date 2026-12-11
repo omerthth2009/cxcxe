@@ -93,7 +93,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.R
+import com.example.ui.components.AppCheckDebugDialog
+import com.example.ui.components.AppCheckDebugSettingsRow
 import com.example.data.media.ApkShareHelper
 import com.example.data.media.MediaCompressor
 import com.example.data.model.AvatarFramePreset
@@ -176,6 +179,7 @@ fun SettingsTabScreen(
     var showFullscreenOwnAvatar by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
     var isSharingApk by remember { mutableStateOf(false) }
+    var showAppCheckDebugDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { msg ->
@@ -648,6 +652,12 @@ fun SettingsTabScreen(
                         }
                     },
                 )
+                if (BuildConfig.DEBUG) {
+                    WesalListDivider(startIndent = 52.dp, endIndent = 16.dp)
+                    AppCheckDebugSettingsRow(
+                        onClick = { showAppCheckDebugDialog = true },
+                    )
+                }
             }
         }
 
@@ -1468,6 +1478,13 @@ fun SettingsTabScreen(
                 color = tokens.inkSecondary,
             )
         }
+    }
+
+    if (BuildConfig.DEBUG && showAppCheckDebugDialog) {
+        AppCheckDebugDialog(
+            onDismiss = { showAppCheckDebugDialog = false },
+            onCopiedMessage = onShowMessage,
+        )
     }
     }
 }

@@ -189,22 +189,37 @@
     },
     "ChatInvite": {
       "title": "ChatInvite",
-      "description": "Lookup index keyed by invite code enabling joining a group or channel via invite link.",
+      "description": "Lookup index keyed by invite code enabling joining a group or channel via invite link with optional expiry, maxUses, and revocation.",
       "type": "object",
       "properties": {
         "chatId": { "type": "string" },
         "chatTitle": { "type": "string" },
         "chatType": { "type": "string" },
         "createdBy": { "type": "string" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "maxUses": { "type": "integer" },
+        "revoked": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["chatId", "chatTitle", "chatType", "createdBy", "createdAt"]
+    },
+    "InviteRedemption": {
+      "title": "InviteRedemption",
+      "description": "Per-user atomic invite redemption receipt under chats/{chatId}/inviteRedemptions/{uid} verified by Firestore rules during private group/channel joins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "redeemedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "inviteCode", "redeemedAt"]
     },
     "Message": {
       "title": "Message",
       "description": "Message supporting text, media, video, voice, polls, reactions, view counters, editing, and forwarding.",
       "type": "object",
       "properties": {
+        "messageId": { "type": "string" },
         "chatId": { "type": "string" },
         "senderId": { "type": "string" },
         "senderName": { "type": "string" },
@@ -215,7 +230,12 @@
         "mediaUrl": { "type": "string" },
         "storagePath": { "type": "string" },
         "uploadStatus": { "type": "string", "enum": ["UPLOADING", "UPLOADED", "FAILED"] },
+        "deliveryStatus": { "type": "string" },
         "thumbnailBase64": { "type": "string" },
+        "thumbnailUrl": { "type": "string" },
+        "thumbnailStoragePath": { "type": "string" },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
         "fileName": { "type": "string" },
         "mimeType": { "type": "string" },
         "fileSizeBytes": { "type": "integer" },
@@ -295,7 +315,7 @@
         "chatId": { "type": "string" },
         "chatTitle": { "type": "string" },
         "callType": { "type": "string", "enum": ["AUDIO", "VIDEO"] },
-        "status": { "type": "string", "enum": ["RINGING", "ACTIVE", "ENDED", "MISSED", "DECLINED"] },
+        "status": { "type": "string", "enum": ["INITIATING", "RINGING", "ACCEPTED", "CONNECTING", "ACTIVE", "REJECTED", "DECLINED", "MISSED", "CANCELLED", "ENDED", "FAILED"] },
         "durationSeconds": { "type": "integer" },
         "offerSdp": { "type": "string" },
         "answerSdp": { "type": "string" },
@@ -412,6 +432,11 @@
         "storagePath": { "type": "string" },
         "localFilePath": { "type": "string" },
         "thumbnailBase64": { "type": "string" },
+        "thumbnailUrl": { "type": "string" },
+        "thumbnailStoragePath": { "type": "string" },
+        "localThumbnailPath": { "type": "string" },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
         "fileName": { "type": "string" },
         "mimeType": { "type": "string" },
         "fileSizeBytes": { "type": "integer" },
@@ -550,6 +575,10 @@
       "schema": { "$ref": "#/entities/Chat" },
       "description": "Direct, group, and channel conversations."
     },
+    "/chats/{chatId}/inviteRedemptions/{uid}": {
+      "schema": { "$ref": "#/entities/InviteRedemption" },
+      "description": "Per-user atomic invite redemption receipt verified before joining a private group or channel."
+    },
     "/chats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/Message" },
       "description": "Messages inside a chat or channel."
@@ -573,6 +602,10 @@
     "/calls/{callId}/iceCandidates/{candidateId}": {
       "schema": { "$ref": "#/entities/IceCandidateSignal" },
       "description": "WebRTC ICE candidates exchanged between call participants."
+    },
+    "/calls/{callId}/peerSignals/{pairId}": {
+      "schema": { "$ref": "#/entities/CallPeerSignal" },
+      "description": "Pairwise WebRTC SDP offer/answer signaling documents for multi-participant group calls."
     },
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/UserReport" },

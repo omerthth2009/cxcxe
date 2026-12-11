@@ -46,6 +46,7 @@ class StatusRepository(
         val audienceFlow = db.collection("statuses")
             .whereEqualTo("active", true)
             .whereArrayContains("audienceUids", uid)
+            .whereGreaterThan("expiresAt", Timestamp.now())
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -354,10 +355,9 @@ class StatusRepository(
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
-            val next = currentReactions.toMutableMap()
-            if (next[uid] == emoji) next.remove(uid) else next[uid] = emoji
+            val value: Any = if (currentReactions[uid] == emoji) FieldValue.delete() else emoji.take(16)
             db.collection("statuses").document(statusId)
-                .update("reactions", next)
+                .update("reactions.$uid", value)
                 .await()
             Result.success(Unit)
         } catch (e: CancellationException) {

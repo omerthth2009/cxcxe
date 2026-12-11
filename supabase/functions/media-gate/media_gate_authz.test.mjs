@@ -25,7 +25,7 @@ registerHooks({
   },
 });
 
-const { authorizeRequest, parseStoragePath } = await import("./index.ts");
+const { authorizeRequest, parseStoragePath, validateEdgeRuntimeConfig } = await import("./index.ts");
 
 function makeFetchDoc(docsMap) {
   return async (docPath) => {
@@ -398,4 +398,351 @@ test("A.2 positive & negative: status sign-download enforces active, non-archive
     deps,
   );
   assert.deepEqual(okAuthorArchived, { ok: true });
+});
+
+test("A.3 runtime config: validateEdgeRuntimeConfig fails closed when required secrets are missing or mismatched", () => {
+  const missing = validateEdgeRuntimeConfig(() => "");
+  assert.equal(missing.ok, false);
+
+  const wrongProject = validateEdgeRuntimeConfig((k) =>
+    k === "FIREBASE_PROJECT_ID" ? "other-proj" : "(default)",
+  );
+  assert.equal(wrongProject.ok, false);
+
+  const missingDb = validateEdgeRuntimeConfig((k) =>
+    k === "FIREBASE_PROJECT_ID" ? "wesal-ff549" : "",
+  );
+  assert.equal(missingDb.ok, false);
+
+  const valid = validateEdgeRuntimeConfig((k) =>
+    k === "FIREBASE_PROJECT_ID" ? "wesal-ff549" : "(default)",
+  );
+  assert.deepEqual(valid, {
+    ok: true,
+    firebaseProjectId: "wesal-ff549",
+    firestoreDatabaseId: "(default)",
+  });
+});
+
+test("A.4 chat_file and forwarded media: enforces FILE message/outbox ownership, forwarded download ACL, and avatar ACL", async () => {
+  const docs = {
+    "chats/chat_ab": {
+      fields: docFields({ type: "DIRECT", participantIds: ["uid_a", "uid_b"], adminIds: ["uid_a", "uid_b"] }),
+    },
+    "chats/chat_bc": {
+      fields: docFields({ type: "DIRECT", participantIds: ["uid_b", "uid_c"], adminIds: ["uid_b", "uid_c"] }),
+    },
+    "users/uid_a/outboxMessages/msg_file_1": {
+      fields: docFields({ chatId: "chat_ab", type: "FILE", status: "SENDING" }),
+    },
+    "users/uid_a/outboxMessages/msg_text_wrong": {
+      fields: docFields({ chatId: "chat_ab", type: "TEXT", status: "SENDING" }),
+    },
+    "chats/chat_bc/messages/msg_fwd_1": {
+      fields: docFields({
+        chatId: "chat_bc",
+        messageId: "msg_fwd_1",
+        senderId: "uid_b",
+        deleted: false,
+        storagePath: "chat_media/chat_ab/msg_img_1/pic.jpg",
+        thumbnailStoragePath: "chat_media/chat_ab/msg_img_1/thumb_pic.jpg",
+      }),
+    },
+  };
+  const deps = { fetchDoc: makeFetchDoc(docs), nowMs: () => FIXED_NOW_MS };
+
+  const okFile = parseStoragePath("chats/chat_ab/uid_a/msg_file_1_contract.pdf");
+  assert.ok(okFile);
+  assert.deepEqual(
+    await authorizeRequest(
+      "sign-upload",
+      okFile.target,
+      okFile.cleanPath,
+      "uid_a",
+      "tok_a",
+      {
+        action: "sign-upload",
+        storagePath: okFile.cleanPath,
+        contentType: "application/pdf",
+        fileSizeBytes: 10240,
+        chatId: "chat_ab",
+        messageId: "msg_file_1",
+      },
+      deps,
+    ),
+    { ok: true },
+  );
+
+  // Wrong outbox type or missing outbox blocked for chat_file
+  const badTypeFile = parseStoragePath("chats/chat_ab/uid_a/msg_text_wrong_note.pdf");
+  const rBadType = await authorizeRequest(
+    "sign-upload",
+    badTypeFile.target,
+    badTypeFile.cleanPath,
+    "uid_a",
+    "tok_a",
+    {
+      action: "sign-upload",
+      storagePath: badTypeFile.cleanPath,
+      contentType: "application/pdf",
+      fileSizeBytes: 1024,
+      chatId: "chat_ab",
+      messageId: "msg_text_wrong",
+    },
+    deps,
+  );
+  assert.equal(rBadType.ok, false);
+  assert.equal(rBadType.status, 403);
+
+  const missingFile = parseStoragePath("chats/chat_ab/uid_b/arbitrary.pdf");
+  const rMissing = await authorizeRequest(
+    "sign-upload",
+    missingFile.target,
+    missingFile.cleanPath,
+    "uid_b",
+    "tok_b",
+    { action: "sign-upload", storagePath: missingFile.cleanPath, contentType: "application/pdf", fileSizeBytes: 1024 },
+    deps,
+  );
+  assert.equal(rMissing.ok, false);
+  assert.equal(rMissing.status, 403);
+
+  // Forwarded thumbnail & media sign-download succeeds for uid_c in destination chat_bc, fails for uid_eve
+  const fwdThumb = parseStoragePath("chat_media/chat_ab/msg_img_1/thumb_pic.jpg");
+  assert.deepEqual(
+    await authorizeRequest(
+      "sign-download",
+      fwdThumb.target,
+      fwdThumb.cleanPath,
+      "uid_c",
+      "tok_c",
+      { action: "sign-download", storagePath: fwdThumb.cleanPath, chatId: "chat_bc", messageId: "msg_fwd_1" },
+      deps,
+    ),
+    { ok: true },
+  );
+
+  const eveFwd = await authorizeRequest(
+    "sign-download",
+    fwdThumb.target,
+    fwdThumb.cleanPath,
+    "uid_eve",
+    "tok_e",
+    { action: "sign-download", storagePath: fwdThumb.cleanPath, chatId: "chat_bc", messageId: "msg_fwd_1" },
+    deps,
+  );
+  assert.equal(eveFwd.ok, false);
+  assert.equal(eveFwd.status, 403);
+
+  // Avatar owner upload/delete allowed; other user or oversized/non-image rejected
+  const avatarA = parseStoragePath("avatars/uid_a/avatar_1.jpg");
+  assert.deepEqual(
+    await authorizeRequest(
+      "sign-upload",
+      avatarA.target,
+      avatarA.cleanPath,
+      "uid_a",
+      "tok_a",
+      { action: "sign-upload", storagePath: avatarA.cleanPath, contentType: "image/jpeg", fileSizeBytes: 50000 },
+      deps,
+    ),
+    { ok: true },
+  );
+  const avatarSpoof = await authorizeRequest(
+    "delete",
+    avatarA.target,
+    avatarA.cleanPath,
+    "uid_b",
+    "tok_b",
+    { action: "delete", storagePath: avatarA.cleanPath },
+    deps,
+  );
+  assert.equal(avatarSpoof.ok, false);
+  assert.equal(avatarSpoof.status, 403);
+});
+
+test("A.5 origin sign-download: blocks deleted, expired, missing, and path-mismatched chat media while allowing active, outbox, and non-expired", async () => {
+  const futureTs = new Date(FIXED_NOW_MS + 60_000).toISOString();
+  const pastTs = new Date(FIXED_NOW_MS - 1_000).toISOString();
+  const docs = {
+    "chats/chat_ab": {
+      fields: docFields({ type: "DIRECT", participantIds: ["uid_a", "uid_b"], adminIds: ["uid_a", "uid_b"] }),
+    },
+    "chats/chat_bc": {
+      fields: docFields({ type: "DIRECT", participantIds: ["uid_b", "uid_c"], adminIds: ["uid_b", "uid_c"] }),
+    },
+    "chats/chat_ab/messages/msg_active_voice": {
+      fields: docFields({
+        chatId: "chat_ab",
+        messageId: "msg_active_voice",
+        senderId: "uid_a",
+        deleted: false,
+        storagePath: "voice_messages/chat_ab/msg_active_voice.m4a",
+        expiresAt: { timestampValue: futureTs },
+      }),
+    },
+    "chats/chat_ab/messages/msg_deleted_img": {
+      fields: docFields({
+        chatId: "chat_ab",
+        messageId: "msg_deleted_img",
+        senderId: "uid_a",
+        deleted: true,
+        storagePath: "",
+      }),
+    },
+    "chats/chat_ab/messages/msg_expired_img": {
+      fields: docFields({
+        chatId: "chat_ab",
+        messageId: "msg_expired_img",
+        senderId: "uid_a",
+        deleted: false,
+        storagePath: "chat_media/chat_ab/msg_expired_img/photo.jpg",
+        expiresAt: { timestampValue: pastTs },
+      }),
+    },
+    "chats/chat_ab/messages/msg_file_active": {
+      fields: docFields({
+        chatId: "chat_ab",
+        messageId: "msg_file_active",
+        senderId: "uid_a",
+        deleted: false,
+        storagePath: "chats/chat_ab/uid_a/msg_file_active_doc.pdf",
+      }),
+    },
+    "users/uid_a/outboxMessages/msg_outbox_img": {
+      fields: docFields({
+        chatId: "chat_ab",
+        type: "IMAGE",
+        status: "SENDING",
+      }),
+    },
+    "chats/chat_bc/messages/msg_fwd_expired": {
+      fields: docFields({
+        chatId: "chat_bc",
+        messageId: "msg_fwd_expired",
+        senderId: "uid_b",
+        deleted: false,
+        storagePath: "chat_media/chat_ab/msg_active_voice/pic.jpg",
+        expiresAt: { timestampValue: pastTs },
+      }),
+    },
+  };
+  const deps = { fetchDoc: makeFetchDoc(docs), nowMs: () => FIXED_NOW_MS };
+
+  // 1. Active voice note allowed for participant
+  const voiceActive = parseStoragePath("voice_messages/chat_ab/msg_active_voice.m4a");
+  assert.deepEqual(
+    await authorizeRequest(
+      "sign-download",
+      voiceActive.target,
+      voiceActive.cleanPath,
+      "uid_b",
+      "tok_b",
+      { action: "sign-download", storagePath: voiceActive.cleanPath },
+      deps,
+    ),
+    { ok: true },
+  );
+
+  // 2. Deleted message media blocked with 403
+  const imgDeleted = parseStoragePath("chat_media/chat_ab/msg_deleted_img/photo.jpg");
+  const rDeleted = await authorizeRequest(
+    "sign-download",
+    imgDeleted.target,
+    imgDeleted.cleanPath,
+    "uid_b",
+    "tok_b",
+    { action: "sign-download", storagePath: imgDeleted.cleanPath },
+    deps,
+  );
+  assert.equal(rDeleted.ok, false);
+  assert.equal(rDeleted.status, 403);
+
+  // 3. Disappearing expired message media blocked with 403
+  const imgExpired = parseStoragePath("chat_media/chat_ab/msg_expired_img/photo.jpg");
+  const rExpired = await authorizeRequest(
+    "sign-download",
+    imgExpired.target,
+    imgExpired.cleanPath,
+    "uid_b",
+    "tok_b",
+    { action: "sign-download", storagePath: imgExpired.cleanPath },
+    deps,
+  );
+  assert.equal(rExpired.ok, false);
+  assert.equal(rExpired.status, 403);
+
+  // 4. Path mismatch using active messageId blocked with 403
+  const mismatchFile = parseStoragePath("chats/chat_ab/uid_a/other_file.pdf");
+  const rMismatch = await authorizeRequest(
+    "sign-download",
+    mismatchFile.target,
+    mismatchFile.cleanPath,
+    "uid_b",
+    "tok_b",
+    {
+      action: "sign-download",
+      storagePath: mismatchFile.cleanPath,
+      chatId: "chat_ab",
+      messageId: "msg_file_active",
+    },
+    deps,
+  );
+  assert.equal(rMismatch.ok, false);
+  assert.equal(rMismatch.status, 403);
+
+  // 5. Matching chat_file allowed even without body messageId (inferred prefix)
+  const validFile = parseStoragePath("chats/chat_ab/uid_a/msg_file_active_doc.pdf");
+  assert.deepEqual(
+    await authorizeRequest(
+      "sign-download",
+      validFile.target,
+      validFile.cleanPath,
+      "uid_b",
+      "tok_b",
+      { action: "sign-download", storagePath: validFile.cleanPath },
+      deps,
+    ),
+    { ok: true },
+  );
+
+  // 6. Sender pre-commit outbox finalizing allowed for sender, denied for peer
+  const outboxImg = parseStoragePath("chat_media/chat_ab/msg_outbox_img/photo.jpg");
+  assert.deepEqual(
+    await authorizeRequest(
+      "sign-download",
+      outboxImg.target,
+      outboxImg.cleanPath,
+      "uid_a",
+      "tok_a",
+      { action: "sign-download", storagePath: outboxImg.cleanPath },
+      deps,
+    ),
+    { ok: true },
+  );
+  const rOutboxPeer = await authorizeRequest(
+    "sign-download",
+    outboxImg.target,
+    outboxImg.cleanPath,
+    "uid_b",
+    "tok_b",
+    { action: "sign-download", storagePath: outboxImg.cleanPath },
+    deps,
+  );
+  assert.equal(rOutboxPeer.ok, false);
+  assert.equal(rOutboxPeer.status, 403);
+
+  // 7. Forwarded expired message blocked for destination participant
+  const fwdExpired = parseStoragePath("chat_media/chat_ab/msg_active_voice/pic.jpg");
+  const rFwdExpired = await authorizeRequest(
+    "sign-download",
+    fwdExpired.target,
+    fwdExpired.cleanPath,
+    "uid_c",
+    "tok_c",
+    { action: "sign-download", storagePath: fwdExpired.cleanPath, chatId: "chat_bc", messageId: "msg_fwd_expired" },
+    deps,
+  );
+  assert.equal(rFwdExpired.ok, false);
+  assert.equal(rFwdExpired.status, 403);
 });

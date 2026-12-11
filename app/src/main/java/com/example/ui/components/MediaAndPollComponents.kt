@@ -56,8 +56,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.media.ChatMediaManager
 import com.example.data.media.MediaCompressor
 import com.example.data.model.Message
@@ -65,6 +68,7 @@ import com.example.ui.theme.LocalWesalColors
 import com.example.ui.theme.WesalDimens
 import com.example.ui.theme.WesalMotion
 import com.example.ui.theme.WesalThemeTokens
+import java.io.File
 import kotlin.math.roundToInt
 
 @Composable
@@ -271,6 +275,10 @@ fun VideoMessageContent(
                 ),
             contentAlignment = Alignment.Center,
         ) {
+            val localThumbFile = message.localThumbnailPath
+                ?.takeIf { it.isNotBlank() }
+                ?.let { File(it) }
+                ?.takeIf { it.exists() }
             when {
                 thumbUrl != null || !message.thumbnailStoragePath.isNullOrBlank() -> {
                     SupabaseStorageAsyncImage(
@@ -299,6 +307,18 @@ fun VideoMessageContent(
                                 modifier = Modifier.size(48.dp),
                             )
                         },
+                    )
+                }
+                localThumbFile != null -> {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(localThumbFile)
+                            .size(720)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "معاينة الفيديو",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
                 thumbBmp != null -> {

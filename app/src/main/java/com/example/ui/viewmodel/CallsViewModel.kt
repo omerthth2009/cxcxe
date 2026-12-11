@@ -100,7 +100,7 @@ class CallsViewModel(
             is UiState.Success -> {
                 val filtered = state.data.filter { call ->
                     val st = call.resolvedStatus()
-                    val isMissed = st == CallStatus.MISSED || st == CallStatus.DECLINED
+                    val isMissed = st.isMissedOrRejected()
                     val isOutgoing = call.callerId == currentUserId
                     when (filter) {
                         CallFilter.ALL -> true
@@ -116,6 +116,14 @@ class CallsViewModel(
             else -> state
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val missedCallsCount: StateFlow<Int> = callsState
+        .map { state ->
+            (state as? UiState.Success)?.data?.count { call ->
+                call.calleeId == currentUserId && call.resolvedStatus() == CallStatus.MISSED
+            } ?: 0
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
 
     private val callAcceptedContactsFlow = authRepository.observeContacts(currentUserId)
         .catch { emit(emptyList()) }
@@ -278,6 +286,12 @@ class ActiveCallViewModel(
     private val _connectionFailed = MutableStateFlow(false)
     val connectionFailed: StateFlow<Boolean> = _connectionFailed.asStateFlow()
 
+    private val _isTurnRelayActive = MutableStateFlow(false)
+    val isTurnRelayActive: StateFlow<Boolean> = _isTurnRelayActive.asStateFlow()
+
+    private val _iceRelayNotice = MutableStateFlow<String?>(null)
+    val iceRelayNotice: StateFlow<String?> = _iceRelayNotice.asStateFlow()
+
     private var webRtcManager: WebRtcCallManager? = null
     private var mediaInitJob: Job? = null
     private var offerStarted = false
@@ -288,6 +302,7 @@ class ActiveCallViewModel(
     private var endRequested = false
     private var connectedElapsedSeconds = 0L
     private var iceObserverJob: Job? = null
+    private var iceTtlRefreshJob: Job? = null
     private var ringingTimeoutJob: Job? = null
     private var connectionTimeoutJob: Job? = null
     private var statsPollingJob: Job? = null
@@ -309,24 +324,25 @@ class ActiveCallViewModel(
                 val isVideo = record.resolvedCallType() == CallType.VIDEO
                 val callStatus = record.resolvedStatus()
 
-                if (callStatus == CallStatus.ENDED || callStatus == CallStatus.DECLINED || callStatus == CallStatus.MISSED) {
+                if (callStatus.isTerminal()) {
                     WesalNotificationHelper.cancelCallNotification(appContext, callId)
                     releaseCallResources()
                     _connectionState.value = WebRtcConnectionState.ENDED
                     return@collect
                 }
 
-                if (callStatus == CallStatus.ACTIVE) {
+                if (callStatus == CallStatus.ACTIVE || callStatus == CallStatus.CONNECTING) {
                     ringingTimeoutJob?.cancel()
                     ringingTimeoutJob = null
                     startConnectionTimeoutIfNeeded()
-                } else if (isCaller && callStatus == CallStatus.RINGING && ringingTimeoutJob == null) {
+                } else if (isCaller && (callStatus == CallStatus.RINGING || callStatus == CallStatus.INITIATING) && ringingTimeoutJob == null) {
                     ringingTimeoutJob = viewModelScope.launch {
                         delay(45_000L)
                         val latest = (callState.value as? UiState.Success)?.data
-                        if (latest?.resolvedStatus() == CallStatus.RINGING) {
+                        val latestStatus = latest?.resolvedStatus()
+                        if (latestStatus == CallStatus.RINGING || latestStatus == CallStatus.INITIATING) {
                             releaseCallResources()
-                            callRepository.updateCallStatus(callId, CallStatus.MISSED, 0L)
+                            callRepository.markCallMissed(callId)
                         }
                     }
                 }
@@ -341,14 +357,17 @@ class ActiveCallViewModel(
                         !offerStarted &&
                         webRtcManager != null &&
                         record.offerSdp.isNullOrBlank() &&
-                        (callStatus == CallStatus.RINGING || callStatus == CallStatus.ACTIVE)
+                        callStatus.isOngoing()
                     ) {
                         offerStarted = true
                         val sdp = webRtcManager?.createOfferSdp()
                         if (!sdp.isNullOrBlank()) {
                             callRepository.publishOfferSdp(callId, sdp)
                         } else {
-                            handleWebRtcConnectionFailure(wasAnswered = callStatus == CallStatus.ACTIVE, isCaller = true)
+                            handleWebRtcConnectionFailure(
+                                wasAnswered = callStatus == CallStatus.ACTIVE || callStatus == CallStatus.CONNECTING,
+                                isCaller = true,
+                            )
                         }
                     }
 
@@ -358,7 +377,7 @@ class ActiveCallViewModel(
                     }
 
                     if (!isCaller && pendingAcceptCall && !answerStarted && !record.offerSdp.isNullOrBlank()) {
-                        performCalleeAccept(record.offerSdp, false)
+                        performCalleeAccept(record.offerSdp, isVideo && pendingAcceptWithVideo)
                     }
                 }
             }
@@ -371,12 +390,13 @@ class ActiveCallViewModel(
             delay(25_000L)
             val stateNow = _connectionState.value
             val latest = (callState.value as? UiState.Success)?.data
-            if (latest?.resolvedStatus() == CallStatus.ACTIVE &&
+            val latestStatus = latest?.resolvedStatus()
+            if ((latestStatus == CallStatus.ACTIVE || latestStatus == CallStatus.CONNECTING || latestStatus == CallStatus.ACCEPTED) &&
                 stateNow != WebRtcConnectionState.CONNECTED &&
                 stateNow != WebRtcConnectionState.ENDED
             ) {
                 handleWebRtcConnectionFailure(
-                    wasAnswered = true,
+                    wasAnswered = latestStatus == CallStatus.ACTIVE,
                     isCaller = latest.callerId == currentUserId,
                 )
             }
@@ -386,10 +406,14 @@ class ActiveCallViewModel(
     private fun handleWebRtcConnectionFailure(wasAnswered: Boolean, isCaller: Boolean) {
         if (endRequested) return
         _connectionFailed.value = true
+        if (!_isTurnRelayActive.value && _iceRelayNotice.value.isNullOrBlank()) {
+            _iceRelayNotice.value = "فشل الاتصال لعدم توفر خادم التتابع TURN على هذه الشبكة"
+        }
         endCall(
             durationSeconds = connectedElapsedSeconds,
             wasAnswered = wasAnswered,
             isCaller = isCaller,
+            failed = !wasAnswered,
         )
     }
 
@@ -402,6 +426,8 @@ class ActiveCallViewModel(
         connectionTimeoutJob = null
         iceObserverJob?.cancel()
         iceObserverJob = null
+        iceTtlRefreshJob?.cancel()
+        iceTtlRefreshJob = null
         statsPollingJob?.cancel()
         statsPollingJob = null
         groupMeshSyncJob?.cancel()
@@ -414,17 +440,14 @@ class ActiveCallViewModel(
         connectedElapsedSeconds = seconds.coerceAtLeast(0L)
     }
 
-    fun ensureMediaEngineReady(@Suppress("UNUSED_PARAMETER") isVideoCall: Boolean) {
-        startMediaEngineInitIfNeeded()
+    fun ensureMediaEngineReady(isVideoCall: Boolean) {
+        startMediaEngineInitIfNeeded(isVideoCall)
     }
 
-    private fun startMediaEngineInitIfNeeded(): Job? {
+    private fun startMediaEngineInitIfNeeded(requestedVideo: Boolean): Job? {
         if (endRequested) return null
         val existingRecord = (callState.value as? UiState.Success)?.data
-        val terminalAtEntry = existingRecord?.resolvedStatus().let {
-            it == CallStatus.ENDED || it == CallStatus.DECLINED || it == CallStatus.MISSED
-        }
-        if (terminalAtEntry) return null
+        if (existingRecord?.resolvedStatus()?.isTerminal() == true) return null
         if (webRtcManager != null) {
             webRtcManager?.refreshBluetoothAvailability()
             return null
@@ -436,14 +459,17 @@ class ActiveCallViewModel(
 
         val job = viewModelScope.launch {
             val iceResult = iceServerRepository.fetchIceServersForCall(callId)
+            _isTurnRelayActive.value = iceResult.hasTurnRelay
+            _iceRelayNotice.value = if (iceResult.hasTurnRelay) {
+                null
+            } else {
+                iceResult.failureReason ?: "تعذر تهيئة خادم التتابع TURN؛ الاتصال يعتمد على STUN فقط"
+            }
             if (endRequested || webRtcManager != null) return@launch
             val record = (callState.value as? UiState.Success)?.data
-            val terminalNow = record?.resolvedStatus().let {
-                it == CallStatus.ENDED || it == CallStatus.DECLINED || it == CallStatus.MISSED
-            }
-            if (terminalNow) return@launch
+            if (record?.resolvedStatus()?.isTerminal() == true) return@launch
 
-            val isVideo = false
+            val isVideo = requestedVideo || (record?.resolvedCallType() == CallType.VIDEO)
             val manager = WebRtcCallManager(
                 context = appContext,
                 isVideoCall = isVideo,
@@ -488,6 +514,16 @@ class ActiveCallViewModel(
                     if (st == WebRtcConnectionState.CONNECTED) {
                         connectionTimeoutJob?.cancel()
                         connectionTimeoutJob = null
+                        val latest = (callState.value as? UiState.Success)?.data
+                        val latestSt = latest?.resolvedStatus()
+                        if (!endRequested &&
+                            latestSt != null &&
+                            latestSt != CallStatus.ACTIVE &&
+                            latestSt.isOngoing() &&
+                            (latest.groupCall || (latestSt != CallStatus.INITIATING && latestSt != CallStatus.RINGING))
+                        ) {
+                            callRepository.markCallActive(callId)
+                        }
                     }
                 }
             }
@@ -518,6 +554,10 @@ class ActiveCallViewModel(
                 }
             }
 
+            if (iceResult.hasTurnRelay && iceResult.ttlSeconds > 0L) {
+                scheduleIceCredentialRefresh(manager, iceResult.ttlSeconds)
+            }
+
             iceObserverJob?.cancel()
             iceObserverJob = viewModelScope.launch {
                 callRepository.observeIceCandidates(callId, currentUserId)
@@ -545,7 +585,7 @@ class ActiveCallViewModel(
                 if (latestRecord.callerId == currentUserId &&
                     !offerStarted &&
                     latestRecord.offerSdp.isNullOrBlank() &&
-                    (latestStatus == CallStatus.RINGING || latestStatus == CallStatus.ACTIVE)
+                    latestStatus.isOngoing()
                 ) {
                     offerStarted = true
                     viewModelScope.launch {
@@ -554,7 +594,7 @@ class ActiveCallViewModel(
                             callRepository.publishOfferSdp(callId, sdp)
                         } else {
                             handleWebRtcConnectionFailure(
-                                wasAnswered = latestStatus == CallStatus.ACTIVE,
+                                wasAnswered = latestStatus == CallStatus.ACTIVE || latestStatus == CallStatus.CONNECTING,
                                 isCaller = true,
                             )
                         }
@@ -565,7 +605,7 @@ class ActiveCallViewModel(
                     !latestRecord.offerSdp.isNullOrBlank()
                 ) {
                     viewModelScope.launch {
-                        performCalleeAccept(latestRecord.offerSdp, false)
+                        performCalleeAccept(latestRecord.offerSdp, isVideo && pendingAcceptWithVideo)
                     }
                 }
                 if (latestRecord.callerId == currentUserId &&
@@ -581,6 +621,33 @@ class ActiveCallViewModel(
         return job
     }
 
+    private fun scheduleIceCredentialRefresh(manager: WebRtcCallManager, ttlSeconds: Long) {
+        iceTtlRefreshJob?.cancel()
+        val refreshDelayMs = (ttlSeconds * 800L).coerceAtLeast(30_000L)
+        iceTtlRefreshJob = viewModelScope.launch {
+            delay(refreshDelayMs)
+            if (endRequested || webRtcManager !== manager) return@launch
+            val latest = (callState.value as? UiState.Success)?.data
+            if (latest?.resolvedStatus()?.isTerminal() == true) {
+                return@launch
+            }
+            val refreshed = iceServerRepository.fetchIceServersForCall(callId)
+            if (endRequested || webRtcManager !== manager) return@launch
+            if (refreshed.hasTurnRelay) {
+                _isTurnRelayActive.value = true
+                _iceRelayNotice.value = null
+                manager.updateIceConfiguration(refreshed.specs)
+                if (refreshed.ttlSeconds > 0L) {
+                    scheduleIceCredentialRefresh(manager, refreshed.ttlSeconds)
+                }
+            } else {
+                _isTurnRelayActive.value = false
+                _iceRelayNotice.value = refreshed.failureReason
+                    ?: "انتهت صلاحية بيانات خادم TURN وتعذر تجديدها"
+            }
+        }
+    }
+
     private fun startGroupMeshSync(manager: WebRtcCallManager) {
         groupMeshSyncJob?.cancel()
         groupMeshSyncJob = viewModelScope.launch {
@@ -588,8 +655,7 @@ class ActiveCallViewModel(
                 .collect { (state, signals) ->
                     val record = (state as? UiState.Success)?.data ?: return@collect
                     if (!record.groupCall) return@collect
-                    val st = record.resolvedStatus()
-                    if (st == CallStatus.ENDED || st == CallStatus.DECLINED || st == CallStatus.MISSED) return@collect
+                    if (record.resolvedStatus().isTerminal()) return@collect
                     if (currentUserId !in record.activeParticipantIds) return@collect
 
                     val activePeers = record.activeParticipantIds.filter { it != currentUserId }.toSet()
@@ -695,17 +761,17 @@ class ActiveCallViewModel(
         }
     }
 
-    private suspend fun performCalleeAccept(offerSdp: String, @Suppress("UNUSED_PARAMETER") withVideo: Boolean) {
+    private suspend fun performCalleeAccept(offerSdp: String, withVideo: Boolean) {
         if (answerStarted || endRequested) return
         answerStarted = true
-        startMediaEngineInitIfNeeded()?.join()
+        startMediaEngineInitIfNeeded(withVideo)?.join()
         val manager = webRtcManager
         if (manager == null || endRequested) {
             answerStarted = false
             return
         }
         val answerSdp = manager.acceptOfferAndCreateAnswer(offerSdp)
-        callRepository.acceptCallWithAnswer(callId, answerSdp, false)
+        callRepository.acceptCallWithAnswer(callId, answerSdp, withVideo)
     }
 
     fun toggleMute() {
@@ -742,6 +808,7 @@ class ActiveCallViewModel(
         wasAnswered: Boolean,
         isCaller: Boolean,
         endForAll: Boolean = false,
+        failed: Boolean = false,
     ) {
         if (endRequested) return
         endRequested = true
@@ -750,7 +817,7 @@ class ActiveCallViewModel(
         val currentStatus = record?.resolvedStatus()
         releaseCallResources()
         _connectionState.value = WebRtcConnectionState.ENDED
-        if (currentStatus == CallStatus.ENDED || currentStatus == CallStatus.DECLINED || currentStatus == CallStatus.MISSED) {
+        if (currentStatus?.isTerminal() == true) {
             return
         }
         viewModelScope.launch {
@@ -765,11 +832,12 @@ class ActiveCallViewModel(
                 }
             } else {
                 val targetStatus = when {
+                    failed && !wasAnswered -> CallStatus.FAILED
                     wasAnswered -> CallStatus.ENDED
-                    isCaller -> CallStatus.MISSED
-                    else -> CallStatus.DECLINED
+                    isCaller -> CallStatus.CANCELLED
+                    else -> CallStatus.REJECTED
                 }
-                callRepository.updateCallStatus(callId, targetStatus, durationSeconds)
+                callRepository.transitionCallStatus(callId, targetStatus, durationSeconds)
             }
         }
     }
