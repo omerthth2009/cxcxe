@@ -40,7 +40,10 @@ class IceServerRepository(
     private val okHttpClient: OkHttpClient = defaultOkHttpClient(),
     private val firebaseTokenProvider: suspend (forceRefresh: Boolean) -> String = defaultFirebaseTokenProvider(),
 ) {
-    suspend fun fetchIceServersForCall(callId: String): IceFetchResult = withContext(Dispatchers.IO) {
+    suspend fun fetchIceServersForCall(
+        callId: String,
+        isGroupCall: Boolean = false,
+    ): IceFetchResult = withContext(Dispatchers.IO) {
         val defaultStun = IceServerConfigBuilder.defaultStunSpecs()
         val cleanCallId = callId.trim()
         if (cleanCallId.isBlank()) {
@@ -50,6 +53,15 @@ class IceServerRepository(
                 fromServer = false,
                 ttlSeconds = 0L,
                 failureReason = "معرّف المكالمة غير صالح للحصول على خادم التتابع (TURN)",
+            )
+        }
+        if (isGroupCall) {
+            return@withContext IceFetchResult(
+                specs = defaultStun,
+                hasTurnRelay = false,
+                fromServer = false,
+                ttlSeconds = 0L,
+                failureReason = GROUP_CALL_STUN_ONLY_NOTICE_AR,
             )
         }
         val cfg = configProvider()
@@ -88,17 +100,22 @@ class IceServerRepository(
             }
 
             if (code !in 200..299) {
-                runCatching { Log.w(TAG, "turn-ice endpoint returned HTTP $code; falling back to STUN only") }
-                WesalCrashlytics.logWarning(
-                    domain = ErrorDomain.WEBRTC,
-                    stage = "turn_ice_http_fallback",
-                    message = "turn-ice HTTP $code",
-                )
-                return@withContext parseEdgeIceServersJson(
+                val parsedError = parseEdgeIceServersJson(
                     rawJson = bodyStr,
                     fromServer = false,
                     httpStatusCode = code,
                 )
+                val isExpectedGroupPolicy = code == 403 &&
+                    bodyStr.contains("Group calls are not supported", ignoreCase = true)
+                if (!isExpectedGroupPolicy) {
+                    runCatching { Log.w(TAG, "turn-ice endpoint returned HTTP $code; falling back to STUN only") }
+                    WesalCrashlytics.logWarning(
+                        domain = ErrorDomain.WEBRTC,
+                        stage = "turn_ice_http_fallback",
+                        message = "turn-ice HTTP $code",
+                    )
+                }
+                return@withContext parsedError
             }
 
             return@withContext parseEdgeIceServersJson(
@@ -180,6 +197,11 @@ class IceServerRepository(
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val ALLOWED_SCHEMES = listOf("stun:", "stuns:", "turn:", "turns:")
 
+        const val GROUP_CALL_STUN_ONLY_NOTICE_AR =
+            "تعمل المكالمات الجماعية عبر الاتصال المباشر (STUN) بدون خادم التتابع TURN"
+        const val GROUP_CALL_ICE_FAILED_NOTICE_AR =
+            "تعذر إكمال الاتصال المباشر في المكالمة الجماعية على هذه الشبكة"
+
         @Volatile
         private var sharedInstance: IceServerRepository? = null
 
@@ -196,7 +218,14 @@ class IceServerRepository(
         ): IceFetchResult {
             val defaults = IceServerConfigBuilder.defaultStunSpecs()
             val root = runCatching { JSONObject(rawJson) }.getOrNull()
-            val serverError = root?.optString("error")?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+            val rawServerError = root?.optString("error")?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+            val serverError = if (httpStatusCode == 403 &&
+                rawServerError?.contains("Group calls are not supported", ignoreCase = true) == true
+            ) {
+                GROUP_CALL_STUN_ONLY_NOTICE_AR
+            } else {
+                rawServerError
+            }
             val array = root?.optJSONArray("iceServers")
                 ?: return IceFetchResult(
                     specs = defaults,

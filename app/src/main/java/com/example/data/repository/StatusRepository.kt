@@ -1,9 +1,14 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.util.Log
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.firestore.OperationType
 import com.example.data.firestore.handleFirestoreError
+import com.example.data.firestore.observeSnapshotsOnBackground
+import com.example.data.firestore.isPermissionDeniedFirestoreError
+import com.example.data.firestore.shareWhileSubscribedResult
+import com.example.data.firestore.unwrapResultFlow
 import com.example.data.media.SupabaseStorageRepository
 import com.example.data.model.StatusBackgroundPreset
 import com.example.data.model.StatusItem
@@ -16,17 +21,26 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Date
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 class StatusRepository(
@@ -38,63 +52,160 @@ class StatusRepository(
         FirestoreProvider.getInstance(context)
     )
 
+    private val repoCacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var cachedSessionUid: String? = null
+    private val sharedActiveStatusesFlows = ConcurrentHashMap<String, SharedFlow<Result<List<StatusItem>>>>()
+
+    private fun ensureCacheScopeForUid(uid: String) {
+        if (uid.isBlank()) return
+        if (cachedSessionUid != uid) {
+            synchronized(this) {
+                if (cachedSessionUid != uid) {
+                    clearSessionCaches()
+                    cachedSessionUid = uid
+                }
+            }
+        }
+    }
+
+    fun clearSessionCaches() {
+        cachedSessionUid = null
+        sharedActiveStatusesFlows.clear()
+        repoCacheScope.coroutineContext.cancelChildren()
+    }
+
+    @Volatile
+    private var estimatedServerClockOffsetMs: Long = 0L
+    private val clockLock = Any()
+
+    fun estimatedServerNowMillis(): Long = estimatedServerNowMs()
+
+    private fun estimatedServerNowMs(): Long {
+        val deviceNow = System.currentTimeMillis()
+        val offset = estimatedServerClockOffsetMs
+        return if (offset > 0L) deviceNow + offset else deviceNow
+    }
+
+    private fun recordServerTimestampsFromSnapshot(docs: List<DocumentSnapshot>, isFromCache: Boolean) {
+        if (isFromCache) return
+        val deviceNow = System.currentTimeMillis()
+        var maxOffset = 0L
+        docs.forEach { doc ->
+            if (doc.metadata.hasPendingWrites()) return@forEach
+            val createdMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: 0L
+            val editedMs = doc.getTimestamp("editedAt")?.toDate()?.time ?: 0L
+            val newestServerMs = maxOf(createdMs, editedMs)
+            val observedPositiveOffset = newestServerMs - deviceNow
+            if (observedPositiveOffset > 2_000L && observedPositiveOffset > maxOffset) {
+                maxOffset = observedPositiveOffset
+            }
+        }
+        if (maxOffset > 2_000L) {
+            synchronized(clockLock) {
+                if (maxOffset > estimatedServerClockOffsetMs) {
+                    estimatedServerClockOffsetMs = maxOffset
+                }
+            }
+        }
+    }
+
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
 
     fun observeActiveStatuses(uid: String): Flow<List<StatusItem>> {
-        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
-        val audienceFlow = db.collection("statuses")
-            .whereEqualTo("active", true)
-            .whereArrayContains("audienceUids", uid)
-            .whereGreaterThan("expiresAt", Timestamp.now())
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    StatusItem::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+        if (uid.isBlank()) return flowOf(emptyList())
+        ensureCacheScopeForUid(uid)
+        val shared = sharedActiveStatusesFlows.computeIfAbsent(uid) {
+            var skewStepBufferMs = 60_000L
+            val audienceFlow = flow {
+                val queryCutoffMs = estimatedServerNowMs() + skewStepBufferMs
+                emitAll(
+                    db.collection("statuses")
+                        .whereEqualTo("active", true)
+                        .whereArrayContains("audienceUids", uid)
+                        .whereGreaterThan("expiresAt", Timestamp(Date(queryCutoffMs)))
+                        .observeSnapshotsOnBackground { snapshot ->
+                            recordServerTimestampsFromSnapshot(snapshot.documents, snapshot.metadata.isFromCache)
+                            snapshot.toObjects(
+                                StatusItem::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        }
                 )
-            }
-
-        val ownActiveFlow = db.collection("statuses")
-            .whereEqualTo("active", true)
-            .whereEqualTo("authorId", uid)
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    StatusItem::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            }
-
-        return combine(audienceFlow, ownActiveFlow) { audienceItems, ownItems ->
-            val now = Timestamp.now()
-            val merged = LinkedHashMap<String, StatusItem>()
-            (audienceItems + ownItems).forEach { item ->
-                if (item.id.isNotBlank()) {
-                    merged[item.id] = item
+            }.retryWhen { cause, attempt ->
+                if (isPermissionDeniedFirestoreError(cause) && attempt < 4) {
+                    val nextBump = when (attempt.toInt()) {
+                        0 -> 5 * 60_000L
+                        1 -> 60 * 60_000L
+                        2 -> 6 * 60 * 60_000L
+                        else -> 24 * 60 * 60_000L
+                    }
+                    skewStepBufferMs = maxOf(skewStepBufferMs, nextBump)
+                    synchronized(clockLock) {
+                        if (nextBump > estimatedServerClockOffsetMs) {
+                            estimatedServerClockOffsetMs = nextBump
+                        }
+                    }
+                    Log.w("StatusRepository", "Retrying statuses audience query with +${skewStepBufferMs}ms clock buffer")
+                    delay(150L)
+                    true
+                } else {
+                    false
+                }
+            }.catch { error ->
+                if (isPermissionDeniedFirestoreError(error)) {
+                    Log.w("StatusRepository", "Audience status listener blocked by permission/clock skew; falling back to own active statuses")
+                    emit(emptyList())
+                } else {
+                    throw error
                 }
             }
-            merged.values
-                .filter { item ->
-                    !item.archived &&
-                        (item.expiresAt == null || item.expiresAt > now) &&
-                        (item.authorId == uid || (uid in item.audienceUids && uid !in item.excludedViewerIds))
+
+            val ownActiveFlow = db.collection("statuses")
+                .whereEqualTo("active", true)
+                .whereEqualTo("authorId", uid)
+                .observeSnapshotsOnBackground { snapshot ->
+                    recordServerTimestampsFromSnapshot(snapshot.documents, snapshot.metadata.isFromCache)
+                    snapshot.toObjects(
+                        StatusItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
                 }
-                .sortedBy { it.createdAt ?: Timestamp(0, 0) }
-        }.catch { error ->
-            if (auth.currentUser?.uid == uid) {
-                handleFirestoreError(error, OperationType.LIST, "statuses")
-            }
-            throw error
+
+            combine(audienceFlow, ownActiveFlow) { audienceItems, ownItems ->
+                val now = Timestamp(Date(estimatedServerNowMs()))
+                val merged = LinkedHashMap<String, StatusItem>()
+                (audienceItems + ownItems).forEach { item ->
+                    if (item.id.isNotBlank()) {
+                        merged[item.id] = item
+                    }
+                }
+                merged.values
+                    .filter { item ->
+                        !item.archived &&
+                            (item.expiresAt == null || item.expiresAt > now) &&
+                            (item.authorId == uid || (uid in item.audienceUids && uid !in item.excludedViewerIds))
+                    }
+                    .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+            }.catch { error ->
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(error, OperationType.LIST, "statuses")
+                }
+                throw error
+            }.shareWhileSubscribedResult(
+                scope = repoCacheScope,
+                onErrorEvict = { sharedActiveStatusesFlows.remove(uid) },
+            )
         }
+        return shared.unwrapResultFlow()
     }
 
     fun observeMyStoryArchive(uid: String): Flow<List<StatusItem>> {
         if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
         return db.collection("statuses")
             .whereEqualTo("authorId", uid)
-            .snapshots()
-            .map { snapshot ->
+            .observeSnapshotsOnBackground { snapshot ->
                 snapshot.toObjects(
                     StatusItem::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -155,7 +266,7 @@ class StatusRepository(
 
             val colorIdx = (abs(uid.hashCode()) % 16).toLong()
             val hours = durationHours.coerceIn(1, 72)
-            val expiresAt = Timestamp(Date(System.currentTimeMillis() + hours * 60L * 60 * 1000))
+            val expiresAt = Timestamp(Date(estimatedServerNowMs() + hours * 60L * 60 * 1000))
             val audienceUids = computeAudienceUids(
                 authorUid = uid,
                 privacyMode = privacyMode,
@@ -230,7 +341,7 @@ class StatusRepository(
             val uid = requireUserId()
             val colorIdx = (abs(uid.hashCode()) % 16).toLong()
             val hours = durationHours.coerceIn(1, 72)
-            val expiresAt = Timestamp(Date(System.currentTimeMillis() + hours * 60L * 60 * 1000))
+            val expiresAt = Timestamp(Date(estimatedServerNowMs() + hours * 60L * 60 * 1000))
             val docRef = db.collection("statuses").document()
             val audienceUids = computeAudienceUids(
                 authorUid = uid,
@@ -293,7 +404,7 @@ class StatusRepository(
             val uid = requireUserId()
             val colorIdx = (abs(uid.hashCode()) % 16).toLong()
             val hours = durationHours.coerceIn(1, 72)
-            val expiresAt = Timestamp(Date(System.currentTimeMillis() + hours * 60L * 60 * 1000))
+            val expiresAt = Timestamp(Date(estimatedServerNowMs() + hours * 60L * 60 * 1000))
             val docRef = db.collection("statuses").document()
             val audienceUids = computeAudienceUids(
                 authorUid = uid,

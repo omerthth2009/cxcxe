@@ -1882,7 +1882,8 @@ private fun SharedContentSection(
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             audioMsgs.forEach { audio ->
-                                val isPlayingThis = playbackState.playingMessageId == audio.id && playbackState.isPlaying
+                                val isPlayingThis = (playbackState.playingMessageId == audio.effectiveMessageId() ||
+                                    playbackState.playingMessageId == audio.id) && playbackState.isPlaying
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()

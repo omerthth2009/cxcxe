@@ -516,9 +516,11 @@ class AuthRepositoryProfileGateway(
         dbProvider: () -> FirebaseFirestore,
     ) : this(dbProvider = dbProvider, firebaseAuth = firebaseAuth)
 
-    private fun repo(): AuthRepository = AuthRepository(dbProvider(), firebaseAuth)
+    private fun repo(): AuthRepository =
+        com.example.data.WesalAppContainer.getOrCreate(dbProvider(), firebaseAuth).authRepository
 
-    private suspend fun readyRepo(): AuthRepository = AuthRepository(readyDbProvider(), firebaseAuth)
+    private suspend fun readyRepo(): AuthRepository =
+        com.example.data.WesalAppContainer.getOrCreate(readyDbProvider(), firebaseAuth).authRepository
 
     override fun observePrivateProfile(uid: String): Flow<PrivateUser?> =
         repo().observePrivateProfile(uid)
@@ -1182,6 +1184,7 @@ class AuthenticationManager(
                         runCatching { java.io.File(appContext.cacheDir, dirName).deleteRecursively() }
                     }
                     runCatching { java.io.File(appContext.cacheDir, "voice_preview_temp.m4a").delete() }
+                    com.example.data.WesalAppContainer.clearSessionCaches()
                     FirestoreProvider.resetAndClearPersistence(appContext)
                 },
             )

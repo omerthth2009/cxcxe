@@ -227,8 +227,10 @@ class FirebaseAiRepository : AiRepository {
     override suspend fun transcribeAudioNote(base64Audio: String): String {
         val clean = base64Audio.trim()
         require(clean.isNotEmpty()) { "الملف الصوتي فارغ." }
-        val bytes = runCatching { Base64.decode(clean, Base64.DEFAULT) }.getOrElse {
-            throw IllegalArgumentException("تعذر قراءة بيانات الصوت.")
+        val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            runCatching { Base64.decode(clean, Base64.DEFAULT) }.getOrElse {
+                throw IllegalArgumentException("تعذر قراءة بيانات الصوت.")
+            }
         }
         return transcribeAudioBytes(bytes, "audio/mp4")
     }

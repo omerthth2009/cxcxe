@@ -1196,6 +1196,8 @@ data class Message(
             !localThumbnailPath.isNullOrBlank()
 
     fun resolvedDeliveryStatus(currentUserId: String): String {
+        if (!sendFailedError.isNullOrBlank() || deliveryStatus == "FAILED") return "FAILED"
+        if (pendingSync || deliveryStatus == "SENDING" || deliveryStatus == "PENDING") return "PENDING"
         val peers = participantIds.filter { it != senderId && it != currentUserId }
         if (peers.isNotEmpty() && peers.any { it in readBy }) return "READ"
         if (peers.isNotEmpty() && peers.any { it in deliveredTo }) return "DELIVERED"

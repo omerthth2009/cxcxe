@@ -9,15 +9,18 @@ import com.example.data.model.ChatType
 import com.example.data.model.DirectoryUser
 import com.example.data.model.Message
 import com.example.data.model.MessageType
+import com.example.data.model.OutboxMessage
 import com.example.data.model.PrivateUser
 import com.example.data.model.UiState
 import com.example.data.network.NetworkConnectivityObserver
+import com.example.data.work.MessageOutboxScheduler
+import com.example.data.work.OutboxRetryClassifier
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.ChatRepository
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import java.util.UUID
-import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,10 +40,15 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface ChatSendState {
     data object Idle : ChatSendState
@@ -57,15 +65,18 @@ class ChatViewModel(
     appContext: Context? = null,
 ) : ViewModel() {
 
+    private val appContext: Context? = appContext?.applicationContext
+
     val isOnline: StateFlow<Boolean> = appContext?.let {
         NetworkConnectivityObserver.observeOnlineStatus(it)
     } ?: MutableStateFlow(true)
 
-    private val _events = MutableSharedFlow<String>()
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
     private val _sendState = MutableStateFlow<ChatSendState>(ChatSendState.Idle)
     val sendState: StateFlow<ChatSendState> = _sendState.asStateFlow()
+    private val activeSendDispatches = AtomicInteger(0)
 
     private var typingClearJob: Job? = null
     private var lastTypingSentAt: Long = 0L
@@ -81,6 +92,18 @@ class ChatViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
+    private val cachedChatInitial: Chat? = if (chatId.isNotBlank() && currentUserId.isNotBlank()) {
+        chatRepository.getCachedChat(chatId)
+    } else {
+        null
+    }
+
+    private val cachedMessagesInitial: List<Message> = if (chatId.isNotBlank() && currentUserId.isNotBlank()) {
+        chatRepository.getCachedMessages(chatId)
+    } else {
+        emptyList()
+    }
+
     val chatState: StateFlow<UiState<Chat?>> = if (chatId.isBlank() || currentUserId.isBlank()) {
         MutableStateFlow(UiState.Error("معرف المحادثة غير صالح"))
     } else {
@@ -93,7 +116,20 @@ class ChatViewModel(
                 if (firestoreError == null && error is CancellationException) throw error
                 emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل بيانات المحادثة")))
             }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = if (cachedChatInitial != null) UiState.Success(cachedChatInitial) else UiState.Loading,
+            )
+    }
+
+    val chatOutboxMessages: StateFlow<List<OutboxMessage>> = if (chatId.isBlank() || currentUserId.isBlank()) {
+        MutableStateFlow(emptyList())
+    } else {
+        chatRepository.observeChatOutboxMessages(chatId, currentUserId)
+            .onStart { emit(emptyList()) }
+            .catch { emit(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
     }
 
     private val _optimisticMessages = MutableStateFlow<List<Message>>(emptyList())
@@ -102,20 +138,64 @@ class ChatViewModel(
         MutableStateFlow(UiState.Error("معرف المحادثة غير صالح"))
     } else {
         combine(
-            chatRepository.observeMessages(chatId, currentUserId, pageSize = 100L),
+            chatState,
+            chatRepository.observeMessages(chatId, currentUserId, pageSize = 100L)
+                .onStart {
+                    if (cachedMessagesInitial.isNotEmpty()) {
+                        emit(cachedMessagesInitial)
+                    }
+                }
+                .onEach { raw ->
+                    if (raw.isNotEmpty() && _optimisticMessages.value.isNotEmpty()) {
+                        val serverCommittedIds = HashSet<String>(raw.size * 2)
+                        raw.filter { !it.pendingSync }.forEach { msg ->
+                            if (msg.id.isNotBlank()) serverCommittedIds.add(msg.id)
+                            msg.messageId?.takeIf { it.isNotBlank() }?.let { serverCommittedIds.add(it) }
+                        }
+                        if (serverCommittedIds.isNotEmpty()) {
+                            _optimisticMessages.update { list ->
+                                list.filterNot { opt ->
+                                    opt.id in serverCommittedIds || opt.effectiveMessageId() in serverCommittedIds
+                                }
+                            }
+                        }
+                    }
+                },
+            chatOutboxMessages,
             _optimisticMessages,
-        ) { rawMessages, optimistic ->
-            val committedKeys = HashSet<String>()
-            rawMessages.forEach { msg ->
-                if (msg.id.isNotBlank()) committedKeys.add(msg.id)
-                msg.messageId?.takeIf { it.isNotBlank() }?.let { committedKeys.add(it) }
+        ) { chatUi, rawMessages, outbox, optimistic ->
+            val activeChat = (chatUi as? UiState.Success)?.data
+            val senderDisplay = currentUserProfile.value?.displayName?.takeIf { it.isNotBlank() } ?: "مستخدم وصال"
+            val activeParticipants = activeChat?.participantIds ?: emptyList()
+
+            val serverCommittedKeys = HashSet<String>()
+            rawMessages.filter { !it.pendingSync }.forEach { msg ->
+                if (msg.id.isNotBlank()) serverCommittedKeys.add(msg.id)
+                msg.messageId?.takeIf { it.isNotBlank() }?.let { serverCommittedKeys.add(it) }
             }
             val merged = LinkedHashMap<String, Message>()
             rawMessages.forEach { if (it.id.isNotBlank()) merged[it.effectiveMessageId()] = it }
+
+            // Outbox messages stay authoritative inline until Firestore confirms server commit (!pendingSync)
+            outbox.forEach { ob ->
+                if (ob.id.isNotBlank() && ob.id !in serverCommittedKeys) {
+                    merged[ob.id] = ob.toPendingChatMessage(
+                        senderId = currentUserId,
+                        senderName = senderDisplay,
+                        participantIds = activeParticipants,
+                    )
+                }
+            }
+
+            // Optimistic messages bridge until outbox or server commit owns the item, and preserve explicit failures
             optimistic.forEach { opt ->
                 val key = opt.effectiveMessageId()
-                if (key.isNotBlank() && key !in committedKeys && opt.id !in committedKeys && !merged.containsKey(key)) {
-                    merged[key] = opt
+                if (key.isNotBlank() && key !in serverCommittedKeys && opt.id !in serverCommittedKeys) {
+                    val existing = merged[key]
+                    val optFailed = !opt.sendFailedError.isNullOrBlank() || opt.deliveryStatus == "FAILED"
+                    if (existing == null || optFailed) {
+                        merged[key] = opt
+                    }
                 }
             }
             val sorted = merged.values.sortedWith(
@@ -124,6 +204,7 @@ class ChatViewModel(
             )
             UiState.Success(sorted) as UiState<List<Message>>
         }
+            .flowOn(Dispatchers.Default)
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
@@ -131,7 +212,11 @@ class ChatViewModel(
                 if (firestoreError == null && error is CancellationException) throw error
                 emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل الرسائل الفورية")))
             }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = if (cachedChatInitial != null) UiState.Success(cachedMessagesInitial) else UiState.Loading,
+            )
     }
 
     val peerUser: StateFlow<DirectoryUser?> = chatState
@@ -179,7 +264,6 @@ class ChatViewModel(
         rawText: String,
         onSent: () -> Unit = {},
     ) {
-        if (_sendState.value is ChatSendState.Sending) return
         val cleanText = rawText.trim().take(4000)
         if (cleanText.isEmpty()) {
             _sendState.value = ChatSendState.Error("لا يمكن إرسال رسالة فارغة")
@@ -191,55 +275,266 @@ class ChatViewModel(
         val senderName = currentUserProfile.value?.displayName?.takeIf { it.isNotBlank() }
             ?: cachedChat?.participantNames?.get(currentUserId)?.takeIf { it.isNotBlank() }
             ?: "مستخدم وصال"
-        _optimisticMessages.update {
-            it + Message(
-                id = clientMsgId,
-                messageId = clientMsgId,
-                chatId = chatId,
-                senderId = currentUserId,
-                senderName = senderName,
-                participantIds = cachedChat?.participantIds ?: emptyList(),
-                type = MessageType.TEXT.name,
-                text = cleanText,
-                deliveryStatus = "SENDING",
-                deliveredTo = listOf(currentUserId).filter { uid -> uid.isNotBlank() },
-                readBy = listOf(currentUserId).filter { uid -> uid.isNotBlank() },
-                createdAt = Timestamp.now(),
-                pendingSync = true,
-            )
-        }
+        val optimisticMessage = Message(
+            id = clientMsgId,
+            messageId = clientMsgId,
+            chatId = chatId,
+            senderId = currentUserId,
+            senderName = senderName,
+            participantIds = cachedChat?.participantIds ?: emptyList(),
+            type = MessageType.TEXT.name,
+            text = cleanText,
+            deliveryStatus = "SENDING",
+            deliveredTo = listOf(currentUserId).filter { uid -> uid.isNotBlank() },
+            readBy = listOf(currentUserId).filter { uid -> uid.isNotBlank() },
+            createdAt = Timestamp.now(),
+            pendingSync = true,
+        )
+        addOptimisticMessage(optimisticMessage)
         onSent()
         viewModelScope.launch {
-            _sendState.value = ChatSendState.Sending
-            val chat = cachedChat ?: chatRepository.getChatById(chatId)
+            enqueueAndDispatchTextOutbox(
+                clientMsgId = clientMsgId,
+                cleanText = cleanText,
+                optimisticMessage = optimisticMessage,
+            )
+        }
+    }
+
+    fun retryMessageSend(message: Message) {
+        if (message.id.isBlank() || message.text.isBlank()) return
+        val outboxMatch = chatOutboxMessages.value.firstOrNull { it.id == message.id }
+        if (outboxMatch != null) {
+            retryOutboxMessage(outboxMatch)
+            return
+        }
+        val cleanText = message.text.trim().take(4000)
+        if (cleanText.isEmpty()) return
+        val cleared = message.copy(
+            deliveryStatus = "SENDING",
+            sendFailedError = null,
+            pendingSync = true,
+        )
+        addOptimisticMessage(cleared)
+        viewModelScope.launch {
+            enqueueAndDispatchTextOutbox(
+                clientMsgId = cleared.id,
+                cleanText = cleanText,
+                optimisticMessage = cleared,
+            )
+        }
+    }
+
+    fun cancelPendingMessage(messageId: String) {
+        val outboxMatch = chatOutboxMessages.value.firstOrNull { it.id == messageId }
+        removeOptimisticMessage(messageId)
+        if (outboxMatch != null) {
+            viewModelScope.launch {
+                chatRepository.cancelActiveUpload(outboxMatch).onFailure { err ->
+                    _events.emit(err.localizedMessage ?: "تعذر إلغاء الإرسال")
+                }
+            }
+        }
+    }
+
+    private suspend fun enqueueAndDispatchTextOutbox(
+        clientMsgId: String,
+        cleanText: String,
+        optimisticMessage: Message,
+    ) {
+        activeSendDispatches.incrementAndGet()
+        _sendState.value = ChatSendState.Sending
+        try {
+            val chat = (chatState.value as? UiState.Success)?.data ?: chatRepository.getChatById(chatId)
             if (chat == null) {
-                _optimisticMessages.update { list -> list.filterNot { it.id == clientMsgId } }
                 val msg = "تعذر العثور على المحادثة"
+                upsertOptimisticFailedMessage(optimisticMessage, msg)
                 _sendState.value = ChatSendState.Error(msg)
                 _events.emit(msg)
-                return@launch
+                return
+            }
+            if (!chat.canPost(currentUserId)) {
+                val msg = "النشر متاح للمشرفين فقط"
+                removeOptimisticMessage(clientMsgId)
+                _sendState.value = ChatSendState.Error(msg)
+                _events.emit(msg)
+                return
             }
             val resolvedSenderName = currentUserProfile.value?.displayName?.takeIf { it.isNotBlank() }
                 ?: chat.participantNames[currentUserId]?.takeIf { it.isNotBlank() }
-                ?: senderName
+                ?: optimisticMessage.senderName
+            val expiresAtMillis = if (chat.disappearAfterSeconds > 0L) {
+                System.currentTimeMillis() + (chat.disappearAfterSeconds * 1000L).coerceAtLeast(60_000L)
+            } else {
+                null
+            }
+            val peerMap = peerUser.value?.takeIf { it.uid.isNotBlank() }?.let { mapOf(it.uid to it) } ?: emptyMap()
+            val chatTitle = chat.displayTitle(currentUserId, peerMap)
 
-            chatRepository.sendMessage(
-                chat = chat,
-                senderName = resolvedSenderName,
+            val queuedResult = chatRepository.enqueueOutboxMessage(
+                chatId = chatId,
+                chatTitle = chatTitle,
                 type = MessageType.TEXT,
                 text = cleanText,
-                messageId = clientMsgId,
-                isOnline = isOnline.value,
-            ).onSuccess {
-                _optimisticMessages.update { list -> list.filterNot { it.id == clientMsgId } }
-                _sendState.value = ChatSendState.Idle
-            }.onFailure { err ->
-                val msg = extractRootFirestoreMessage(err, "تعذر إرسال الرسالة")
-                _optimisticMessages.update { list ->
-                    list.map { if (it.id == clientMsgId) it.copy(deliveryStatus = "FAILED", sendFailedError = msg) else it }
+                expiresAtMillis = expiresAtMillis,
+                outboxIdOverride = clientMsgId,
+            )
+            val outbox = queuedResult.getOrElse { err ->
+                val reason = OutboxRetryClassifier.formatArabicFailureReason(err)
+                upsertOptimisticFailedMessage(optimisticMessage, reason)
+                _sendState.value = ChatSendState.Error(reason)
+                _events.emit(reason)
+                return
+            }
+
+            if (!isOnline.value && chatOutboxMessages.value.any { it.id == outbox.id }) {
+                removeOptimisticMessage(clientMsgId)
+            }
+
+            // Schedule durable WorkManager delivery before fast dispatch so process death never drops the message.
+            appContext?.let { ctx -> MessageOutboxScheduler.enqueueFlush(ctx, outbox.id) }
+
+            if (!isOnline.value) {
+                if (activeSendDispatches.get() <= 1 && _sendState.value is ChatSendState.Sending) {
+                    _sendState.value = ChatSendState.Idle
                 }
-                _sendState.value = ChatSendState.Error(msg)
-                _events.emit(msg)
+                return
+            }
+
+            val attempt = withTimeoutOrNull(18_000L) {
+                chatRepository.dispatchSingleOutboxItem(outbox, chat, resolvedSenderName)
+            }
+            when {
+                attempt == null -> {
+                    if (chatOutboxMessages.value.any { it.id == outbox.id }) {
+                        removeOptimisticMessage(clientMsgId)
+                    }
+                    if (activeSendDispatches.get() <= 1 && _sendState.value is ChatSendState.Sending) {
+                        _sendState.value = ChatSendState.Idle
+                    }
+                    _events.emit("تم حفظ الرسالة في قائمة الانتظار وستُرسل تلقائياً عند توفر الشبكة")
+                }
+                attempt.isFailure -> {
+                    val err = attempt.exceptionOrNull()
+                    if (err != null && err !is CancellationException) {
+                        val permanentFailure = !OutboxRetryClassifier.isRetryableFailure(err) ||
+                            (outbox.retryCount + 1L) >= outbox.maxRetries
+                        if (permanentFailure) {
+                            val reason = OutboxRetryClassifier.formatArabicFailureReason(err)
+                            if (chatOutboxMessages.value.none { it.id == outbox.id }) {
+                                upsertOptimisticFailedMessage(optimisticMessage, reason)
+                            } else {
+                                removeOptimisticMessage(clientMsgId)
+                            }
+                            _sendState.value = ChatSendState.Error(reason)
+                            _events.emit(reason)
+                        } else {
+                            if (chatOutboxMessages.value.any { it.id == outbox.id }) {
+                                removeOptimisticMessage(clientMsgId)
+                            }
+                            if (activeSendDispatches.get() <= 1 && _sendState.value is ChatSendState.Sending) {
+                                _sendState.value = ChatSendState.Idle
+                            }
+                        }
+                    }
+                }
+                attempt.isSuccess -> {
+                    if (chatOutboxMessages.value.any { it.id == outbox.id }) {
+                        removeOptimisticMessage(clientMsgId)
+                    }
+                    if (activeSendDispatches.get() <= 1 && _sendState.value is ChatSendState.Sending) {
+                        _sendState.value = ChatSendState.Idle
+                    }
+                }
+            }
+        } finally {
+            activeSendDispatches.decrementAndGet()
+        }
+    }
+
+    private fun retryOutboxMessage(item: OutboxMessage) {
+        val senderName = currentUserProfile.value?.displayName?.takeIf { it.isNotBlank() } ?: "مستخدم وصال"
+        viewModelScope.launch {
+            if (!isOnline.value) {
+                _events.emit("لا يوجد اتصال بالإنترنت حالياً، ستُرسل تلقائياً فور عودة الشبكة")
+                return@launch
+            }
+            activeSendDispatches.incrementAndGet()
+            _sendState.value = ChatSendState.Sending
+            try {
+                chatRepository.retryOutboxMessageNow(item.id)
+                appContext?.let { ctx -> MessageOutboxScheduler.enqueueFlush(ctx, item.id) }
+                val chat = (chatState.value as? UiState.Success)?.data ?: chatRepository.getChatById(chatId)
+                val attempt = withTimeoutOrNull(18_000L) {
+                    chatRepository.dispatchSingleOutboxItem(item.copy(retryCount = 0L), chat, senderName)
+                }
+                when {
+                    attempt == null -> {
+                        if (activeSendDispatches.get() <= 1 && _sendState.value is ChatSendState.Sending) {
+                            _sendState.value = ChatSendState.Idle
+                        }
+                        _events.emit("بانتظار الشبكة لإعادة إرسال الرسالة تلقائياً")
+                    }
+                    attempt.isFailure -> {
+                        val err = attempt.exceptionOrNull()
+                        if (err != null && err !is CancellationException) {
+                            val reason = OutboxRetryClassifier.formatArabicFailureReason(err)
+                            val permanent = !OutboxRetryClassifier.isRetryableFailure(err)
+                            if (permanent && chatOutboxMessages.value.none { it.id == item.id }) {
+                                val fallbackMsg = item.toPendingChatMessage(
+                                    senderId = currentUserId,
+                                    senderName = senderName,
+                                    participantIds = chat?.participantIds ?: emptyList(),
+                                )
+                                upsertOptimisticFailedMessage(fallbackMsg, reason)
+                            }
+                            if (permanent) {
+                                _sendState.value = ChatSendState.Error(reason)
+                            } else if (activeSendDispatches.get() <= 1 && _sendState.value is ChatSendState.Sending) {
+                                _sendState.value = ChatSendState.Idle
+                            }
+                            _events.emit(reason)
+                        }
+                    }
+                    attempt.isSuccess -> {
+                        if (activeSendDispatches.get() <= 1 && _sendState.value is ChatSendState.Sending) {
+                            _sendState.value = ChatSendState.Idle
+                        }
+                    }
+                }
+            } finally {
+                activeSendDispatches.decrementAndGet()
+            }
+        }
+    }
+
+    private fun addOptimisticMessage(message: Message) {
+        _optimisticMessages.update { existing ->
+            existing.filterNot { it.id == message.id } + message
+        }
+    }
+
+    private fun removeOptimisticMessage(messageId: String) {
+        _optimisticMessages.update { existing ->
+            existing.filterNot { it.id == messageId }
+        }
+    }
+
+    private fun upsertOptimisticFailedMessage(fallbackMessage: Message, reason: String) {
+        _optimisticMessages.update { existing ->
+            var matched = false
+            val updated = existing.map { msg ->
+                if (msg.id == fallbackMessage.id) {
+                    matched = true
+                    msg.copy(deliveryStatus = "FAILED", sendFailedError = reason)
+                } else {
+                    msg
+                }
+            }
+            if (matched) {
+                updated
+            } else {
+                updated + fallbackMessage.copy(deliveryStatus = "FAILED", sendFailedError = reason)
             }
         }
     }
@@ -287,6 +582,7 @@ class ChatViewModel(
 
     fun markMessagesSeen(chat: Chat?, messages: List<Message>) {
         if (chat == null || chatId.isBlank() || currentUserId.isBlank()) return
+        if (currentUserId !in chat.participantIds) return
         val allowReadReceipts = currentUserProfile.value?.readReceiptsEnabled ?: true
         val incomingUnread = messages.filter {
             it.senderId != currentUserId && currentUserId !in it.readBy && !it.deleted

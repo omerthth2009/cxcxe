@@ -304,8 +304,14 @@ fun ZoomableFullscreenImageDialog(
         }
     }
 
-    LaunchedEffect(message.id, message.mediaUrl, message.storagePath, retryToken) {
+    LaunchedEffect(message.id, message.localFilePath, message.mediaUrl, message.storagePath, retryToken) {
         resolveFailed = false
+        val localFile = message.localFilePath?.takeIf { it.isNotBlank() }?.let { java.io.File(it) }
+            ?.takeIf { it.exists() && it.length() > 0L }
+        if (localFile != null) {
+            resolvedModel = localFile
+            return@LaunchedEffect
+        }
         val cacheKey = "msg_${message.effectiveMessageId()}"
         val ext = ChatMediaManager.extensionForMime(message.mimeType, MediaAttachmentKind.IMAGE)
         val cached = ChatMediaManager.cachedMediaFileIfExists(context, cacheKey, ext)
@@ -662,6 +668,7 @@ fun Media3VideoPlayerDialog(
     caption: String = "",
     videoUrl: String? = null,
     storagePath: String? = null,
+    localFilePath: String? = null,
     fileName: String? = null,
     mimeType: String? = null,
     fileSizeBytes: Long? = null,
@@ -686,7 +693,7 @@ fun Media3VideoPlayerDialog(
     var isSaving by remember { mutableStateOf(false) }
     var isSharing by remember { mutableStateOf(false) }
 
-    val syntheticMessage = remember(cacheKey, videoUrl, storagePath, videoBase64, fileName, mimeType, fileSizeBytes, caption, chatId, effectiveMsgId) {
+    val syntheticMessage = remember(cacheKey, localFilePath, videoUrl, storagePath, videoBase64, fileName, mimeType, fileSizeBytes, caption, chatId, effectiveMsgId) {
         Message(
             id = effectiveMsgId,
             messageId = effectiveMsgId,
@@ -695,6 +702,7 @@ fun Media3VideoPlayerDialog(
             text = caption,
             mediaUrl = videoUrl,
             storagePath = storagePath,
+            localFilePath = localFilePath,
             mediaBase64 = videoBase64.takeIf { it.isNotBlank() },
             fileName = fileName,
             mimeType = mimeType ?: "video/mp4",
@@ -709,9 +717,15 @@ fun Media3VideoPlayerDialog(
         }
     }
 
-    LaunchedEffect(videoUrl, storagePath, videoBase64, cacheKey, reloadNonce) {
+    LaunchedEffect(localFilePath, videoUrl, storagePath, videoBase64, cacheKey, reloadNonce) {
         sourceError = null
         isBuffering = true
+        val localFile = localFilePath?.takeIf { it.isNotBlank() }?.let { java.io.File(it) }
+            ?.takeIf { it.exists() && it.length() > 0L }
+        if (localFile != null) {
+            playbackUri = Uri.fromFile(localFile)
+            return@LaunchedEffect
+        }
         val ext = ChatMediaManager.extensionForMime(mimeType, MediaAttachmentKind.VIDEO)
         val cached = ChatMediaManager.cachedMediaFileIfExists(context, cacheKey, ext)
         if (cached != null) {

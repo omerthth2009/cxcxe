@@ -35,7 +35,7 @@ class ScheduledMessageWorker(
         }.getOrNull()
         if (storedUid != null && storedUid != uid) return Result.success()
         val db = FirestoreProvider.getReadyInstance(applicationContext)
-        val chatRepository = ChatRepository(db, Firebase.auth)
+        val chatRepository = com.example.data.WesalAppContainer.getOrCreate(db, Firebase.auth).chatRepository
 
         val senderName = runCatching {
             val snap = FirestoreProvider.getDocumentWithCacheFallback(

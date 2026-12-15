@@ -342,38 +342,41 @@ class VoiceNoteManager(
         }
 
         stopPreviewPlayer()
-        runCatching {
-            val fileToPlay = rec.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
-                ?: rec.base64.takeIf { it.isNotBlank() }?.let { b64 ->
-                    File(context.cacheDir, "voice_preview_temp.m4a").apply {
-                        writeBytes(Base64.decode(b64, Base64.DEFAULT))
-                        currentPreviewTempFile = this
+        previewJob = scope.launch(Dispatchers.IO) {
+            runCatching {
+                val fileToPlay = rec.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                    ?: rec.base64.takeIf { it.isNotBlank() }?.let { b64 ->
+                        File(context.cacheDir, "voice_preview_temp.m4a").apply {
+                            writeBytes(Base64.decode(b64, Base64.DEFAULT))
+                            currentPreviewTempFile = this
+                        }
+                    }
+                    ?: return@launch
+                val mp = MediaPlayer().apply {
+                    setDataSource(fileToPlay.absolutePath)
+                    prepare()
+                    setOnCompletionListener {
+                        stopPreviewPlayer()
+                        _previewProgress.value = 0f
+                    }
+                    start()
+                }
+                withContext(Dispatchers.Main) {
+                    previewPlayer = mp
+                    _isPreviewPlaying.value = true
+                    while (previewPlayer === mp) {
+                        val total = mp.duration.coerceAtLeast(1)
+                        val pos = mp.currentPosition.coerceAtLeast(0)
+                        _isPreviewPlaying.value = mp.isPlaying
+                        _previewProgress.value = (pos.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        delay(80L)
                     }
                 }
-                ?: return@runCatching
-            val mp = MediaPlayer().apply {
-                setDataSource(fileToPlay.absolutePath)
-                prepare()
-                setOnCompletionListener {
+            }.onFailure {
+                withContext(Dispatchers.Main) {
                     stopPreviewPlayer()
-                    _previewProgress.value = 0f
-                }
-                start()
-            }
-            previewPlayer = mp
-            _isPreviewPlaying.value = true
-            previewJob = scope.launch(Dispatchers.Main) {
-                while (previewPlayer != null) {
-                    val cur = previewPlayer ?: break
-                    val total = cur.duration.coerceAtLeast(1)
-                    val pos = cur.currentPosition.coerceAtLeast(0)
-                    _isPreviewPlaying.value = cur.isPlaying
-                    _previewProgress.value = (pos.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                    delay(80L)
                 }
             }
-        }.onFailure {
-            stopPreviewPlayer()
         }
     }
 
@@ -489,14 +492,17 @@ class VoiceNoteManager(
                     return@launch
                 }
 
-                val mp = MediaPlayer().apply {
-                    setDataSource(audioFile.absolutePath)
-                    prepare()
-                    if (preservedSpeed != 1.0f) {
-                        runCatching {
-                            playbackParams = PlaybackParams().setSpeed(preservedSpeed)
+                val mp = withContext(Dispatchers.IO) {
+                    MediaPlayer().apply {
+                        setDataSource(audioFile.absolutePath)
+                        prepare()
+                        if (preservedSpeed != 1.0f) {
+                            runCatching {
+                                playbackParams = PlaybackParams().setSpeed(preservedSpeed)
+                            }
                         }
                     }
+                }.apply {
                     setOnErrorListener { _, _, _ ->
                         stopPlayback()
                         _playbackState.value = PlaybackState(
@@ -756,7 +762,9 @@ class VoiceNoteManager(
             storagePath = storagePath,
             chatId = chatId,
         ) ?: return Result.failure(IllegalStateException("تعذر تنزيل المقطع الصوتي للحفظ"))
-        return writeAudioBytesToDevice(bytes, fileNameHint)
+        return withContext(Dispatchers.IO) {
+            writeAudioBytesToDevice(bytes, fileNameHint)
+        }
     }
 
     fun exportVoiceNoteToDevice(base64: String, fileNameHint: String): Result<VoiceExportResult> {

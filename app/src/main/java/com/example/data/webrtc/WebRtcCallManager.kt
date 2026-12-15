@@ -4,10 +4,13 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.lifecycle.ErrorDomain
@@ -38,6 +41,7 @@ import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
@@ -186,14 +190,20 @@ class WebRtcCallManager(
     private var prevPacketsLost: Long = 0L
     private var prevPacketsReceived: Long = 0L
 
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+
+    @Volatile
     private var factory: PeerConnectionFactory? = null
+    @Volatile
     private var peerConnection: PeerConnection? = null
     private var audioSource: AudioSource? = null
     private var localAudioTrack: AudioTrack? = null
     private var videoSource: VideoSource? = null
     private var videoCapturer: CameraVideoCapturer? = null
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
-    private var disposed = false
+    private var localVideoTrackRef: VideoTrack? = null
+    private val disposed = AtomicBoolean(false)
+    private val disposeLock = Any()
 
     private val pendingRemoteCandidates = mutableListOf<IceCandidate>()
     private var remoteDescriptionSet = false
@@ -213,7 +223,7 @@ class WebRtcCallManager(
     }
 
     fun updateIceConfiguration(newSpecs: List<IceServerSpec>): Boolean {
-        if (disposed || newSpecs.isEmpty()) return false
+        if (disposed.get() || newSpecs.isEmpty()) return false
         currentIceServerSpecs = newSpecs
         val config = buildIceConfig()
         var updated = true
@@ -231,7 +241,7 @@ class WebRtcCallManager(
     }
 
     private fun ensureFactoryAndLocalTracks(): PeerConnectionFactory? {
-        if (disposed) return null
+        if (disposed.get()) return null
         factory?.let { return it }
 
         configureCommunicationAudio()
@@ -284,6 +294,7 @@ class WebRtcCallManager(
                         capturer.startCapture(640, 480, 24)
                         val vTrack = pcFactory.createVideoTrack("WESAL_VIDEO_0", vSrc)
                         vTrack.setEnabled(true)
+                        localVideoTrackRef = vTrack
                         _localVideoTrack.value = vTrack
                     }
                 }
@@ -306,7 +317,7 @@ class WebRtcCallManager(
     }
 
     fun initialize() {
-        if (disposed || peerConnection != null) return
+        if (disposed.get() || peerConnection != null) return
         val pcFactory = ensureFactoryAndLocalTracks() ?: return
         try {
             val pc = pcFactory.createPeerConnection(buildIceConfig(), object : PeerConnection.Observer {
@@ -327,13 +338,13 @@ class WebRtcCallManager(
                                 stage = "webrtc_ice_failed",
                                 message = "ICE connection transitioned to FAILED",
                             )
-                            if (!disposed) {
+                            if (!disposed.get()) {
                                 _iceFailed.value = true
                                 _connectionState.value = WebRtcConnectionState.ENDED
                             }
                         }
                         PeerConnection.IceConnectionState.CLOSED ->
-                            if (!disposed) _connectionState.value = WebRtcConnectionState.ENDED
+                            if (!disposed.get()) _connectionState.value = WebRtcConnectionState.ENDED
                         else -> {}
                     }
                 }
@@ -342,7 +353,7 @@ class WebRtcCallManager(
                 override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {}
 
                 override fun onIceCandidate(candidate: IceCandidate?) {
-                    if (candidate != null && !disposed) {
+                    if (candidate != null && !disposed.get()) {
                         onLocalIceCandidate(candidate)
                     }
                 }
@@ -400,7 +411,7 @@ class WebRtcCallManager(
         peerUid: String,
         onPeerIceCandidate: (String, IceCandidate) -> Unit,
     ): PeerConnection? {
-        if (disposed) return null
+        if (disposed.get()) return null
         groupPeers[peerUid]?.let { return it }
         val pcFactory = ensureFactoryAndLocalTracks() ?: return null
         val pc = pcFactory.createPeerConnection(buildIceConfig(), object : PeerConnection.Observer {
@@ -416,7 +427,7 @@ class WebRtcCallManager(
                     PeerConnection.IceConnectionState.CLOSED -> WebRtcConnectionState.ENDED
                     else -> null
                 }
-                if (mapped != null && !disposed) {
+                if (mapped != null && !disposed.get()) {
                     _groupPeerStates.update { it + (peerUid to mapped) }
                     updateOverallGroupConnectionState()
                 }
@@ -426,7 +437,7 @@ class WebRtcCallManager(
             override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {}
 
             override fun onIceCandidate(candidate: IceCandidate?) {
-                if (candidate != null && !disposed) {
+                if (candidate != null && !disposed.get()) {
                     onPeerIceCandidate(peerUid, candidate)
                 }
             }
@@ -632,28 +643,31 @@ class WebRtcCallManager(
         }
 
     suspend fun createOfferSdp(): String? {
+        if (disposed.get()) return null
         val pc = peerConnection ?: return null
         _connectionState.value = WebRtcConnectionState.CONNECTING
         return createOfferForPc(pc)
     }
 
     suspend fun acceptOfferAndCreateAnswer(offerSdp: String): String? {
+        if (disposed.get()) return null
         val pc = peerConnection ?: return null
         _connectionState.value = WebRtcConnectionState.CONNECTING
         val remoteSet = applyRemoteDescriptionInternal(SessionDescription(SessionDescription.Type.OFFER, offerSdp))
-        if (!remoteSet) return null
+        if (!remoteSet || disposed.get()) return null
         return createAnswerForPc(pc)
     }
 
     suspend fun applyRemoteAnswer(answerSdp: String) {
-        if (remoteDescriptionSet) return
+        if (disposed.get() || remoteDescriptionSet) return
         applyRemoteDescriptionInternal(SessionDescription(SessionDescription.Type.ANSWER, answerSdp))
     }
 
     private suspend fun applyRemoteDescriptionInternal(sdp: SessionDescription): Boolean {
+        if (disposed.get()) return false
         val pc = peerConnection ?: return false
         val ok = setRemoteDescForPc(pc, sdp)
-        if (ok) {
+        if (ok && !disposed.get()) {
             remoteDescriptionSet = true
             pendingRemoteCandidates.forEach { pc.addIceCandidate(it) }
             pendingRemoteCandidates.clear()
@@ -662,19 +676,28 @@ class WebRtcCallManager(
     }
 
     fun addRemoteIceCandidate(candidate: IceCandidate) {
+        if (disposed.get()) return
         val pc = peerConnection
         if (pc != null && remoteDescriptionSet) {
-            pc.addIceCandidate(candidate)
+            runCatching { pc.addIceCandidate(candidate) }
         } else {
             pendingRemoteCandidates.add(candidate)
         }
     }
 
     suspend fun pollNetworkStats() {
-        if (disposed) return
+        if (disposed.get()) return
         val pc = peerConnection ?: groupPeers.values.firstOrNull() ?: return
         val statsSnapshot = suspendCancellableCoroutine<CallNetworkStats?> { cont ->
+            if (disposed.get()) {
+                if (cont.isActive) cont.resume(null)
+                return@suspendCancellableCoroutine
+            }
             pc.getStats { report ->
+                if (disposed.get()) {
+                    if (cont.isActive) cont.resume(null)
+                    return@getStats
+                }
                 var rttMs: Int? = null
                 var totalLost = 0L
                 var totalReceived = 0L
@@ -742,22 +765,35 @@ class WebRtcCallManager(
         runCatching { videoCapturer?.switchCamera(null) }
     }
 
+    fun hasBluetoothConnectPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S || hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
+
     fun refreshBluetoothAvailability() {
         val btConnected = runCatching {
+            if (!hasBluetoothConnectPermission()) return@runCatching false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 audioManager.availableCommunicationDevices.any {
                     it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
                         it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
                 }
             } else {
-                @Suppress("DEPRECATION")
-                audioManager.isBluetoothScoAvailableOffCall
+                audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                } || @Suppress("DEPRECATION") audioManager.isBluetoothScoAvailableOffCall
             }
         }.getOrDefault(false)
         _bluetoothAvailable.value = btConnected
+        if (!btConnected && _audioRoute.value == AudioRoute.BLUETOOTH && !disposed.get()) {
+            selectAudioRoute(if (isVideoCall) AudioRoute.SPEAKER else AudioRoute.EARPIECE)
+        }
     }
 
     fun selectAudioRoute(route: AudioRoute) {
+        if (disposed.get()) return
+        if (route == AudioRoute.BLUETOOTH && !hasBluetoothConnectPermission()) {
+            return
+        }
         _audioRoute.value = route
         runCatching {
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -773,10 +809,10 @@ class WebRtcCallManager(
                 }
                 if (match != null) {
                     audioManager.setCommunicationDevice(match)
-                } else if (route == AudioRoute.SPEAKER) {
+                } else {
                     audioManager.clearCommunicationDevice()
                     @Suppress("DEPRECATION")
-                    audioManager.isSpeakerphoneOn = true
+                    audioManager.isSpeakerphoneOn = (route == AudioRoute.SPEAKER)
                 }
             } else {
                 @Suppress("DEPRECATION")
@@ -827,6 +863,19 @@ class WebRtcCallManager(
                 )
             }
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            if (audioDeviceCallback == null) {
+                val cb = object : AudioDeviceCallback() {
+                    override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                        refreshBluetoothAvailability()
+                    }
+
+                    override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                        refreshBluetoothAvailability()
+                    }
+                }
+                audioDeviceCallback = cb
+                audioManager.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
+            }
             selectAudioRoute(if (isVideoCall) AudioRoute.SPEAKER else AudioRoute.EARPIECE)
         }
     }
@@ -834,61 +883,77 @@ class WebRtcCallManager(
     private fun hasPermission(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-    fun dispose() {
-        if (disposed) return
-        disposed = true
+    /**
+     * Immediately mutes/disables outgoing tracks and clears UI video track references so Compose
+     * [org.webrtc.SurfaceViewRenderer] instances can detach sinks and release before native
+     * [EglBase] and [PeerConnectionFactory] resources are torn down off the main thread.
+     */
+    fun prepareForDisposal() {
         _connectionState.value = WebRtcConnectionState.ENDED
-        runCatching { videoCapturer?.stopCapture() }
-        runCatching { videoCapturer?.dispose() }
-        videoCapturer = null
-        runCatching { _localVideoTrack.value?.dispose() }
+        runCatching { localAudioTrack?.setEnabled(false) }
+        runCatching { localVideoTrackRef?.setEnabled(false) }
         _localVideoTrack.value = null
         _remoteVideoTrack.value = null
         _groupRemoteVideoTracks.value = emptyMap()
         _groupPeerStates.value = emptyMap()
-        runCatching { localAudioTrack?.setEnabled(false) }
-        runCatching { localAudioTrack?.dispose() }
-        localAudioTrack = null
-        runCatching { videoSource?.dispose() }
-        videoSource = null
-        runCatching { audioSource?.dispose() }
-        audioSource = null
-        runCatching { surfaceTextureHelper?.dispose() }
-        surfaceTextureHelper = null
+    }
 
-        groupPeers.values.forEach { pc ->
-            runCatching { pc.close() }
-            runCatching { pc.dispose() }
-        }
-        groupPeers.clear()
-        groupRemoteDescSet.clear()
-        groupPendingIce.clear()
+    fun dispose() {
+        if (!disposed.compareAndSet(false, true)) return
+        synchronized(disposeLock) {
+            prepareForDisposal()
+            runCatching {
+                audioDeviceCallback?.let { audioManager.unregisterAudioDeviceCallback(it) }
+                audioDeviceCallback = null
+            }
+            runCatching { videoCapturer?.stopCapture() }
+            runCatching { videoCapturer?.dispose() }
+            videoCapturer = null
+            runCatching { localVideoTrackRef?.dispose() }
+            localVideoTrackRef = null
+            runCatching { localAudioTrack?.dispose() }
+            localAudioTrack = null
+            runCatching { videoSource?.dispose() }
+            videoSource = null
+            runCatching { audioSource?.dispose() }
+            audioSource = null
+            runCatching { surfaceTextureHelper?.dispose() }
+            surfaceTextureHelper = null
 
-        runCatching { peerConnection?.close() }
-        runCatching { peerConnection?.dispose() }
-        peerConnection = null
-        runCatching { factory?.dispose() }
-        factory = null
-        if (ownsEglBase) {
-            runCatching { eglBase?.release() }
-        }
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-                audioFocusRequest = null
-            } else {
-                @Suppress("DEPRECATION")
-                audioManager.abandonAudioFocus(legacyAudioFocusListener)
+            groupPeers.values.forEach { pc ->
+                runCatching { pc.close() }
+                runCatching { pc.dispose() }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                audioManager.clearCommunicationDevice()
-            } else {
-                @Suppress("DEPRECATION")
-                audioManager.stopBluetoothSco()
-                @Suppress("DEPRECATION")
-                audioManager.isSpeakerphoneOn = previousSpeakerState
+            groupPeers.clear()
+            groupRemoteDescSet.clear()
+            groupPendingIce.clear()
+
+            runCatching { peerConnection?.close() }
+            runCatching { peerConnection?.dispose() }
+            peerConnection = null
+            runCatching { factory?.dispose() }
+            factory = null
+            if (ownsEglBase) {
+                runCatching { eglBase?.release() }
             }
-            audioManager.mode = previousAudioMode
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                    audioFocusRequest = null
+                } else {
+                    @Suppress("DEPRECATION")
+                    audioManager.abandonAudioFocus(legacyAudioFocusListener)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    audioManager.clearCommunicationDevice()
+                } else {
+                    @Suppress("DEPRECATION")
+                    audioManager.stopBluetoothSco()
+                    @Suppress("DEPRECATION")
+                    audioManager.isSpeakerphoneOn = previousSpeakerState
+                }
+                audioManager.mode = previousAudioMode
+            }
         }
     }
 

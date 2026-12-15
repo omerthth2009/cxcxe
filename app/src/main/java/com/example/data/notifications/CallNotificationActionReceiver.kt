@@ -42,7 +42,9 @@ class CallNotificationActionReceiver : BroadcastReceiver() {
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                     try {
                         val db = FirestoreProvider.getReadyInstance(appContext)
-                        CallRepository(db, Firebase.auth).rejectCall(callId)
+                        com.example.data.WesalAppContainer.getOrCreate(db, Firebase.auth)
+                            .callRepository
+                            .rejectCall(callId)
                     } finally {
                         pendingResult.finish()
                     }

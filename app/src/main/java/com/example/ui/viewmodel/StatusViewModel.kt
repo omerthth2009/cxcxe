@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -59,6 +60,8 @@ class StatusViewModel(
 
     private var activeStoryUploadJob: kotlinx.coroutines.Job? = null
     private var activeStoryOperationId: String? = null
+
+    fun currentServerNowMillis(): Long = statusRepository.estimatedServerNowMillis()
 
     fun clearStoryUploadError() {
         _storyUploadError.value = null
@@ -90,6 +93,11 @@ class StatusViewModel(
 
     private val activeStatusesFlow = statusRepository.observeActiveStatuses(currentUserId)
         .catch { emit(emptyList()) }
+        .shareIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            replay = 1,
+        )
 
     private val statusContactUidsFlow = combine(
         acceptedContacts,
@@ -145,7 +153,7 @@ class StatusViewModel(
         currentUserProfile.value?.blockedUserIds?.toSet() ?: emptySet()
 
     val statusesState: StateFlow<UiState<List<AuthorStatusGroup>>> = combine(
-        statusRepository.observeActiveStatuses(currentUserId),
+        activeStatusesFlow,
         currentUserProfile,
         directoryUsers,
         acceptedContacts,
@@ -410,6 +418,21 @@ class StatusViewModel(
     }
 
     fun markViewed(statusId: String) {
+        if (statusId.isBlank()) return
+        val knownStatus = (statusesState.value as? UiState.Success)
+            ?.data
+            ?.asSequence()
+            ?.flatMap { it.statuses.asSequence() }
+            ?.firstOrNull { it.id == statusId }
+        if (knownStatus != null) {
+            if (knownStatus.authorId == currentUserId ||
+                currentUserId in knownStatus.viewerIds ||
+                knownStatus.viewerIds.size >= 200 ||
+                knownStatus.archived
+            ) {
+                return
+            }
+        }
         viewModelScope.launch {
             statusRepository.markStatusViewed(statusId)
         }

@@ -1029,7 +1029,7 @@ fun ChatRoomScreen(
                     }
                 },
                 extraBannerContent = {
-                    AnimatedVisibility(visible = !isOnline || pendingMessagesCount > 0) {
+                    AnimatedVisibility(visible = !isOnline) {
                         ChatConnectivityStatusBanner(
                             isOnline = isOnline,
                             pendingCount = pendingMessagesCount,
@@ -1167,6 +1167,11 @@ fun ChatRoomScreen(
                                         }
                                     }
                                 }
+                                val activePlayingId by remember(voiceManager) {
+                                    voiceManager.playbackState
+                                        .map { it.playingMessageId }
+                                        .distinctUntilChanged()
+                                }.collectAsStateWithLifecycle(initialValue = null)
                                 LazyColumn(
                                     state = listState,
                                     modifier = Modifier.fillMaxSize(),
@@ -1246,15 +1251,10 @@ fun ChatRoomScreen(
                                                 UnreadMessagesDivider(count = unreadBannerCountAfterFirst)
                                             }
                                             val isAudioMsg = remember(message.type) { message.resolvedType() == MessageType.AUDIO }
-                                            val itemPlaybackState by if (isAudioMsg) {
-                                                remember(voiceManager, message.id) {
-                                                    voiceManager.playbackState
-                                                        .map { st ->
-                                                            if (st.playingMessageId == message.id) st
-                                                            else IdleBubblePlaybackState.copy(speed = st.speed)
-                                                        }
-                                                        .distinctUntilChanged()
-                                                }.collectAsStateWithLifecycle(initialValue = IdleBubblePlaybackState)
+                                            val isActiveAudio = isAudioMsg &&
+                                                (activePlayingId == message.id || activePlayingId == message.effectiveMessageId())
+                                            val itemPlaybackState by if (isActiveAudio) {
+                                                voiceManager.playbackState.collectAsStateWithLifecycle()
                                             } else {
                                                 remember { mutableStateOf(IdleBubblePlaybackState) }
                                             }
@@ -1332,7 +1332,7 @@ fun ChatRoomScreen(
                                             replyCount = threadCountsByMessageId[message.id] ?: 0,
                                             onOpenThread = { threadRootMessageState.value = message },
                                             onViewEditHistory = { editHistoryMessageState.value = message },
-                                            onSeekAudio = { frac -> voiceManager.seekToFraction(message.id, frac) },
+                                            onSeekAudio = { frac -> voiceManager.seekToFraction(message.effectiveMessageId(), frac) },
                                             onCycleAudioSpeed = { voiceManager.cyclePlaybackSpeed() },
                                             onDownloadAudio = {
                                                 val b64 = message.mediaBase64

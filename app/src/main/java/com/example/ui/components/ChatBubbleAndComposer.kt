@@ -898,7 +898,8 @@ fun GlassMessageBubble(
                                 }
 
                                 MessageType.AUDIO -> {
-                                    val isActiveAudio = playbackState.playingMessageId == message.id
+                                    val isActiveAudio = playbackState.playingMessageId == message.effectiveMessageId() ||
+                                        playbackState.playingMessageId == message.id
                                     val isPlayingThis = isActiveAudio && playbackState.isPlaying
                                     val isLoadingThis = isActiveAudio && playbackState.isLoading
                                     val playbackError = if (isActiveAudio) playbackState.errorMessage else null
@@ -1129,8 +1130,8 @@ fun GlassMessageBubble(
                                                             val readByOther = message.readBy.any { it != currentUserId }
                                                             val deliveredToOther = message.deliveredTo.any { it != currentUserId }
                                                             val deliveryStage = when {
-                                                                !message.sendFailedError.isNullOrBlank() -> -1
-                                                                message.pendingSync -> 0
+                                                                !message.sendFailedError.isNullOrBlank() || message.deliveryStatus == "FAILED" -> -1
+                                                                message.pendingSync || message.deliveryStatus == "SENDING" || message.deliveryStatus == "PENDING" -> 0
                                                                 readByOther -> 2
                                                                 deliveredToOther -> 1
                                                                 else -> 3
@@ -1149,7 +1150,7 @@ fun GlassMessageBubble(
                                                                     },
                                                                     contentDescription = when (stage) {
                                                                         -1 -> "تعذر الإرسال"
-                                                                        0 -> "في انتظار المزامنة"
+                                                                        0 -> "قيد الإرسال"
                                                                         2 -> "تمت القراءة"
                                                                         1 -> "تم التسليم"
                                                                         else -> "تم الإرسال"
@@ -1415,8 +1416,8 @@ fun GlassMessageBubble(
                                     val readByOther = message.readBy.any { it != currentUserId }
                                     val deliveredToOther = message.deliveredTo.any { it != currentUserId }
                                     val deliveryStage = when {
-                                        !message.sendFailedError.isNullOrBlank() -> -1
-                                        message.pendingSync -> 0
+                                        !message.sendFailedError.isNullOrBlank() || message.deliveryStatus == "FAILED" -> -1
+                                        message.pendingSync || message.deliveryStatus == "SENDING" || message.deliveryStatus == "PENDING" -> 0
                                         readByOther -> 2
                                         deliveredToOther -> 1
                                         else -> 3
@@ -1435,7 +1436,7 @@ fun GlassMessageBubble(
                                             },
                                             contentDescription = when (stage) {
                                                 -1 -> "تعذر الإرسال"
-                                                0 -> "في انتظار المزامنة"
+                                                0 -> "قيد الإرسال"
                                                 2 -> "تمت القراءة"
                                                 1 -> "تم التسليم"
                                                 else -> "تم الإرسال"
@@ -1452,9 +1453,9 @@ fun GlassMessageBubble(
                             }
                         }
 
-                        if (isMine && !message.deleted && (uploadProgress != null || !message.sendFailedError.isNullOrBlank())) {
+                        if (isMine && !message.deleted && (uploadProgress != null || !message.sendFailedError.isNullOrBlank() || message.deliveryStatus == "FAILED")) {
                             Spacer(modifier = Modifier.height(5.dp))
-                            if (!message.sendFailedError.isNullOrBlank()) {
+                            if (!message.sendFailedError.isNullOrBlank() || message.deliveryStatus == "FAILED") {
                                 Surface(
                                     shape = RoundedCornerShape(WesalDimens.RadiusXs),
                                     color = tokens.statusError.copy(alpha = 0.22f),
@@ -1472,7 +1473,7 @@ fun GlassMessageBubble(
                                             modifier = Modifier.size(15.dp),
                                         )
                                         Text(
-                                            text = message.sendFailedError,
+                                            text = message.sendFailedError?.takeIf { it.isNotBlank() } ?: "تعذر إرسال الرسالة",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = tokens.onAccentSolid,
                                             maxLines = 1,

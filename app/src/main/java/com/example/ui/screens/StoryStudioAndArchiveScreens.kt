@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
@@ -71,6 +72,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
@@ -143,6 +145,7 @@ import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.FullscreenVideoPlayerDialog
+import com.example.ui.components.ManagedVideoPlayer
 import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.SupabaseStorageAsyncImage
 import com.example.ui.components.WesalSubScreenTopBar
@@ -197,6 +200,8 @@ fun StoryStudioDialog(
     var trimStartMs by remember { mutableLongStateOf(0L) }
     var trimEndMs by remember { mutableLongStateOf(12_000L) }
     var isPreviewPlaying by remember { mutableStateOf(true) }
+    var videoPreviewError by remember(selectedVideoUri) { mutableStateOf<String?>(null) }
+    var videoPreviewRetryNonce by remember(selectedVideoUri) { mutableIntStateOf(0) }
 
     var mediaCaption by remember { mutableStateOf("") }
     var privacyMode by remember(profile?.storyPrivacyDefault) {
@@ -213,6 +218,8 @@ fun StoryStudioDialog(
             val mime = context.contentResolver.getType(uri).orEmpty()
             if (mime.startsWith("video/")) {
                 val dur = MediaCompressor.readVideoDurationMs(context, uri).coerceAtLeast(1000L)
+                videoPreviewError = null
+                isPreviewPlaying = true
                 selectedVideoUri = uri
                 selectedBitmap = null
                 videoDurationMs = dur
@@ -494,72 +501,34 @@ fun StoryStudioDialog(
                             }
                         }
 
-                        Box(
+                        StoryVideoTrimPreviewBox(
+                            videoUri = vUri,
+                            trimStartMs = trimStartMs,
+                            trimEndMs = trimEndMs,
+                            isPreviewPlaying = isPreviewPlaying,
+                            previewErrorMessage = videoPreviewError,
+                            retryNonce = videoPreviewRetryNonce,
+                            onTogglePlayPause = { isPreviewPlaying = !isPreviewPlaying },
+                            onPrepared = { videoPreviewError = null },
+                            onPlaybackError = { message ->
+                                isPreviewPlaying = false
+                                videoPreviewError = message
+                            },
+                            onRetry = {
+                                videoPreviewError = null
+                                isPreviewPlaying = true
+                                videoPreviewRetryNonce += 1
+                            },
+                            onPickAnotherVideo = {
+                                mediaPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                )
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(Color.Black),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            var videoViewRef by remember(vUri) { mutableStateOf<VideoView?>(null) }
-                            LaunchedEffect(vUri, trimStartMs, trimEndMs, isPreviewPlaying) {
-                                val vv = videoViewRef ?: return@LaunchedEffect
-                                runCatching {
-                                    val pos = vv.currentPosition.toLong()
-                                    if (pos < trimStartMs || pos >= trimEndMs) {
-                                        vv.seekTo(trimStartMs.toInt())
-                                    }
-                                }
-                                while (isPreviewPlaying) {
-                                    delay(140L)
-                                    val activeVv = videoViewRef ?: break
-                                    val pos = runCatching { activeVv.currentPosition.toLong() }.getOrDefault(0L)
-                                    if (pos >= trimEndMs || pos < trimStartMs - 250L) {
-                                        runCatching { activeVv.seekTo(trimStartMs.toInt()) }
-                                    }
-                                }
-                            }
-                            AndroidView(
-                                factory = { ctx ->
-                                    VideoView(ctx).apply {
-                                        videoViewRef = this
-                                        setVideoURI(vUri)
-                                        setOnPreparedListener { mp ->
-                                            mp.isLooping = true
-                                            seekTo(trimStartMs.toInt())
-                                            if (isPreviewPlaying) start()
-                                        }
-                                    }
-                                },
-                                update = { vv ->
-                                    videoViewRef = vv
-                                    if (isPreviewPlaying && !vv.isPlaying) {
-                                        vv.start()
-                                    } else if (!isPreviewPlaying && vv.isPlaying) {
-                                        vv.pause()
-                                    }
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
-
-                            IconButton(
-                                onClick = { isPreviewPlaying = !isPreviewPlaying },
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(58.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.45f)),
-                            ) {
-                                Icon(
-                                    imageVector = if (isPreviewPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (isPreviewPlaying) "إيقاف مؤقت" else "تشغيل",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(32.dp),
-                                )
-                            }
-                        }
+                                .padding(horizontal = 16.dp),
+                        )
 
                         Column(
                             modifier = Modifier
@@ -630,7 +599,7 @@ fun StoryStudioDialog(
                                 GlassGradientButton(
                                     text = if (busy) "جاري النشر…" else "نشر",
                                     icon = Icons.AutoMirrored.Rounded.Send,
-                                    enabled = !busy,
+                                    enabled = !busy && videoPreviewError == null,
                                     onClick = {
                                         scope.launch {
                                             isProcessing = true
@@ -827,6 +796,7 @@ private fun CameraXStoryCapturePane(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         )
     }
+    var requestedAudioForVideo by remember { mutableStateOf(false) }
     val permLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
         onResult = { result ->
@@ -836,6 +806,13 @@ private fun CameraXStoryCapturePane(
                 ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         }
     )
+
+    LaunchedEffect(hasCameraPermission, videoMode) {
+        if (hasCameraPermission && videoMode && !hasAudioPermission && !requestedAudioForVideo) {
+            requestedAudioForVideo = true
+            permLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+        }
+    }
 
     var useFrontCamera by remember { mutableStateOf(false) }
     var torchEnabled by remember { mutableStateOf(false) }
@@ -1338,7 +1315,9 @@ fun StoryArchiveScreen(
                                         containerColor = glass.glassHigh,
                                         elevation = 0.dp,
                                     onClick = {
-                                        val hasMedia = !story.mediaUrl.isNullOrBlank() || !story.mediaBase64.isNullOrBlank()
+                                        val hasMedia = !story.mediaUrl.isNullOrBlank() ||
+                                            !story.storagePath.isNullOrBlank() ||
+                                            !story.mediaBase64.isNullOrBlank()
                                         when {
                                             story.resolvedType() == StatusType.TEXT -> viewingImageStory = story
                                             story.resolvedType() == StatusType.VIDEO && hasMedia -> playingVideoStory = story
@@ -1708,3 +1687,133 @@ fun StoryArchiveScreen(
         )
     }
 }
+
+@Composable
+internal fun StoryVideoTrimPreviewBox(
+    videoUri: Uri,
+    trimStartMs: Long,
+    trimEndMs: Long,
+    isPreviewPlaying: Boolean,
+    previewErrorMessage: String?,
+    retryNonce: Int,
+    onTogglePlayPause: () -> Unit,
+    onPrepared: () -> Unit,
+    onPlaybackError: (String) -> Unit,
+    onRetry: () -> Unit,
+    onPickAnotherVideo: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    onVideoViewReady: ((VideoView?) -> Unit)? = null,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        var videoViewRef by remember(videoUri, retryNonce) { mutableStateOf<VideoView?>(null) }
+        LaunchedEffect(videoUri, retryNonce, trimStartMs, trimEndMs, isPreviewPlaying, previewErrorMessage) {
+            if (previewErrorMessage != null) return@LaunchedEffect
+            val vv = videoViewRef ?: return@LaunchedEffect
+            runCatching {
+                val pos = vv.currentPosition.toLong()
+                if (pos < trimStartMs || pos >= trimEndMs) {
+                    vv.seekTo(trimStartMs.toInt())
+                }
+            }
+            while (isPreviewPlaying) {
+                delay(140L)
+                val activeVv = videoViewRef ?: break
+                val pos = runCatching { activeVv.currentPosition.toLong() }.getOrDefault(0L)
+                if (pos >= trimEndMs || pos < trimStartMs - 250L) {
+                    runCatching { activeVv.seekTo(trimStartMs.toInt()) }
+                }
+            }
+        }
+        ManagedVideoPlayer(
+            videoKey = "$videoUri#$retryNonce",
+            paused = !isPreviewPlaying || previewErrorMessage != null,
+            seekToMs = trimStartMs,
+            looping = true,
+            onPreparedPlayer = { onPrepared() },
+            onVideoViewReady = { vv ->
+                videoViewRef = vv
+                onVideoViewReady?.invoke(vv)
+            },
+            onError = { _, _ ->
+                onPlaybackError("تعذر تشغيل معاينة الفيديو")
+            },
+            configureSource = { vv -> vv.setVideoURI(videoUri) },
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        if (previewErrorMessage != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.82f))
+                    .padding(24.dp)
+                    .testTag("story_trim_video_error"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = "خطأ في معاينة الفيديو",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(44.dp),
+                )
+                Text(
+                    text = previewErrorMessage,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "تأكد من سلامة ملف الفيديو أو اختر مقطعاً آخر.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.78f),
+                    textAlign = TextAlign.Center,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlassGradientButton(
+                        text = "إعادة المحاولة",
+                        icon = Icons.Rounded.Refresh,
+                        onClick = onRetry,
+                        modifier = Modifier.testTag("story_trim_video_retry_button"),
+                    )
+                    if (onPickAnotherVideo != null) {
+                        OutlinedButton(
+                            onClick = onPickAnotherVideo,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                            modifier = Modifier.testTag("story_trim_video_pick_another_button"),
+                        ) {
+                            Text("اختيار فيديو آخر", color = Color.White)
+                        }
+                    }
+                }
+            }
+        } else {
+            IconButton(
+                onClick = onTogglePlayPause,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .testTag("story_trim_video_play_pause_button"),
+            ) {
+                Icon(
+                    imageVector = if (isPreviewPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (isPreviewPlaying) "إيقاف مؤقت" else "تشغيل",
+                    tint = Color.White,
+                    modifier = Modifier.size(32.dp),
+                )
+            }
+        }
+    }
+}
+

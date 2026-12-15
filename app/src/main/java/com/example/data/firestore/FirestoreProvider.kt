@@ -18,6 +18,13 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Centralized Firestore provider that explicitly enables persistent local disk caching
@@ -25,10 +32,67 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object FirestoreProvider {
     const val PERSISTENT_CACHE_SIZE_BYTES: Long = 100L * 1024L * 1024L
+    const val SNAPSHOT_EXECUTOR_CORE_POOL_SIZE: Int = 2
+    const val SNAPSHOT_EXECUTOR_MAX_POOL_SIZE: Int = 4
+    private const val SNAPSHOT_EXECUTOR_KEEP_ALIVE_SECONDS: Long = 30L
 
     private val configuredInstances = ConcurrentHashMap<String, FirebaseFirestore>()
     private val lock = Any()
     private val persistenceResetMutex = Mutex()
+    private val snapshotThreadCounter = AtomicInteger(1)
+    private val executorLock = Any()
+
+    @Volatile
+    private var managedSnapshotExecutor: ExecutorService = createBoundedSnapshotExecutor()
+
+    @Volatile
+    private var testSnapshotExecutorOverride: Executor? = null
+
+    val snapshotExecutor: Executor
+        get() = testSnapshotExecutorOverride ?: ensureActiveSnapshotExecutor()
+
+    private fun createBoundedSnapshotExecutor(): ExecutorService {
+        val threadFactory = ThreadFactory { runnable ->
+            Thread(runnable, "wesal-fs-snap-${snapshotThreadCounter.getAndIncrement()}").apply {
+                isDaemon = true
+                priority = Thread.NORM_PRIORITY
+            }
+        }
+        return ThreadPoolExecutor(
+            SNAPSHOT_EXECUTOR_CORE_POOL_SIZE,
+            SNAPSHOT_EXECUTOR_MAX_POOL_SIZE,
+            SNAPSHOT_EXECUTOR_KEEP_ALIVE_SECONDS,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(),
+            threadFactory,
+        ).apply {
+            allowCoreThreadTimeOut(true)
+        }
+    }
+
+    private fun ensureActiveSnapshotExecutor(): ExecutorService {
+        val current = managedSnapshotExecutor
+        if (!current.isShutdown && !current.isTerminated) return current
+        return synchronized(executorLock) {
+            val rechecked = managedSnapshotExecutor
+            if (!rechecked.isShutdown && !rechecked.isTerminated) {
+                rechecked
+            } else {
+                createBoundedSnapshotExecutor().also { managedSnapshotExecutor = it }
+            }
+        }
+    }
+
+    fun shutdownSnapshotExecutor() {
+        synchronized(executorLock) {
+            runCatching { managedSnapshotExecutor.shutdown() }
+        }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    fun replaceSnapshotExecutorForTest(executor: Executor?) {
+        testSnapshotExecutorOverride = executor
+    }
 
     fun buildPersistentSettings(): FirebaseFirestoreSettings = firestoreSettings {
         setLocalCacheSettings(

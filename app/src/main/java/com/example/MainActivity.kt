@@ -105,16 +105,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        applyEdgeToEdgeSafely(isDark = true)
         val launchIntent = intent
-        if (!isAppCheckConfigured() || launchIntent?.hasExtra("FIREBASE_APPCHECK_DEBUG_TOKEN") == true) {
-            try {
-                configureAppCheck(this, launchIntent)
-            } catch (t: Throwable) {
-                Log.e(TAG, "AppCheck setup failed in onCreate", t)
-                WesalActivityLifecycleLogger.logCompositionError("app_check_on_create", t)
-            }
+        try {
+            configureAppCheck(this, launchIntent)
+        } catch (t: Throwable) {
+            Log.e(TAG, "AppCheck setup failed in onCreate", t)
+            WesalActivityLifecycleLogger.logCompositionError("app_check_on_create", t)
         }
+        applyEdgeToEdgeSafely(isDark = true)
         launchTargetConsumed = savedInstanceState?.getBoolean(KEY_LAUNCH_TARGET_CONSUMED, false) ?: false
         if (!launchTargetConsumed) {
             extractLaunchTarget(launchIntent, nonce = 1)?.let { launchTargetState = it }
@@ -490,7 +488,7 @@ private fun AppAuthGate(
                         val pair = withContext(Dispatchers.IO) {
                             authManager.ensurePersistenceIsolatedForUid(uid)
                             val fs = FirestoreProvider.getReadyInstance(databaseId)
-                            fs to AuthRepository(fs, Firebase.auth)
+                            fs to com.example.data.WesalAppContainer.getOrCreate(fs, Firebase.auth).authRepository
                         }
                         StartupInitResult.Ready(pair)
                     } catch (ce: CancellationException) {

@@ -295,6 +295,7 @@ class ContactProfileViewModel(
     }
 
     fun markStoryViewed(statusId: String) {
+        if (statusId.isBlank() || currentUserId.isBlank()) return
         viewModelScope.launch { statusRepository.markStatusViewed(statusId) }
     }
 

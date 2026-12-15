@@ -1822,7 +1822,9 @@ private fun GuestChatRoom(
                             onOpenImage = { fullscreenImageBase64 = it },
                             onOpenFile = {
                                 msg.mediaBase64?.let {
-                                    MediaCompressor.openBase64File(context, it, msg.fileName ?: "file", msg.mimeType ?: "*/*")
+                                    scope.launch {
+                                        MediaCompressor.openBase64FileAsync(context, it, msg.fileName ?: "file", msg.mimeType ?: "*/*")
+                                    }
                                 }
                             },
                             onReplySwipe = {

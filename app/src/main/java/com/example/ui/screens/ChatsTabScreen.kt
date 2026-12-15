@@ -414,18 +414,15 @@ fun ChatsTabScreen(
         Spacer(modifier = Modifier.height(6.dp))
 
         AnimatedVisibility(
-            visible = !isOnline || pendingSyncChatCount > 0,
+            visible = !isOnline,
             enter = WesalMotion.bannerEnter,
             exit = WesalMotion.bannerExit,
         ) {
-            val bannerAccent = if (!isOnline) tokens.statusWarning else tokens.accentInk
-            val bannerText = when {
-                !isOnline && pendingSyncChatCount > 0 ->
-                    "وضع عدم الاتصال • $pendingSyncChatCount محادثات في انتظار المزامنة"
-                !isOnline ->
-                    "وضع عدم الاتصال • عرض السجل المحفوظ وإرسال الرسائل فور عودة الشبكة"
-                else ->
-                    "جارٍ مزامنة $pendingSyncChatCount محادثات…"
+            val bannerAccent = tokens.statusWarning
+            val bannerText = if (pendingSyncChatCount > 0) {
+                "وضع عدم الاتصال • $pendingSyncChatCount رسائل في انتظار الإرسال"
+            } else {
+                "وضع عدم الاتصال • عرض السجل المحفوظ وإرسال الرسائل فور عودة الشبكة"
             }
             Surface(
                 shape = RoundedCornerShape(WesalDimens.RadiusMd),
@@ -444,7 +441,7 @@ fun ChatsTabScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     WesalRiveConnectivityIndicator(
-                        isOnline = isOnline,
+                        isOnline = false,
                         isSyncing = pendingSyncChatCount > 0,
                         size = 24.dp,
                     )
@@ -462,20 +459,12 @@ fun ChatsTabScreen(
 
         when (val state = chatsState) {
             is UiState.Loading -> {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    WesalLottieStatusPill(
-                        label = "جارٍ مزامنة المحادثات…",
-                        isSuccess = false,
-                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
-                    )
-                    GlassSkeletonList(
-                        count = 5,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                GlassSkeletonList(
+                    count = 5,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
             }
             is UiState.Error -> {
                 Box(
@@ -1027,16 +1016,19 @@ private fun GlassChatRowCard(
     val isGroup = chatType == ChatType.GROUP
     val isChannel = chatType == ChatType.CHANNEL
     val isSentByMe = chat.lastMessageSenderId == currentUserId
-    var typingTick by remember { mutableLongStateOf(0L) }
-    val typingNames = remember(chat.typingUsers, typingDirectory, typingTick) {
-        if (chat.typingUsers.isEmpty()) emptyList()
+    val hasTypingEntries = chat.typingUsers.isNotEmpty()
+    var typingTick by remember(chat.id) { mutableLongStateOf(0L) }
+    val typingNames = remember(hasTypingEntries, chat.typingUsers, typingDirectory, typingTick) {
+        if (!hasTypingEntries) emptyList()
         else chat.activeTypingNames(currentUserId, directoryMap = typingDirectory)
     }
-    LaunchedEffect(chat.typingUsers, typingTick) {
-        val nextDelay = chat.nextTypingExpiryDelayMillis(currentUserId)
-        if (nextDelay != null) {
-            delay(nextDelay)
-            typingTick = System.currentTimeMillis()
+    if (hasTypingEntries) {
+        LaunchedEffect(chat.typingUsers, typingTick) {
+            val nextDelay = chat.nextTypingExpiryDelayMillis(currentUserId)
+            if (nextDelay != null) {
+                delay(nextDelay)
+                typingTick = System.currentTimeMillis()
+            }
         }
     }
     val peerPresence = peerDir?.visiblePresenceStatus()
@@ -1238,7 +1230,7 @@ private fun GlassChatRowCard(
                             if (isSentByMe && chat.lastMessageText.isNotBlank() && !isChannel) {
                                 Icon(
                                     imageVector = if (chat.pendingSync) Icons.Rounded.Schedule else Icons.Rounded.DoneAll,
-                                    contentDescription = if (chat.pendingSync) "في انتظار المزامنة" else null,
+                                    contentDescription = if (chat.pendingSync) "قيد الإرسال" else null,
                                     tint = if (chat.pendingSync) tokens.inkMuted else tokens.accentInk,
                                     modifier = Modifier.size(16.dp),
                                 )

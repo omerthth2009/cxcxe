@@ -34,7 +34,9 @@ class WesalMessagingService : FirebaseMessagingService() {
             runCatching {
                 val db = FirestoreProvider.getReadyInstance(applicationContext)
                 if (Firebase.auth.currentUser?.uid == uid) {
-                    AuthRepository(db, Firebase.auth).syncFcmToken(tokenOverride = token)
+                    com.example.data.WesalAppContainer.getOrCreate(db, Firebase.auth)
+                        .authRepository
+                        .syncFcmToken(tokenOverride = token)
                 }
             }.onFailure { err ->
                 if (err is CancellationException) throw err

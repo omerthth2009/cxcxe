@@ -16,9 +16,13 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.firestore.FirestoreProvider
 import com.example.data.model.CallStatus
+import com.example.data.model.Chat
+import com.example.data.model.ChatType
 import com.example.data.model.ContactRequest
 import com.example.data.model.ContactRequestStatus
 import com.example.data.model.DirectoryUser
@@ -26,15 +30,25 @@ import com.example.data.model.Message
 import com.example.data.model.MessageType
 import com.example.data.model.OutboxMessage
 import com.example.data.model.OutboxStatus
+import com.example.data.model.UiState
 import com.example.data.model.UsernameLookupState
 import com.example.data.notifications.CallNotificationActionReceiver
 import com.example.data.notifications.WesalNotificationHelper
+import com.example.data.repository.ChatRepository
+import com.example.data.repository.StatusRepository
+import com.example.data.webrtc.AudioRoute
+import com.example.data.webrtc.WebRtcCallManager
+import com.example.ui.screens.ChatScreenContent
 import com.example.ui.screens.UsernameLookupResultPanel
 import com.example.ui.theme.WesalTheme
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import com.google.firebase.auth.FirebaseAuth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -243,5 +257,101 @@ class MessagingRealtimeAndCallsRegressionTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("محظور").assertIsDisplayed()
         composeRule.onNodeWithTag("username_lookup_message_button").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `chatScreenContent displays per-message retry affordance on failed send and invokes callback`() {
+        val failedMsg = Message(
+            id = "msg_fail_1",
+            messageId = "msg_fail_1",
+            chatId = "chat_retry_1",
+            senderId = "uid_me",
+            senderName = "أنا",
+            text = "رسالة لم تصل",
+            pendingSync = true,
+            deliveryStatus = "FAILED",
+            sendFailedError = "تعذر الإرسال",
+        )
+        var retriedId: String? = null
+
+        composeRule.setContent {
+            WesalTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    ChatScreenContent(
+                        currentUserId = "uid_me",
+                        chatState = UiState.Success(
+                            Chat(
+                                id = "chat_retry_1",
+                                type = ChatType.DIRECT.name,
+                                participantIds = listOf("uid_me", "uid_peer"),
+                            )
+                        ),
+                        messagesState = UiState.Success(listOf(failedMsg)),
+                        onBack = {},
+                        onSendMessage = { _, _ -> },
+                        onRetryMessage = { retriedId = it.id },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("فشل الإرسال • إعادة").assertIsDisplayed().performClick()
+        assertEquals("msg_fail_1", retriedId)
+    }
+
+    @Test
+    fun `chatRepository isolates session caches cleanly and statusRepository computes audience and server time`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        if (FirebaseApp.getApps(app).isEmpty()) {
+            val opts = FirebaseOptions.fromResource(app)
+                ?: FirebaseOptions.Builder()
+                    .setApplicationId("1:88281940418:android:09cc7d6eff5f30b85f965b")
+                    .setApiKey("AIzaSyTestKeyForRobolectricUnitTests0000")
+                    .setProjectId("wesal-ff549")
+                    .build()
+            FirebaseApp.initializeApp(app, opts)
+        }
+        val db = FirestoreProvider.getInstance(app)
+        val auth = FirebaseAuth.getInstance()
+        val chatRepo = ChatRepository(db = db, auth = auth)
+        chatRepo.clearSessionCaches()
+        assertNull(chatRepo.getCachedChat("any_chat"))
+        assertTrue(chatRepo.getCachedMessages("any_chat").isEmpty())
+
+        val statusRepo = StatusRepository(db = db, auth = auth)
+        assertTrue(statusRepo.estimatedServerNowMillis() > 0L)
+        val audience = StatusRepository.computeAudienceUids(
+            authorUid = "uid_author",
+            privacyMode = com.example.data.model.StoryPrivacy.EXCLUDE,
+            contactIds = setOf("uid_c1", "uid_c2", "uid_blocked"),
+            blockedIds = setOf("uid_blocked"),
+            allowedViewerIds = emptyList(),
+            excludedViewerIds = listOf("uid_c2"),
+        )
+        assertEquals(listOf("uid_author", "uid_c1"), audience)
+    }
+
+    @Test
+    fun `webRtcCallManager enforces BLUETOOTH_CONNECT guard on Android 12 plus and disposes idempotently`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).denyPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+
+        val manager = WebRtcCallManager(
+            context = app,
+            isVideoCall = false,
+            onLocalIceCandidate = {},
+        )
+        assertFalse(manager.hasBluetoothConnectPermission())
+        manager.selectAudioRoute(AudioRoute.BLUETOOTH)
+        assertEquals(AudioRoute.EARPIECE, manager.audioRoute.value)
+
+        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+        assertTrue(manager.hasBluetoothConnectPermission())
+        manager.refreshBluetoothAvailability()
+        manager.selectAudioRoute(AudioRoute.SPEAKER)
+        assertEquals(AudioRoute.SPEAKER, manager.audioRoute.value)
+
+        manager.dispose()
+        manager.dispose()
     }
 }

@@ -1141,6 +1141,36 @@ object MediaCompressor {
         }
     }
 
+    suspend fun openBase64FileAsync(
+        context: Context,
+        base64: String,
+        fileName: String,
+        mimeType: String,
+    ): Result<Unit> {
+        return runCatching {
+            val uri = withContext(Dispatchers.IO) {
+                val bytes = Base64.decode(base64, Base64.DEFAULT)
+                val dir = File(context.cacheDir, "shared_files").apply { mkdirs() }
+                val safeName = fileName.replace(Regex("[^a-zA-Z0-9._\\-\\u0600-\\u06FF]"), "_")
+                val file = File(dir, safeName.ifBlank { "file.bin" })
+                file.writeBytes(bytes)
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            }
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType.ifBlank { "*/*" })
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(intent, fileName).apply {
+                if (context !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                context.startActivity(chooser)
+            }
+        }
+    }
+
     fun openBase64File(context: Context, base64: String, fileName: String, mimeType: String): Result<Unit> {
         return try {
             val bytes = Base64.decode(base64, Base64.DEFAULT)

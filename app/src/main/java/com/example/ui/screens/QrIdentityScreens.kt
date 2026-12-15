@@ -74,6 +74,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -231,45 +232,47 @@ object QrCodeUtils {
         }.getOrNull()
     }
 
-    fun shareQrCard(
+    suspend fun shareQrCard(
         context: Context,
         qrBitmap: Bitmap,
         username: String,
         displayName: String,
         appName: String,
     ): Result<Unit> = runCatching {
-        val card = Bitmap.createBitmap(720, 880, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(card)
-        canvas.drawColor(AndroidColor.rgb(247, 248, 250))
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val uri = withContext(Dispatchers.IO) {
+            val card = Bitmap.createBitmap(720, 880, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(card)
+            canvas.drawColor(AndroidColor.rgb(247, 248, 250))
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        paint.color = AndroidColor.WHITE
-        canvas.drawRoundRect(RectF(40f, 40f, 680f, 840f), 42f, 42f, paint)
+            paint.color = AndroidColor.WHITE
+            canvas.drawRoundRect(RectF(40f, 40f, 680f, 840f), 42f, 42f, paint)
 
-        paint.color = AndroidColor.rgb(59, 91, 219)
-        paint.textAlign = Paint.Align.CENTER
-        paint.textSize = 40f
-        paint.isFakeBoldText = true
-        canvas.drawText(displayName, 360f, 120f, paint)
+            paint.color = AndroidColor.rgb(59, 91, 219)
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = 40f
+            paint.isFakeBoldText = true
+            canvas.drawText(displayName, 360f, 120f, paint)
 
-        paint.textSize = 30f
-        paint.isFakeBoldText = false
-        paint.color = AndroidColor.rgb(71, 85, 105)
-        canvas.drawText("@$username", 360f, 168f, paint)
+            paint.textSize = 30f
+            paint.isFakeBoldText = false
+            paint.color = AndroidColor.rgb(71, 85, 105)
+            canvas.drawText("@$username", 360f, 168f, paint)
 
-        val scaledQr = Bitmap.createScaledBitmap(qrBitmap, 520, 520, false)
-        canvas.drawBitmap(scaledQr, 100f, 210f, null)
+            val scaledQr = Bitmap.createScaledBitmap(qrBitmap, 520, 520, false)
+            canvas.drawBitmap(scaledQr, 100f, 210f, null)
 
-        paint.textSize = 26f
-        paint.color = AndroidColor.rgb(59, 91, 219)
-        canvas.drawText("امسح الرمز للتواصل عبر $appName", 360f, 790f, paint)
+            paint.textSize = 26f
+            paint.color = AndroidColor.rgb(59, 91, 219)
+            canvas.drawText("امسح الرمز للتواصل عبر $appName", 360f, 790f, paint)
 
-        val dir = File(context.cacheDir, "shared_files").apply { mkdirs() }
-        val file = File(dir, "wesal_qr_${UsernamePolicy.normalizeKey(username)}.png")
-        FileOutputStream(file).use { out ->
-            card.compress(Bitmap.CompressFormat.PNG, 95, out)
+            val dir = File(context.cacheDir, "shared_files").apply { mkdirs() }
+            val file = File(dir, "wesal_qr_${UsernamePolicy.normalizeKey(username)}.png")
+            FileOutputStream(file).use { out ->
+                card.compress(Bitmap.CompressFormat.PNG, 95, out)
+            }
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
@@ -281,7 +284,9 @@ object QrCodeUtils {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         }
-        context.startActivity(chooser)
+        withContext(Dispatchers.Main) {
+            context.startActivity(chooser)
+        }
     }
 }
 
@@ -302,8 +307,12 @@ fun QrIdentityScreen(
     val username = currentUser?.username?.takeIf { it.isNotBlank() }.orEmpty()
     val displayName = currentUser?.displayName?.ifBlank { "مستخدم وصال" } ?: "مستخدم وصال"
     val qrUri = remember(username) { if (username.isNotBlank()) QrCodeUtils.wesalUriFor(username) else "" }
-    val qrBitmap = remember(qrUri) {
-        if (qrUri.isNotBlank()) QrCodeUtils.generateQrBitmap(qrUri, 540) else null
+    val qrBitmap by produceState<Bitmap?>(initialValue = null, qrUri) {
+        value = if (qrUri.isNotBlank()) {
+            withContext(Dispatchers.Default) { QrCodeUtils.generateQrBitmap(qrUri, 540) }
+        } else {
+            null
+        }
     }
 
     val photoQrPicker = rememberLauncherForActivityResult(
@@ -394,21 +403,33 @@ fun QrIdentityScreen(
                                 )
                             }
 
-                            if (qrBitmap != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(WesalDimens.RadiusLg),
-                                    color = Color.White,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    shadowElevation = 6.dp,
-                                    modifier = Modifier.padding(vertical = 4.dp),
-                                ) {
-                                    Image(
-                                        bitmap = qrBitmap.asImageBitmap(),
-                                        contentDescription = "رمز QR الخاص بحسابك",
+                            if (username.isNotBlank()) {
+                                val readyQr = qrBitmap
+                                if (readyQr != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(WesalDimens.RadiusLg),
+                                        color = Color.White,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        shadowElevation = 6.dp,
+                                        modifier = Modifier.padding(vertical = 4.dp),
+                                    ) {
+                                        Image(
+                                            bitmap = readyQr.asImageBitmap(),
+                                            contentDescription = "رمز QR الخاص بحسابك",
+                                            modifier = Modifier
+                                                .size(224.dp)
+                                                .padding(14.dp),
+                                        )
+                                    }
+                                } else {
+                                    Box(
                                         modifier = Modifier
                                             .size(224.dp)
                                             .padding(14.dp),
-                                    )
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        androidx.compose.material3.CircularProgressIndicator()
+                                    }
                                 }
                                 Text(
                                     text = "دع أصدقاءك يمسحون الرمز لإضافتك وبدء المحادثة فوراً",
@@ -436,13 +457,15 @@ fun QrIdentityScreen(
                                         Text("نسخ الرابط")
                                     }
                                     FilledTonalButton(
+                                        enabled = readyQr != null,
                                         onClick = {
-                                            QrCodeUtils.shareQrCard(context, qrBitmap, username, displayName, appName)
-                                                .onFailure {
-                                                    scope.launch {
+                                            val bmp = readyQr ?: return@FilledTonalButton
+                                            scope.launch {
+                                                QrCodeUtils.shareQrCard(context, bmp, username, displayName, appName)
+                                                    .onFailure {
                                                         snackbarHostState.showSnackbar("تعذر فتح شاشة مشاركة بطاقة QR")
                                                     }
-                                                }
+                                            }
                                         },
                                         shape = RoundedCornerShape(WesalDimens.RadiusMd),
                                         modifier = Modifier
@@ -752,10 +775,13 @@ fun QrProfileModalDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val glass = LocalWesalColors.current
     val appName = stringResource(id = R.string.app_name)
     val qrUri = remember(username) { QrCodeUtils.wesalUriFor(username) }
-    val qrBitmap = remember(qrUri) { QrCodeUtils.generateQrBitmap(qrUri, 480) }
+    val qrBitmap by produceState<Bitmap?>(initialValue = null, qrUri) {
+        value = withContext(Dispatchers.Default) { QrCodeUtils.generateQrBitmap(qrUri, 480) }
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         FrostedGlassSurface(
@@ -782,24 +808,42 @@ fun QrProfileModalDialog(
                     shape = RoundedCornerShape(WesalDimens.RadiusMd),
                     color = Color.White,
                 ) {
-                    Image(
-                        bitmap = qrBitmap.asImageBitmap(),
-                        contentDescription = "رمز QR",
-                        modifier = Modifier
-                            .size(210.dp)
-                            .padding(12.dp),
-                    )
+                    val readyQr = qrBitmap
+                    if (readyQr != null) {
+                        Image(
+                            bitmap = readyQr.asImageBitmap(),
+                            contentDescription = "رمز QR",
+                            modifier = Modifier
+                                .size(210.dp)
+                                .padding(12.dp),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(210.dp)
+                                .padding(12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            androidx.compose.material3.CircularProgressIndicator()
+                        }
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
-                    TextButton(onClick = {
-                        QrCodeUtils.shareQrCard(context, qrBitmap, username, displayName, appName)
-                            .onFailure {
-                                Toast.makeText(context, "تعذر مشاركة بطاقة QR", Toast.LENGTH_SHORT).show()
+                    TextButton(
+                        enabled = qrBitmap != null,
+                        onClick = {
+                            val bmp = qrBitmap ?: return@TextButton
+                            scope.launch {
+                                QrCodeUtils.shareQrCard(context, bmp, username, displayName, appName)
+                                    .onFailure {
+                                        Toast.makeText(context, "تعذر مشاركة بطاقة QR", Toast.LENGTH_SHORT).show()
+                                    }
                             }
-                    }) {
+                        },
+                    ) {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("مشاركة")

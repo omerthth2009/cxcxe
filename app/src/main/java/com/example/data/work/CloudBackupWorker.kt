@@ -41,7 +41,7 @@ class CloudBackupWorker(
         if (!autoEnabled) return Result.success()
 
         val db = FirestoreProvider.getReadyInstance(applicationContext)
-        val authRepository = AuthRepository(db, Firebase.auth)
+        val authRepository = com.example.data.WesalAppContainer.getOrCreate(db, Firebase.auth).authRepository
         val profile = runCatching {
             val snap = FirestoreProvider.getDocumentWithCacheFallback(
                 db.collection("users").document(currentUser.uid),

@@ -113,8 +113,11 @@ class SupabaseStorageRepository(
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
 ) {
     private val signedDownloadCache = ConcurrentHashMap<Pair<String, String>, CachedSignedUrl>()
+    private val signedDownloadCacheLock = Any()
     private val activeCalls = ConcurrentHashMap<String, Call>()
     private val cancelledOperations = ConcurrentHashMap.newKeySet<String>()
+
+    internal fun signedDownloadCacheSizeForTest(): Int = signedDownloadCache.size
 
     fun isConfigured(): Boolean = configProvider().isConfigured()
 
@@ -460,8 +463,32 @@ class SupabaseStorageRepository(
         } else {
             now + (ttlSeconds * 1000L).coerceAtLeast(60_000L)
         }
-        signedDownloadCache[cacheKey] = CachedSignedUrl(resolved, expiresAt)
+        cacheSignedDownloadEntry(cacheKey, resolved, expiresAt, now)
         return resolved
+    }
+
+    private fun cacheSignedDownloadEntry(
+        cacheKey: Pair<String, String>,
+        resolvedUrl: String,
+        expiresAt: Long,
+        now: Long,
+    ) {
+        synchronized(signedDownloadCacheLock) {
+            if (signedDownloadCache.size >= MAX_SIGNED_URL_CACHE_ENTRIES && !signedDownloadCache.containsKey(cacheKey)) {
+                val expiredKeys = signedDownloadCache.entries
+                    .filter { it.value.expiresAtMs <= now + 30_000L }
+                    .map { it.key }
+                expiredKeys.forEach { signedDownloadCache.remove(it) }
+                if (signedDownloadCache.size >= MAX_SIGNED_URL_CACHE_ENTRIES) {
+                    val toEvict = (signedDownloadCache.size - MAX_SIGNED_URL_CACHE_ENTRIES) + 1
+                    signedDownloadCache.entries
+                        .sortedBy { it.value.expiresAtMs }
+                        .take(toEvict)
+                        .forEach { signedDownloadCache.remove(it.key) }
+                }
+            }
+            signedDownloadCache[cacheKey] = CachedSignedUrl(resolvedUrl, expiresAt)
+        }
     }
 
     private suspend fun callMediaGate(
@@ -741,6 +768,7 @@ class SupabaseStorageRepository(
     }
 
     companion object {
+        internal const val MAX_SIGNED_URL_CACHE_ENTRIES = 250
         const val BUCKET_VOICE = "wesal-voice"
         const val BUCKET_CHAT_MEDIA = "wesal-chat-media"
         const val BUCKET_STATUSES = "wesal-statuses"

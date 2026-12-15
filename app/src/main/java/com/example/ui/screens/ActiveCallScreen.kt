@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -133,7 +134,8 @@ fun ActiveCallScreen(
     var showAudioRouteMenu by remember { mutableStateOf(false) }
     var didTriggerAutoAccept by remember { mutableStateOf(false) }
     var didFinishCall by remember { mutableStateOf(false) }
-    var requestedCallerPermissions by remember { mutableStateOf(false) }
+    var requestedCallPermissions by remember { mutableStateOf(false) }
+    var requestedBluetoothPermission by remember { mutableStateOf(false) }
     var micPermissionDenied by remember { mutableStateOf(false) }
 
     val finishCallOnce: () -> Unit = {
@@ -149,6 +151,11 @@ fun ActiveCallScreen(
 
     fun checkCameraGranted(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun checkBluetoothConnectGranted(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
             PackageManager.PERMISSION_GRANTED
 
     var hasAudioPermission by remember { mutableStateOf(checkMicGranted()) }
@@ -173,6 +180,16 @@ fun ActiveCallScreen(
         }
     )
 
+    val bluetoothPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            viewModel.refreshBluetooth()
+            if (granted && bluetoothAvailable) {
+                showAudioRouteMenu = true
+            }
+        }
+    )
+
     val isTerminal = status.isTerminal()
     val wasAnswered = status == CallStatus.ACTIVE ||
         status == CallStatus.ACCEPTED ||
@@ -191,9 +208,11 @@ fun ActiveCallScreen(
         hasCameraPermission = camNow
 
         val needsCamera = isVideoCall && !camNow
-        if (!micNow || (isCaller && isVideoCall && !requestedCallerPermissions && needsCamera)) {
-            if (isCaller && !requestedCallerPermissions) {
-                requestedCallerPermissions = true
+        val shouldPromptCalleeAutoAccept = !isCaller && autoAccept && (!micNow || needsCamera)
+        val shouldPromptCaller = isCaller && (!micNow || needsCamera)
+        if (!micNow || shouldPromptCaller || shouldPromptCalleeAutoAccept) {
+            if ((shouldPromptCaller || shouldPromptCalleeAutoAccept) && !requestedCallPermissions) {
+                requestedCallPermissions = true
                 val perms = if (isVideoCall) {
                     arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
                 } else {
@@ -202,6 +221,7 @@ fun ActiveCallScreen(
                 permissionsLauncher.launch(perms)
                 return@LaunchedEffect
             } else if (!micNow) {
+                micPermissionDenied = true
                 return@LaunchedEffect
             }
         }
@@ -667,6 +687,14 @@ fun ActiveCallScreen(
                                         active = audioRoute != AudioRoute.EARPIECE,
                                         enabled = !isTerminal,
                                         onClick = {
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                                !checkBluetoothConnectGranted() &&
+                                                !requestedBluetoothPermission
+                                            ) {
+                                                requestedBluetoothPermission = true
+                                                bluetoothPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                                                return@CallActionCircle
+                                            }
                                             viewModel.refreshBluetooth()
                                             if (bluetoothAvailable) {
                                                 showAudioRouteMenu = true
@@ -755,21 +783,32 @@ private fun WebRtcVideoSurface(
     modifier: Modifier = Modifier,
 ) {
     var rendererRef by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
-    DisposableEffect(videoTrack, eglContext) {
+    var attachedTrack by remember { mutableStateOf<VideoTrack?>(null) }
+
+    DisposableEffect(rendererRef, videoTrack) {
         val view = rendererRef
         if (view != null && videoTrack != null) {
-            runCatching { videoTrack.addSink(view) }
+            if (attachedTrack !== videoTrack) {
+                runCatching { attachedTrack?.removeSink(view) }
+                runCatching { videoTrack.addSink(view) }
+                attachedTrack = videoTrack
+            }
         }
         onDispose {
-            if (view != null && videoTrack != null) {
+            if (view != null && videoTrack != null && attachedTrack === videoTrack) {
                 runCatching { videoTrack.removeSink(view) }
+                attachedTrack = null
             }
         }
     }
-    DisposableEffect(Unit) {
+    DisposableEffect(rendererRef) {
+        val view = rendererRef
         onDispose {
-            runCatching { rendererRef?.release() }
-            rendererRef = null
+            if (view != null) {
+                runCatching { attachedTrack?.removeSink(view) }
+                attachedTrack = null
+                runCatching { view.release() }
+            }
         }
     }
     AndroidView(
@@ -781,9 +820,6 @@ private fun WebRtcVideoSurface(
                 setMirror(mirror)
                 setEnableHardwareScaler(true)
                 rendererRef = this
-                if (videoTrack != null) {
-                    runCatching { videoTrack.addSink(this) }
-                }
             }
         },
         update = { view ->

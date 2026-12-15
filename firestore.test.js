@@ -3584,3 +3584,114 @@ test("Priority 5 & 7: Messages enforce parent participantIds parity and own-UID 
   );
 });
 
+test("Group memberPermissions.addMembers allows append-only member addition and blocks privilege escalation; peer can read own contact doc only", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 2000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    await adminDb.collection("chats").doc("grp_add_perm").set({
+      type: "GROUP",
+      title: "مجموعة العمل",
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "باسم" },
+      adminIds: [ALICE_UID],
+      memberPermissions: { sendMessages: true, createPolls: true, addMembers: true },
+      subscriberCount: 2,
+      lastMessageText: "مرحباً",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdAt: past,
+      updatedAt: past,
+    });
+    await adminDb.collection("chats").doc("grp_no_add_perm").set({
+      type: "GROUP",
+      title: "مجموعة مقيدة",
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "باسم" },
+      adminIds: [ALICE_UID],
+      memberPermissions: { sendMessages: true, createPolls: true, addMembers: false },
+      subscriberCount: 2,
+      lastMessageText: "مرحباً",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdAt: past,
+      updatedAt: past,
+    });
+    await adminDb.collection("users").doc(ALICE_UID).collection("contacts").doc(BOB_UID).set({
+      uid: BOB_UID,
+      displayName: "باسم",
+      addedAt: past,
+    });
+  });
+
+  // Non-admin member Bob cannot add Charlie when addMembers is false
+  await assertFails(
+    bobDb.collection("chats").doc("grp_no_add_perm").update({
+      participantIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "باسم", [CHARLIE_UID]: "خالد" },
+      subscriberCount: 3,
+      updatedAt: past,
+    })
+  );
+
+  // Non-admin Bob cannot remove Alice, rename Alice, or promote himself even when addMembers is true
+  await assertFails(
+    bobDb.collection("chats").doc("grp_add_perm").update({
+      participantIds: [BOB_UID, CHARLIE_UID],
+      participantNames: { [BOB_UID]: "باسم", [CHARLIE_UID]: "خالد" },
+      subscriberCount: 2,
+      updatedAt: past,
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("grp_add_perm").update({
+      participantIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      participantNames: { [ALICE_UID]: "مخترق", [BOB_UID]: "باسم", [CHARLIE_UID]: "خالد" },
+      subscriberCount: 3,
+      updatedAt: past,
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("grp_add_perm").update({
+      participantIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "باسم", [CHARLIE_UID]: "خالد" },
+      adminIds: [ALICE_UID, BOB_UID],
+      subscriberCount: 3,
+      updatedAt: past,
+    })
+  );
+
+  // Outsider Charlie cannot add himself to grp_add_perm
+  await assertFails(
+    charlieDb.collection("chats").doc("grp_add_perm").update({
+      participantIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "باسم", [CHARLIE_UID]: "خالد" },
+      subscriberCount: 3,
+      updatedAt: past,
+    })
+  );
+
+  // Non-admin participant Bob CAN append Charlie when addMembers is true
+  await assertSucceeds(
+    bobDb.collection("chats").doc("grp_add_perm").update({
+      participantIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      participantNames: { [ALICE_UID]: "أحمد", [BOB_UID]: "باسم", [CHARLIE_UID]: "خالد" },
+      subscriberCount: 3,
+      updatedAt: past,
+    })
+  );
+
+  // Peer Bob can get his own contact doc under Alice's contacts, while Charlie is denied and Bob cannot list Alice's contacts
+  await assertSucceeds(bobDb.collection("users").doc(ALICE_UID).collection("contacts").doc(BOB_UID).get());
+  await assertFails(charlieDb.collection("users").doc(ALICE_UID).collection("contacts").doc(BOB_UID).get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("contacts").get());
+});
+
+

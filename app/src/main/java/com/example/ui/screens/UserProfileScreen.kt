@@ -670,7 +670,7 @@ fun UserProfileContent(
                                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                                 ) {
                                                     Text(
-                                                        text = "جارٍ مزامنة البيانات مع Firestore…",
+                                                        text = "جارٍ حفظ البيانات…",
                                                         style = MaterialTheme.typography.labelLarge,
                                                         fontWeight = FontWeight.Bold,
                                                     )

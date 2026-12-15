@@ -190,6 +190,7 @@ fun ChatScreen(
         onSendMessage = { text, onSent ->
             viewModel.sendTextMessage(text, onSent = onSent)
         },
+        onRetryMessage = viewModel::retryMessageSend,
         onDismissSendError = viewModel::resetSendState,
         onOpenHeaderInfo = when {
             chat == null -> null
@@ -215,6 +216,7 @@ fun ChatScreenContent(
     onBack: () -> Unit,
     onDraftChanged: (String) -> Unit = {},
     onSendMessage: (text: String, onSent: () -> Unit) -> Unit,
+    onRetryMessage: (Message) -> Unit = {},
     onDismissSendError: () -> Unit = {},
     onOpenHeaderInfo: (() -> Unit)? = null,
 ) {
@@ -625,6 +627,7 @@ fun ChatScreenContent(
                                                 currentUserId = currentUserId,
                                                 isFirstInCluster = isFirstInCluster,
                                                 isLastInCluster = isLastInCluster,
+                                                onRetrySend = { onRetryMessage(message) },
                                             )
                                         }
                                     }
@@ -928,6 +931,7 @@ private fun ChatScreenMessageBubble(
     currentUserId: String,
     isFirstInCluster: Boolean = true,
     isLastInCluster: Boolean = true,
+    onRetrySend: () -> Unit = {},
 ) {
     val glass = LocalWesalColors.current
     val bubbleShape = RoundedCornerShape(
@@ -1026,27 +1030,53 @@ private fun ChatScreenMessageBubble(
                         )
                     }
                     if (isMine && !message.deleted) {
+                        val isFailed = !message.sendFailedError.isNullOrBlank() || message.deliveryStatus == "FAILED"
+                        val isPending = message.pendingSync || message.deliveryStatus == "SENDING" || message.deliveryStatus == "PENDING"
                         val readByOther = message.readBy.any { it != currentUserId }
                         val deliveredToOther = message.deliveredTo.any { it != currentUserId }
-                        Icon(
-                            imageVector = when {
-                                message.pendingSync -> Icons.Rounded.Schedule
-                                readByOther || deliveredToOther -> Icons.Rounded.DoneAll
-                                else -> Icons.Rounded.Done
-                            },
-                            contentDescription = when {
-                                message.pendingSync -> "في انتظار المزامنة"
-                                readByOther -> "تمت القراءة"
-                                deliveredToOther -> "تم التسليم"
-                                else -> "تم الإرسال"
-                            },
-                            tint = when {
-                                message.pendingSync -> subTextColor
-                                readByOther -> glass.readCheckSky
-                                else -> subTextColor
-                            },
-                            modifier = Modifier.size(15.dp),
-                        )
+                        if (isFailed) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onRetrySend)
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = "فشل الإرسال — انقر لإعادة المحاولة",
+                                    tint = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = "فشل الإرسال • إعادة",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = when {
+                                    isPending -> Icons.Rounded.Schedule
+                                    readByOther || deliveredToOther -> Icons.Rounded.DoneAll
+                                    else -> Icons.Rounded.Done
+                                },
+                                contentDescription = when {
+                                    isPending -> "قيد الإرسال"
+                                    readByOther -> "تمت القراءة"
+                                    deliveredToOther -> "تم التسليم"
+                                    else -> "تم الإرسال"
+                                },
+                                tint = when {
+                                    isPending -> subTextColor
+                                    readByOther -> glass.readCheckSky
+                                    else -> subTextColor
+                                },
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                     }
                 }
             }

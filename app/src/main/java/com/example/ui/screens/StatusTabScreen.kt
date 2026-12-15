@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.content.Intent
-import android.widget.VideoView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Spring
@@ -109,7 +108,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -127,6 +125,7 @@ import com.example.data.model.UiState
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FullscreenVideoPlayerDialog
 import com.example.ui.components.GlassSkeletonList
+import com.example.ui.components.ManagedVideoPlayer
 import com.example.ui.components.QuickReactionEmojis
 import com.example.ui.components.SegmentedStatusRing
 import com.example.ui.components.SupabaseStorageAsyncImage
@@ -744,64 +743,79 @@ fun StatusTabScreen(
                             }
                         }
                     } else {
-                        item(key = "followed_channels_group") {
+                        items(
+                            count = followedChannels.size,
+                            key = { idx -> "ch_${followedChannels[idx].id}" },
+                        ) { cIdx ->
+                            val channel = followedChannels[cIdx]
+                            val shape = when {
+                                followedChannels.size == 1 -> RoundedCornerShape(WesalDimens.RadiusLg)
+                                cIdx == 0 -> RoundedCornerShape(
+                                    topStart = WesalDimens.RadiusLg,
+                                    topEnd = WesalDimens.RadiusLg,
+                                )
+                                cIdx == followedChannels.lastIndex -> RoundedCornerShape(
+                                    bottomStart = WesalDimens.RadiusLg,
+                                    bottomEnd = WesalDimens.RadiusLg,
+                                )
+                                else -> RoundedCornerShape(0.dp)
+                            }
                             WesalPanel(
+                                shape = shape,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = WesalDimens.ScreenHorizontal),
                             ) {
                                 Column {
-                                    followedChannels.forEachIndexed { cIdx, channel ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .defaultMinSize(minHeight = WesalDimens.TouchMin)
-                                                .clickable { onOpenChat(channel.id) }
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = WesalDimens.TouchMin)
+                                            .clickable { onOpenChat(channel.id) }
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = tokens.accentSoft,
+                                            modifier = Modifier.size(46.dp),
                                         ) {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = tokens.accentSoft,
-                                                modifier = Modifier.size(46.dp),
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Campaign,
-                                                        contentDescription = null,
-                                                        tint = tokens.onAccentSoft,
-                                                        modifier = Modifier.size(22.dp),
-                                                    )
-                                                }
-                                            }
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = channel.title,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    color = tokens.inkPrimary,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Text(
-                                                    text = channel.lastMessageText.ifBlank { "${channel.effectiveMemberCount()} مشترك" },
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = tokens.inkSecondary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Campaign,
+                                                    contentDescription = null,
+                                                    tint = tokens.onAccentSoft,
+                                                    modifier = Modifier.size(22.dp),
                                                 )
                                             }
-                                            Spacer(modifier = Modifier.width(8.dp))
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = formatChatListTime(channel.lastMessageAt ?: channel.createdAt),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = tokens.inkMuted,
+                                                text = channel.title,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = tokens.inkPrimary,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = channel.lastMessageText.ifBlank { "${channel.effectiveMemberCount()} مشترك" },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = tokens.inkSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
-                                        if (cIdx < followedChannels.lastIndex) {
-                                            WesalListDivider(startIndent = 72.dp, endIndent = 14.dp)
-                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = formatChatListTime(channel.lastMessageAt ?: channel.createdAt),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = tokens.inkMuted,
+                                        )
+                                    }
+                                    if (cIdx < followedChannels.lastIndex) {
+                                        WesalListDivider(startIndent = 72.dp, endIndent = 14.dp)
                                     }
                                 }
                             }
@@ -1235,6 +1249,7 @@ fun StatusTabScreen(
             StatusStoryViewerDialog(
                 group = viewingGroup,
                 currentUserId = viewModel.currentUserId,
+                serverNowProvider = { viewModel.currentServerNowMillis() },
                 onMarkViewed = viewModel::markViewed,
                 onDelete = { statusId ->
                     viewModel.deleteStatus(statusId)
@@ -1592,6 +1607,7 @@ private fun GlassStatusGroupRow(
 fun StatusStoryViewerDialog(
     group: AuthorStatusGroup,
     currentUserId: String,
+    serverNowProvider: () -> Long = { System.currentTimeMillis() },
     onMarkViewed: (String) -> Unit,
     onDelete: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -1627,8 +1643,10 @@ fun StatusStoryViewerDialog(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var containerWidthPx by remember { mutableIntStateOf(1) }
     var dragAccumulator by remember { mutableFloatStateOf(0f) }
+    var activeVideoLoading by remember(currentStatus?.id) { mutableStateOf(false) }
+    var activeVideoError by remember(currentStatus?.id) { mutableStateOf<String?>(null) }
 
-    val paused = isHolding || replyText.isNotEmpty() || showViewersSheet || showEditDialog || showMenu || showDeleteConfirm
+    val paused = isHolding || replyText.isNotEmpty() || showViewersSheet || showEditDialog || showMenu || showDeleteConfirm || activeVideoLoading || activeVideoError != null
 
     LaunchedEffect(currentStatus?.id) {
         if (currentStatus != null && currentUserId !in currentStatus.viewerIds) {
@@ -1815,6 +1833,13 @@ fun StatusStoryViewerDialog(
                             }
                         }
 
+                        LaunchedEffect(animatedStatus.id, currentStatus.id, isLoadingVideo, videoLoadError) {
+                            if (animatedStatus.id == currentStatus.id) {
+                                activeVideoLoading = isLoadingVideo
+                                activeVideoError = videoLoadError
+                            }
+                        }
+
                         val thumb by produceState(
                             initialValue = MediaCompressor.getCachedBitmap(animatedStatus.thumbnailBase64),
                             animatedStatus.thumbnailBase64,
@@ -1823,21 +1848,15 @@ fun StatusStoryViewerDialog(
                         }
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             val vFile = tempVideoFile
-                            if (vFile != null && vFile.exists()) {
-                                AndroidView(
-                                    factory = { ctx ->
-                                        VideoView(ctx).apply {
-                                            setVideoPath(vFile.absolutePath)
-                                            setOnPreparedListener { mp ->
-                                                mp.isLooping = true
-                                                start()
-                                            }
-                                        }
+                            if (vFile != null && vFile.exists() && videoLoadError == null) {
+                                ManagedVideoPlayer(
+                                    videoKey = "${animatedStatus.id}:${vFile.absolutePath}:$videoRetryCounter",
+                                    paused = paused || animatedStatus.id != currentStatus.id,
+                                    looping = true,
+                                    onError = { _, _ ->
+                                        videoLoadError = "تعذر تشغيل فيديو القصة"
                                     },
-                                    update = { vv ->
-                                        if (paused && vv.isPlaying) vv.pause()
-                                        else if (!paused && !vv.isPlaying) vv.start()
-                                    },
+                                    configureSource = { vv -> vv.setVideoPath(vFile.absolutePath) },
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             } else {
@@ -1868,7 +1887,14 @@ fun StatusStoryViewerDialog(
                                         WesalSecondaryButton(
                                             text = "إعادة المحاولة",
                                             icon = Icons.Rounded.Refresh,
-                                            onClick = { videoRetryCounter++ },
+                                            onClick = {
+                                                if (vFile?.name?.startsWith("story_") == true) {
+                                                    runCatching { vFile.delete() }
+                                                }
+                                                tempVideoFile = null
+                                                videoLoadError = null
+                                                videoRetryCounter++
+                                            },
                                             modifier = Modifier.testTag("story_video_retry_button"),
                                         )
                                     }
@@ -1948,7 +1974,7 @@ fun StatusStoryViewerDialog(
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = "${formatTimeShort(currentStatus.createdAt)} • ${formatRemainingTime(currentStatus.expiresAt)}",
+                                    text = "${formatTimeShort(currentStatus.createdAt)} • ${formatRemainingTime(currentStatus.expiresAt, nowMs = serverNowProvider())}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White.copy(alpha = 0.85f),
                                 )
@@ -2371,9 +2397,9 @@ fun StatusStoryViewerDialog(
     }
 }
 
-private fun formatRemainingTime(expiresAt: Timestamp?): String {
+private fun formatRemainingTime(expiresAt: Timestamp?, nowMs: Long = System.currentTimeMillis()): String {
     if (expiresAt == null) return "24 ساعة"
-    val diffMs = expiresAt.toDate().time - System.currentTimeMillis()
+    val diffMs = expiresAt.toDate().time - nowMs
     if (diffMs <= 0L) return "منتهية"
     val hours = (diffMs / (60 * 60 * 1000L)).toInt()
     val mins = ((diffMs % (60 * 60 * 1000L)) / (60 * 1000L)).toInt()

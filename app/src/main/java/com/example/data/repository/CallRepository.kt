@@ -1,9 +1,13 @@
 package com.example.data.repository
 
 import android.content.Context
+import com.example.data.firestore.BoundedLruCache
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.firestore.OperationType
 import com.example.data.firestore.handleFirestoreError
+import com.example.data.firestore.observeSnapshotsOnBackground
+import com.example.data.firestore.shareWhileSubscribedResult
+import com.example.data.firestore.unwrapResultFlow
 import com.example.data.model.CallRecord
 import com.example.data.model.CallStatus
 import com.example.data.model.CallType
@@ -16,12 +20,21 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 open class CallRepository(
     private val db: FirebaseFirestore,
@@ -31,44 +44,98 @@ open class CallRepository(
         FirestoreProvider.getInstance(context)
     )
 
+    private val repoCacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val terminationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var cachedSessionUid: String? = null
+    private val sharedCallsFlows = ConcurrentHashMap<String, SharedFlow<Result<List<CallRecord>>>>()
+    private val sharedCallDocFlows = BoundedLruCache<String, SharedFlow<Result<CallRecord?>>>(maxEntries = 30)
+
+    /**
+     * Runs critical call termination and native WebRTC teardown work in a process-level
+     * [NonCancellable] scope so closing [ActiveCallScreen] or clearing [ActiveCallViewModel]
+     * never aborts Firestore status transitions or resource release.
+     */
+    open fun launchCallCleanup(block: suspend () -> Unit): Job {
+        return terminationScope.launch {
+            withContext(NonCancellable) {
+                runCatching { block() }
+            }
+        }
+    }
+
+    private fun ensureCacheScopeForUid(uid: String) {
+        if (uid.isBlank()) return
+        if (cachedSessionUid != uid) {
+            synchronized(this) {
+                if (cachedSessionUid != uid) {
+                    clearSessionCaches()
+                    cachedSessionUid = uid
+                }
+            }
+        }
+    }
+
+    fun clearSessionCaches() {
+        cachedSessionUid = null
+        sharedCallsFlows.clear()
+        sharedCallDocFlows.clear()
+        repoCacheScope.coroutineContext.cancelChildren()
+    }
+
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
 
     open fun observeCalls(uid: String): Flow<List<CallRecord>> {
-        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
-        return db.collection("calls")
-            .whereArrayContains("participantIds", uid)
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    CallRecord::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-            }
-            .catch { error ->
-                if (auth.currentUser?.uid == uid) {
-                    handleFirestoreError(error, OperationType.LIST, "calls")
+        if (uid.isBlank()) return flowOf(emptyList())
+        ensureCacheScopeForUid(uid)
+        val shared = sharedCallsFlows.computeIfAbsent(uid) {
+            db.collection("calls")
+                .whereArrayContains("participantIds", uid)
+                .observeSnapshotsOnBackground { snapshot ->
+                    snapshot.toObjects(
+                        CallRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
-                throw error
-            }
+                .catch { error ->
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(error, OperationType.LIST, "calls")
+                    }
+                    throw error
+                }
+                .shareWhileSubscribedResult(
+                    scope = repoCacheScope,
+                    onErrorEvict = { sharedCallsFlows.remove(uid) },
+                )
+        }
+        return shared.unwrapResultFlow()
     }
 
-    fun observeCall(callId: String, uid: String): Flow<CallRecord?> {
-        if (callId.isBlank() || uid.isBlank()) return kotlinx.coroutines.flow.flowOf(null)
-        return db.collection("calls").document(callId)
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObject(
-                    CallRecord::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            }
-            .catch { error ->
-                if (auth.currentUser?.uid == uid) {
-                    handleFirestoreError(error, OperationType.GET, "calls/$callId")
+    open fun observeCall(callId: String, uid: String): Flow<CallRecord?> {
+        if (callId.isBlank() || uid.isBlank()) return flowOf(null)
+        ensureCacheScopeForUid(uid)
+        val flowKey = "$uid:$callId"
+        val shared = sharedCallDocFlows.getOrPut(flowKey) {
+            db.collection("calls").document(callId)
+                .observeSnapshotsOnBackground { snapshot ->
+                    snapshot.toObject(
+                        CallRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
                 }
-                throw error
-            }
+                .catch { error ->
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(error, OperationType.GET, "calls/$callId")
+                    }
+                    throw error
+                }
+                .shareWhileSubscribedResult(
+                    scope = repoCacheScope,
+                    onErrorEvict = { sharedCallDocFlows.remove(flowKey) },
+                )
+        }
+        return shared.unwrapResultFlow()
     }
 
     fun observePeerSignals(callId: String, uid: String): Flow<List<com.example.data.model.CallPeerSignal>> {
@@ -76,8 +143,7 @@ open class CallRepository(
         return db.collection("calls").document(callId)
             .collection("peerSignals")
             .whereArrayContains("participantIds", uid)
-            .snapshots()
-            .map { snapshot ->
+            .observeSnapshotsOnBackground { snapshot ->
                 snapshot.toObjects(
                     com.example.data.model.CallPeerSignal::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -96,8 +162,7 @@ open class CallRepository(
         return db.collection("calls").document(callId)
             .collection("iceCandidates")
             .whereArrayContains("participantIds", uid)
-            .snapshots()
-            .map { snapshot ->
+            .observeSnapshotsOnBackground { snapshot ->
                 snapshot.toObjects(
                     IceCandidateSignal::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -202,14 +267,34 @@ open class CallRepository(
     suspend fun joinGroupCall(callId: String, currentActiveIds: List<String>): Result<Unit> {
         return try {
             val uid = requireUserId()
-            val nextActive = (currentActiveIds + uid).distinct().take(32)
-            db.collection("calls").document(callId).update(
-                mapOf(
-                    "activeParticipantIds" to nextActive,
-                    "status" to CallStatus.ACTIVE.name,
-                    "updatedAt" to FieldValue.serverTimestamp(),
+            val docRef = db.collection("calls").document(callId)
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                if (!snap.exists()) {
+                    throw IllegalStateException("سجل المكالمة غير موجود")
+                }
+                val status = snap.getString("status").orEmpty()
+                if (status in listOf(CallStatus.ENDED.name, CallStatus.DECLINED.name, CallStatus.MISSED.name)) {
+                    throw IllegalStateException("المكالمة الجماعية قد انتهت")
+                }
+                val serverActive = (snap.get("activeParticipantIds") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    ?.filter { it.isNotBlank() }
+                    ?: currentActiveIds
+                if (uid in serverActive && status == CallStatus.ACTIVE.name) {
+                    return@runTransaction null
+                }
+                val nextActive = (serverActive + uid).distinct().take(32)
+                tx.update(
+                    docRef,
+                    mapOf(
+                        "activeParticipantIds" to nextActive,
+                        "status" to CallStatus.ACTIVE.name,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
                 )
-            ).await()
+                null
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -219,7 +304,7 @@ open class CallRepository(
         }
     }
 
-    suspend fun leaveGroupCall(
+    open suspend fun leaveGroupCall(
         callId: String,
         currentActiveIds: List<String>,
         durationSeconds: Long,
@@ -227,16 +312,33 @@ open class CallRepository(
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
-            val nextActive = currentActiveIds.filter { it != uid }
-            val updates = mutableMapOf<String, Any>(
-                "activeParticipantIds" to nextActive,
-                "durationSeconds" to durationSeconds.coerceIn(0L, 86400L),
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
-            if (endForAll || nextActive.isEmpty()) {
-                updates["status"] = CallStatus.ENDED.name
-            }
-            db.collection("calls").document(callId).update(updates).await()
+            val docRef = db.collection("calls").document(callId)
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                if (!snap.exists()) return@runTransaction null
+                val status = snap.getString("status").orEmpty()
+                if (status in listOf(CallStatus.ENDED.name, CallStatus.DECLINED.name, CallStatus.MISSED.name)) {
+                    return@runTransaction null
+                }
+                val callerId = snap.getString("callerId").orEmpty()
+                val existingDuration = snap.getLong("durationSeconds") ?: 0L
+                val serverActive = (snap.get("activeParticipantIds") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    ?.filter { it.isNotBlank() }
+                    ?: currentActiveIds
+                val callerEndsAll = endForAll && callerId == uid
+                val nextActive = if (callerEndsAll) emptyList() else serverActive.filter { it != uid }
+                val updates = mutableMapOf<String, Any>(
+                    "activeParticipantIds" to nextActive,
+                    "durationSeconds" to maxOf(existingDuration, durationSeconds).coerceIn(0L, 86400L),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                if (callerEndsAll || nextActive.isEmpty()) {
+                    updates["status"] = CallStatus.ENDED.name
+                }
+                tx.update(docRef, updates)
+                null
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -394,7 +496,7 @@ open class CallRepository(
         }
     }
 
-    suspend fun transitionCallStatus(
+    open suspend fun transitionCallStatus(
         callId: String,
         nextStatus: CallStatus,
         durationSeconds: Long = 0L,

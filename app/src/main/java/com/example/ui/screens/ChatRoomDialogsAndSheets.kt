@@ -691,6 +691,7 @@ internal fun ChatRoomDialogsAndSheets(
             caption = vidMsg.text,
             videoUrl = vidMsg.mediaUrl,
             storagePath = vidMsg.storagePath,
+            localFilePath = vidMsg.localFilePath,
             fileName = vidMsg.fileName,
             mimeType = vidMsg.mimeType,
             fileSizeBytes = vidMsg.fileSizeBytes,
@@ -1053,23 +1054,12 @@ internal fun ChatConnectivityStatusBanner(
     isOnline: Boolean,
     pendingCount: Int,
 ) {
-    val containerColor = if (!isOnline) {
-        MaterialTheme.colorScheme.secondaryContainer
+    val containerColor = MaterialTheme.colorScheme.secondaryContainer
+    val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+    val label = if (pendingCount > 0) {
+        "غير متصل • $pendingCount رسائل في انتظار الإرسال"
     } else {
-        MaterialTheme.colorScheme.primaryContainer
-    }
-    val contentColor = if (!isOnline) {
-        MaterialTheme.colorScheme.onSecondaryContainer
-    } else {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    }
-    val label = when {
-        !isOnline && pendingCount > 0 ->
-            "غير متصل • $pendingCount رسائل في انتظار المزامنة"
-        !isOnline ->
-            "غير متصل • يمكنك كتابة الرسائل وستُرسل تلقائياً عند عودة الاتصال"
-        else ->
-            "جارٍ مزامنة $pendingCount رسائل…"
+        "غير متصل • يمكنك كتابة الرسائل وستُرسل تلقائياً عند عودة الاتصال"
     }
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -1088,7 +1078,7 @@ internal fun ChatConnectivityStatusBanner(
         ) {
             WesalRiveConnectivityIndicator(
                 isOnline = isOnline,
-                isSyncing = pendingCount > 0,
+                isSyncing = !isOnline && pendingCount > 0,
                 size = 24.dp,
             )
             Text(

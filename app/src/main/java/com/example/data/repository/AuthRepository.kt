@@ -10,6 +10,10 @@ import com.example.data.backup.BackupPayloadCodec
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.firestore.OperationType
 import com.example.data.firestore.handleFirestoreError
+import com.example.data.firestore.isPermissionDeniedFirestoreError
+import com.example.data.firestore.observeSnapshotsOnBackground
+import com.example.data.firestore.shareWhileSubscribedResult
+import com.example.data.firestore.unwrapResultFlow
 import com.example.data.media.MediaCompressor
 import com.example.data.model.AppNotification
 import com.example.data.model.AppNotificationType
@@ -49,24 +53,30 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
-import com.google.firebase.firestore.snapshots
 import com.google.firebase.messaging.FirebaseMessaging
 import com.example.data.media.SupabaseStorageRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.Date
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
@@ -93,32 +103,69 @@ open class AuthRepository(
         FirestoreProvider.getInstance(context)
     )
 
+    private val repoCacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var cachedSessionUid: String? = null
+    private val sharedProfileFlows = ConcurrentHashMap<String, SharedFlow<Result<PrivateUser?>>>()
+    private val sharedBookmarksFlows = ConcurrentHashMap<String, SharedFlow<Result<List<BookmarkedMessage>>>>()
+    private val sharedContactsFlows = ConcurrentHashMap<String, SharedFlow<Result<List<ContactRecord>>>>()
+    private val sharedIncomingRequestsFlows = ConcurrentHashMap<String, SharedFlow<Result<List<ContactRequest>>>>()
+    private val sharedOutgoingRequestsFlows = ConcurrentHashMap<String, SharedFlow<Result<List<ContactRequest>>>>()
+
+    private fun ensureCacheScopeForUid(uid: String) {
+        if (uid.isBlank()) return
+        if (cachedSessionUid != uid) {
+            synchronized(this) {
+                if (cachedSessionUid != uid) {
+                    clearSessionCaches()
+                    cachedSessionUid = uid
+                }
+            }
+        }
+    }
+
+    fun clearSessionCaches() {
+        cachedSessionUid = null
+        sharedProfileFlows.clear()
+        sharedBookmarksFlows.clear()
+        sharedContactsFlows.clear()
+        sharedIncomingRequestsFlows.clear()
+        sharedOutgoingRequestsFlows.clear()
+        repoCacheScope.coroutineContext.cancelChildren()
+    }
+
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
 
     open fun observePrivateProfile(uid: String): Flow<PrivateUser?> {
-        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(null)
-        return db.collection("users").document(uid)
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObject(
-                    PrivateUser::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            }
-            .catch { error ->
-                if (auth.currentUser?.uid == uid) {
-                    handleFirestoreError(error, OperationType.GET, "users/$uid")
+        if (uid.isBlank()) return flowOf(null)
+        ensureCacheScopeForUid(uid)
+        val shared = sharedProfileFlows.computeIfAbsent(uid) {
+            db.collection("users").document(uid)
+                .observeSnapshotsOnBackground { snapshot ->
+                    snapshot.toObject(
+                        PrivateUser::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
                 }
-                throw error
-            }
+                .catch { error ->
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(error, OperationType.GET, "users/$uid")
+                    }
+                    throw error
+                }
+                .shareWhileSubscribedResult(
+                    scope = repoCacheScope,
+                    onErrorEvict = { sharedProfileFlows.remove(uid) },
+                )
+        }
+        return shared.unwrapResultFlow()
     }
 
     fun observeBackups(uid: String): Flow<List<BackupRecord>> {
         if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
         return db.collection("users").document(uid).collection("backups")
-            .snapshots()
-            .map { snapshot ->
+            .observeSnapshotsOnBackground { snapshot ->
                 snapshot.toObjects(
                     BackupRecord::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -135,8 +182,7 @@ open class AuthRepository(
     fun observeSessions(uid: String): Flow<List<SessionRecord>> {
         if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
         return db.collection("users").document(uid).collection("sessions")
-            .snapshots()
-            .map { snapshot ->
+            .observeSnapshotsOnBackground { snapshot ->
                 snapshot.toObjects(
                     SessionRecord::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -151,28 +197,34 @@ open class AuthRepository(
     }
 
     fun observeBookmarks(uid: String): Flow<List<BookmarkedMessage>> {
-        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
-        return db.collection("users").document(uid).collection("bookmarks")
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    BookmarkedMessage::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-            }
-            .catch { error ->
-                if (auth.currentUser?.uid == uid) {
-                    handleFirestoreError(error, OperationType.LIST, "users/$uid/bookmarks")
+        if (uid.isBlank()) return flowOf(emptyList())
+        ensureCacheScopeForUid(uid)
+        val shared = sharedBookmarksFlows.computeIfAbsent(uid) {
+            db.collection("users").document(uid).collection("bookmarks")
+                .observeSnapshotsOnBackground { snapshot ->
+                    snapshot.toObjects(
+                        BookmarkedMessage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
-                throw error
-            }
+                .catch { error ->
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(error, OperationType.LIST, "users/$uid/bookmarks")
+                    }
+                    throw error
+                }
+                .shareWhileSubscribedResult(
+                    scope = repoCacheScope,
+                    onErrorEvict = { sharedBookmarksFlows.remove(uid) },
+                )
+        }
+        return shared.unwrapResultFlow()
     }
 
     fun observeUserNotifications(uid: String): Flow<List<AppNotification>> {
         if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
         return db.collection("users").document(uid).collection("notifications")
-            .snapshots()
-            .map { snapshot ->
+            .observeSnapshotsOnBackground { snapshot ->
                 snapshot.toObjects(
                     AppNotification::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -189,8 +241,7 @@ open class AuthRepository(
     fun observeRestoredMessages(uid: String): Flow<List<RestoredArchiveMessage>> {
         if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
         return db.collection("users").document(uid).collection("restoredMessages")
-            .snapshots()
-            .map { snapshot ->
+            .observeSnapshotsOnBackground { snapshot ->
                 snapshot.toObjects(
                     RestoredArchiveMessage::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -204,12 +255,11 @@ open class AuthRepository(
             }
     }
 
-    fun observeRestoredMessagesForChat(uid: String, chatId: String): Flow<List<Message>> {
+    open fun observeRestoredMessagesForChat(uid: String, chatId: String): Flow<List<Message>> {
         if (uid.isBlank() || chatId.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
         return db.collection("users").document(uid).collection("restoredMessages")
             .whereEqualTo("chatId", chatId)
-            .snapshots()
-            .map { snapshot ->
+            .observeSnapshotsOnBackground { snapshot ->
                 snapshot.toObjects(
                     RestoredArchiveMessage::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -813,16 +863,15 @@ open class AuthRepository(
 
     fun observeSessionRevoked(uid: String, sessionId: String): Flow<Boolean> {
         if (uid.isBlank() || sessionId.isBlank()) return kotlinx.coroutines.flow.flowOf(false)
-        var seenOnServer = false
+        val seenOnServer = AtomicBoolean(false)
         return db.collection("users").document(uid).collection("sessions").document(sessionId)
-            .snapshots()
-            .map { snap ->
+            .observeSnapshotsOnBackground { snap ->
                 val isFromCache = snap.metadata.isFromCache
                 if (snap.exists()) {
-                    if (!isFromCache) seenOnServer = true
+                    if (!isFromCache) seenOnServer.set(true)
                     snap.getBoolean("revoked") == true
                 } else {
-                    seenOnServer && !isFromCache
+                    seenOnServer.get() && !isFromCache
                 }
             }
             .catch { emit(false) }
@@ -1330,63 +1379,84 @@ open class AuthRepository(
     }
 
     fun observeContacts(uid: String): Flow<List<ContactRecord>> {
-        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
-        return db.collection("users").document(uid).collection("contacts")
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    ContactRecord::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedBy { it.displayName.lowercase() }
-            }
-            .catch { error ->
-                if (auth.currentUser?.uid == uid) {
-                    handleFirestoreError(error, OperationType.LIST, "users/$uid/contacts")
+        if (uid.isBlank()) return flowOf(emptyList())
+        ensureCacheScopeForUid(uid)
+        val shared = sharedContactsFlows.computeIfAbsent(uid) {
+            db.collection("users").document(uid).collection("contacts")
+                .observeSnapshotsOnBackground { snapshot ->
+                    snapshot.toObjects(
+                        ContactRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.displayName.lowercase() }
                 }
-                throw error
-            }
+                .catch { error ->
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(error, OperationType.LIST, "users/$uid/contacts")
+                    }
+                    throw error
+                }
+                .shareWhileSubscribedResult(
+                    scope = repoCacheScope,
+                    onErrorEvict = { sharedContactsFlows.remove(uid) },
+                )
+        }
+        return shared.unwrapResultFlow()
     }
 
     fun observeIncomingContactRequests(uid: String): Flow<List<ContactRequest>> {
-        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
-        return db.collection("contact_requests")
-            .whereArrayContains("participantIds", uid)
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    ContactRequest::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-                    .filter { it.toUid == uid && it.resolvedStatus() == ContactRequestStatus.PENDING }
-                    .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
-            }
-            .catch { error ->
-                if (auth.currentUser?.uid == uid) {
-                    handleFirestoreError(error, OperationType.LIST, "contact_requests")
+        if (uid.isBlank()) return flowOf(emptyList())
+        ensureCacheScopeForUid(uid)
+        val shared = sharedIncomingRequestsFlows.computeIfAbsent(uid) {
+            db.collection("contact_requests")
+                .whereArrayContains("participantIds", uid)
+                .observeSnapshotsOnBackground { snapshot ->
+                    snapshot.toObjects(
+                        ContactRequest::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                        .filter { it.toUid == uid && it.resolvedStatus() == ContactRequestStatus.PENDING }
+                        .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
                 }
-                throw error
-            }
+                .catch { error ->
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(error, OperationType.LIST, "contact_requests")
+                    }
+                    throw error
+                }
+                .shareWhileSubscribedResult(
+                    scope = repoCacheScope,
+                    onErrorEvict = { sharedIncomingRequestsFlows.remove(uid) },
+                )
+        }
+        return shared.unwrapResultFlow()
     }
 
     fun observeOutgoingContactRequests(uid: String): Flow<List<ContactRequest>> {
-        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
-        return db.collection("contact_requests")
-            .whereArrayContains("participantIds", uid)
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    ContactRequest::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-                    .filter { it.fromUid == uid && it.resolvedStatus() == ContactRequestStatus.PENDING }
-                    .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
-            }
-            .catch { error ->
-                if (auth.currentUser?.uid == uid) {
-                    handleFirestoreError(error, OperationType.LIST, "contact_requests")
+        if (uid.isBlank()) return flowOf(emptyList())
+        ensureCacheScopeForUid(uid)
+        val shared = sharedOutgoingRequestsFlows.computeIfAbsent(uid) {
+            db.collection("contact_requests")
+                .whereArrayContains("participantIds", uid)
+                .observeSnapshotsOnBackground { snapshot ->
+                    snapshot.toObjects(
+                        ContactRequest::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                        .filter { it.fromUid == uid && it.resolvedStatus() == ContactRequestStatus.PENDING }
+                        .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
                 }
-                throw error
-            }
+                .catch { error ->
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(error, OperationType.LIST, "contact_requests")
+                    }
+                    throw error
+                }
+                .shareWhileSubscribedResult(
+                    scope = repoCacheScope,
+                    onErrorEvict = { sharedOutgoingRequestsFlows.remove(uid) },
+                )
+        }
+        return shared.unwrapResultFlow()
     }
 
     suspend fun sendContactRequest(
@@ -1462,47 +1532,76 @@ open class AuthRepository(
             val peerUsername = request.fromUsername?.takeIf { it.isNotBlank() }
             val peerNorm = peerUsername?.lowercase()
 
-            val batch = db.batch()
             val reqRef = db.collection("contact_requests").document(reqId)
-            batch.update(
-                reqRef,
-                mapOf(
-                    "status" to ContactRequestStatus.ACCEPTED.name,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            )
             val myContactRef = db.collection("users").document(myUid).collection("contacts").document(peerUid)
-            batch.set(
-                myContactRef,
-                mapOf(
-                    "uid" to peerUid,
-                    "displayName" to peerName.take(60),
-                    "username" to peerUsername,
-                    "normalizedUsername" to peerNorm,
-                    "requestId" to reqId,
-                    "addedAt" to FieldValue.serverTimestamp(),
-                ).filterValues { it != null }
-            )
             val peerContactRef = db.collection("users").document(peerUid).collection("contacts").document(myUid)
-            batch.set(
-                peerContactRef,
-                mapOf(
-                    "uid" to myUid,
-                    "displayName" to myName.take(60),
-                    "username" to myUsername,
-                    "normalizedUsername" to myNorm,
-                    "requestId" to reqId,
-                    "addedAt" to FieldValue.serverTimestamp(),
-                ).filterValues { it != null }
-            )
-            batch.update(
-                db.collection("users").document(myUid),
-                mapOf(
-                    "savedContactIds" to FieldValue.arrayUnion(peerUid),
-                    "updatedAt" to FieldValue.serverTimestamp(),
+
+            val myContactExists = runCatching { myContactRef.get().await().exists() }.getOrDefault(false)
+            val peerContactKnownExists = runCatching { peerContactRef.get().await().exists() }.getOrNull()
+
+            suspend fun commitAcceptBatch(includePeerContactCreate: Boolean) {
+                val batch = db.batch()
+                batch.update(
+                    reqRef,
+                    mapOf(
+                        "status" to ContactRequestStatus.ACCEPTED.name,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
                 )
-            )
-            batch.commit().await()
+                if (myContactExists) {
+                    batch.update(
+                        myContactRef,
+                        mapOf(
+                            "displayName" to peerName.take(60),
+                            "username" to peerUsername,
+                            "normalizedUsername" to peerNorm,
+                        ).filterValues { it != null }
+                    )
+                } else {
+                    batch.set(
+                        myContactRef,
+                        mapOf(
+                            "uid" to peerUid,
+                            "displayName" to peerName.take(60),
+                            "username" to peerUsername,
+                            "normalizedUsername" to peerNorm,
+                            "requestId" to reqId,
+                            "addedAt" to FieldValue.serverTimestamp(),
+                        ).filterValues { it != null }
+                    )
+                }
+                if (includePeerContactCreate && peerContactKnownExists != true) {
+                    batch.set(
+                        peerContactRef,
+                        mapOf(
+                            "uid" to myUid,
+                            "displayName" to myName.take(60),
+                            "username" to myUsername,
+                            "normalizedUsername" to myNorm,
+                            "requestId" to reqId,
+                            "addedAt" to FieldValue.serverTimestamp(),
+                        ).filterValues { it != null }
+                    )
+                }
+                batch.update(
+                    db.collection("users").document(myUid),
+                    mapOf(
+                        "savedContactIds" to FieldValue.arrayUnion(peerUid),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                batch.commit().await()
+            }
+
+            try {
+                commitAcceptBatch(includePeerContactCreate = peerContactKnownExists != true)
+            } catch (err: Exception) {
+                if (peerContactKnownExists == null && isPermissionDeniedFirestoreError(err)) {
+                    commitAcceptBatch(includePeerContactCreate = false)
+                } else {
+                    throw err
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1643,8 +1742,8 @@ open class AuthRepository(
         chatCountHint: Int = 0,
         storyCountHint: Int = 0,
         onProgress: (stepLabel: String, current: Int, total: Int) -> Unit = { _, _, _ -> },
-    ): Result<BackupRecord> {
-        return try {
+    ): Result<BackupRecord> = withContext(Dispatchers.IO) {
+        try {
             val uid = requireUserId()
             val user = auth.currentUser
             val normalizedType = if (backupType == "AUTO") "AUTO" else "MANUAL"
@@ -1722,16 +1821,17 @@ open class AuthRepository(
             }
 
             onProgress("تجهيز حزم البيانات والمظهر…", 3, 5)
-            val chunks = BackupPayloadCodec.buildChunks(
-                contacts = contacts,
-                chats = chats,
-                messagesByChat = messagesByChat,
-            )
-            val snapshotJson = BackupPayloadCodec.buildManifestSummaryJson(
-                profile = freshProfile,
-                displayName = safeDisplayName,
-                appearancePrefs = appearancePrefs,
-            )
+            val (chunks, snapshotJson) = withContext(Dispatchers.Default) {
+                BackupPayloadCodec.buildChunks(
+                    contacts = contacts,
+                    chats = chats,
+                    messagesByChat = messagesByChat,
+                ) to BackupPayloadCodec.buildManifestSummaryJson(
+                    profile = freshProfile,
+                    displayName = safeDisplayName,
+                    appearancePrefs = appearancePrefs,
+                )
+            }
 
             val resolvedWallpaper = (appearancePrefs?.wallpaperPreset
                 ?: freshProfile?.wallpaperPreset
@@ -1829,12 +1929,14 @@ open class AuthRepository(
         backup: BackupRecord,
         themePreferencesRepository: ThemePreferencesRepository? = null,
         onProgress: (stepLabel: String, current: Int, total: Int) -> Unit = { _, _, _ -> },
-    ): Result<RestoreMergeSummary> {
-        return try {
+    ): Result<RestoreMergeSummary> = withContext(Dispatchers.IO) {
+        try {
             val uid = requireUserId()
             val validIdRegex = Regex("^[a-zA-Z0-9_\\-]+$")
-            val obj = runCatching { JSONObject(backup.snapshotSummary.ifBlank { "{}" }) }
-                .getOrElse { JSONObject() }
+            val obj = withContext(Dispatchers.Default) {
+                runCatching { JSONObject(backup.snapshotSummary.ifBlank { "{}" }) }
+                    .getOrElse { JSONObject() }
+            }
             fun jsonToList(key: String): List<String> {
                 val arr = obj.optJSONArray(key) ?: return emptyList()
                 return List(arr.length()) { idx -> arr.optString(idx) }.filter { it.isNotBlank() }
@@ -1848,7 +1950,9 @@ open class AuthRepository(
                     .get().await()
                     .toObjects(BackupChunkRecord::class.java)
             }.getOrDefault(emptyList())
-            val bundle = BackupPayloadCodec.decodeChunks(chunkDocs.map { it.payloadJson })
+            val bundle = withContext(Dispatchers.Default) {
+                BackupPayloadCodec.decodeChunks(chunkDocs.map { it.payloadJson })
+            }
 
             onProgress("دمج الإعدادات والملف الشخصي والمجلدات…", 2, 5)
             val userRef = db.collection("users").document(uid)
@@ -2008,13 +2112,12 @@ open class AuthRepository(
                 if (!pNames.containsKey(uid)) {
                     pNames[uid] = currentProfile?.displayName?.ifBlank { "مستخدم وصال" } ?: "مستخدم وصال"
                 }
-                val safeLastAt = backedChat.lastMessageAtMillis
-                    .takeIf { it > 0L }
-                    ?.coerceAtMost(System.currentTimeMillis())
-                    ?.let { Timestamp(Date(it)) } ?: Timestamp.now()
-                val safeCreatedAt = backedChat.createdAtMillis
-                    .takeIf { it > 0L }
-                    ?.coerceAtMost(System.currentTimeMillis())
+                val safeCutoffMs = (System.currentTimeMillis() - 15_000L).coerceAtLeast(1_000_000_000_000L)
+                val safeLastAt: Any = backedChat.lastMessageAtMillis
+                    .takeIf { it in 1L..safeCutoffMs }
+                    ?.let { Timestamp(Date(it)) } ?: FieldValue.serverTimestamp()
+                val safeCreatedAt: Any = backedChat.createdAtMillis
+                    .takeIf { it in 1L..safeCutoffMs }
                     ?.let { Timestamp(Date(it)) } ?: safeLastAt
 
                 val chatPayload = mutableMapOf<String, Any?>(
@@ -2079,7 +2182,8 @@ open class AuthRepository(
                     if (msgId.isBlank() || !msgId.matches(validIdRegex)) return@forEach
                     if (msgId in existingMsgIds) return@forEach
 
-                    val safeSentMs = msg.createdAtMillis.takeIf { it > 0L }?.coerceAtMost(nowMs) ?: nowMs
+                    val safeCutoffMs = (nowMs - 15_000L).coerceAtLeast(1_000_000_000_000L)
+                    val safeSentMs = msg.createdAtMillis.takeIf { it in 1L..safeCutoffMs } ?: safeCutoffMs
                     if (msg.senderId == uid && canWriteChat) {
                         val validMediaPath = !msg.storagePath.isNullOrBlank() && (
                             msg.storagePath.startsWith("chat_media/$chatId/") ||
@@ -2210,13 +2314,17 @@ open class AuthRepository(
         }
     }
 
-    suspend fun deleteCloudBackup(backupId: String): Result<Unit> {
-        return try {
+    suspend fun deleteCloudBackup(backupId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
             val uid = requireUserId()
             val backupRef = db.collection("users").document(uid).collection("backups").document(backupId)
             runCatching {
                 val chunks = backupRef.collection("chunks").get().await()
-                chunks.documents.forEach { it.reference.delete().await() }
+                chunks.documents.chunked(200).forEach { batchDocs ->
+                    val batch = db.batch()
+                    batchDocs.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
             }
             backupRef.delete().await()
             Result.success(Unit)
@@ -2382,12 +2490,12 @@ open class AuthRepository(
         }
     }
 
-    suspend fun deleteAccount(credentialManager: CredentialManager): Result<Unit> {
-        return try {
-            val user = auth.currentUser ?: return Result.failure(IllegalStateException("لا يوجد حساب مسجل"))
+    suspend fun deleteAccount(credentialManager: CredentialManager): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val user = auth.currentUser ?: return@withContext Result.failure(IllegalStateException("لا يوجد حساب مسجل"))
             val lastSignInMs = user.metadata?.lastSignInTimestamp ?: 0L
             if (lastSignInMs > 0L && (System.currentTimeMillis() - lastSignInMs) > 4L * 60_000L) {
-                return Result.failure(
+                return@withContext Result.failure(
                     IllegalStateException("لأسباب أمنية، يرجى تسجيل الخروج وإعادة تسجيل الدخول مجدداً ثم المحاولة لحذف الحساب")
                 )
             }
@@ -2407,26 +2515,31 @@ open class AuthRepository(
                         usernameRef.delete().await()
                     }
                 }
+                suspend fun deleteQueryDocsInBatches(docs: List<com.google.firebase.firestore.DocumentSnapshot>) {
+                    docs.chunked(200).forEach { chunk ->
+                        val batch = db.batch()
+                        chunk.forEach { batch.delete(it.reference) }
+                        batch.commit().await()
+                    }
+                }
                 val backups = db.collection("users").document(uid).collection("backups").get().await()
                 backups.documents.forEach { backupDoc ->
                     val chunks = backupDoc.reference.collection("chunks").get().await()
-                    chunks.documents.forEach { it.reference.delete().await() }
+                    deleteQueryDocsInBatches(chunks.documents)
                     backupDoc.reference.delete().await()
                 }
-                val restoredMessages = db.collection("users").document(uid).collection("restoredMessages").get().await()
-                restoredMessages.documents.forEach { it.reference.delete().await() }
-                val scheduled = db.collection("users").document(uid).collection("scheduledMessages").get().await()
-                scheduled.documents.forEach { it.reference.delete().await() }
-                val outbox = db.collection("users").document(uid).collection("outboxMessages").get().await()
-                outbox.documents.forEach { it.reference.delete().await() }
-                val sessions = db.collection("users").document(uid).collection("sessions").get().await()
-                sessions.documents.forEach { it.reference.delete().await() }
-                val bookmarks = db.collection("users").document(uid).collection("bookmarks").get().await()
-                bookmarks.documents.forEach { it.reference.delete().await() }
-                val notifications = db.collection("users").document(uid).collection("notifications").get().await()
-                notifications.documents.forEach { it.reference.delete().await() }
-                val contacts = db.collection("users").document(uid).collection("contacts").get().await()
-                contacts.documents.forEach { it.reference.delete().await() }
+                listOf(
+                    "restoredMessages",
+                    "scheduledMessages",
+                    "outboxMessages",
+                    "sessions",
+                    "bookmarks",
+                    "notifications",
+                    "contacts",
+                ).forEach { subCol ->
+                    val snap = db.collection("users").document(uid).collection(subCol).get().await()
+                    deleteQueryDocsInBatches(snap.documents)
+                }
                 db.collection("users").document(uid).delete().await()
                 db.collection("directory").document(uid).delete().await()
             }

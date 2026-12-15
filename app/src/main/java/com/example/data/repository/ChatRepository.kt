@@ -1,9 +1,14 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.util.Log
+import com.example.data.firestore.BoundedLruCache
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.firestore.OperationType
 import com.example.data.firestore.handleFirestoreError
+import com.example.data.firestore.observeSnapshotsOnBackground
+import com.example.data.firestore.shareWhileSubscribedResult
+import com.example.data.firestore.unwrapResultFlow
 import com.example.data.media.ChatMediaManager
 import com.example.data.media.MediaUploadProgress
 import com.example.data.media.SupabaseStorageRepository
@@ -35,16 +40,21 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
-import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
@@ -55,12 +65,18 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.IOException
 import java.util.Date
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -82,26 +98,79 @@ open class ChatRepository(
 
     private val activeUploadJobs = ConcurrentHashMap<String, Job>()
     private val cancelledUploadIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val outboxDispatchMutexes = ConcurrentHashMap<String, Mutex>()
     private val _uploadProgressFlow = MutableStateFlow<Map<String, MediaUploadProgress>>(emptyMap())
     val uploadProgressFlow: StateFlow<Map<String, MediaUploadProgress>> = _uploadProgressFlow.asStateFlow()
+
+    private val repoCacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var cachedSessionUid: String? = null
+    private val cachedChatsById = BoundedLruCache<String, Chat>(maxEntries = 150)
+    private val cachedMessagesByChatId = BoundedLruCache<String, List<Message>>(maxEntries = 30)
+    private val cachedDirectoryByUid = BoundedLruCache<String, DirectoryUser>(maxEntries = 200)
+    private val sharedDirectoryFlows = BoundedLruCache<String, SharedFlow<DirectoryUser?>>(maxEntries = 150)
+    private val sharedUserChatsFlows = ConcurrentHashMap<String, SharedFlow<Result<List<Chat>>>>()
+    private val sharedChatFlows = BoundedLruCache<String, SharedFlow<Result<Chat?>>>(maxEntries = 40)
+    private val sharedScheduledMessagesFlows = ConcurrentHashMap<String, SharedFlow<Result<List<ScheduledMessage>>>>()
+    private val sharedPendingOutboxFlows = ConcurrentHashMap<String, SharedFlow<Result<List<OutboxMessage>>>>()
+
+    private fun ensureCacheScopeForUid(uid: String) {
+        if (uid.isBlank()) return
+        if (cachedSessionUid != uid) {
+            synchronized(this) {
+                if (cachedSessionUid != uid) {
+                    clearSessionCaches()
+                    cachedSessionUid = uid
+                }
+            }
+        }
+    }
+
+    fun clearSessionCaches() {
+        cachedSessionUid = null
+        cachedChatsById.clear()
+        cachedMessagesByChatId.clear()
+        cachedDirectoryByUid.clear()
+        sharedDirectoryFlows.clear()
+        sharedUserChatsFlows.clear()
+        sharedChatFlows.clear()
+        sharedScheduledMessagesFlows.clear()
+        sharedPendingOutboxFlows.clear()
+        repoCacheScope.coroutineContext.cancelChildren()
+    }
+
+    fun getCachedChat(chatId: String): Chat? {
+        val currentUid = auth.currentUser?.uid ?: return null
+        if (cachedSessionUid != currentUid || chatId.isBlank()) return null
+        return cachedChatsById[chatId]
+    }
+
+    fun getCachedMessages(chatId: String): List<Message> {
+        val currentUid = auth.currentUser?.uid ?: return emptyList()
+        if (cachedSessionUid != currentUid || chatId.isBlank()) return emptyList()
+        return cachedMessagesByChatId[chatId].orEmpty()
+    }
 
     @Volatile
     private var maxKnownServerTimeMs: Long = 0L
 
     @Volatile
     private var serverClockOffsetMs: Long = 0L
+    private val serverClockLock = Any()
 
     private fun recordServerTime(timestamp: Timestamp?) {
         val ms = timestamp?.toDate()?.time ?: return
         val localNow = System.currentTimeMillis()
-        if (ms > maxKnownServerTimeMs) {
-            maxKnownServerTimeMs = ms
-        }
-        val delta = ms - localNow
-        if (kotlin.math.abs(delta) in 1_000L..600_000L) {
-            serverClockOffsetMs = delta
-        } else if (kotlin.math.abs(delta) < 1_000L) {
-            serverClockOffsetMs = 0L
+        synchronized(serverClockLock) {
+            if (ms > maxKnownServerTimeMs) {
+                maxKnownServerTimeMs = ms
+            }
+            val delta = ms - localNow
+            if (kotlin.math.abs(delta) in 1_000L..600_000L) {
+                serverClockOffsetMs = delta
+            } else if (kotlin.math.abs(delta) < 1_000L) {
+                serverClockOffsetMs = 0L
+            }
         }
     }
 
@@ -122,8 +191,10 @@ open class ChatRepository(
         }
     }
 
+    internal open fun resolveAuthUid(): String? = auth.currentUser?.uid
+
     private fun requireUserId(): String =
-        auth.currentUser?.uid ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
+        resolveAuthUid() ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
 
     /**
      * Observes directory profiles strictly for explicitly known peer UIDs (accepted contacts,
@@ -172,24 +243,43 @@ open class ChatRepository(
             emit(null)
             return@flow
         }
+        ensureCacheScopeForUid(uid)
+        cachedDirectoryByUid[targetUid]?.let { cached ->
+            emit(cached)
+        }
         val path = "directory/$targetUid"
-        emitAll(
+        val flowKey = "$uid:$targetUid"
+        val shared = sharedDirectoryFlows.getOrPut(flowKey) {
             db.collection("directory").document(targetUid)
-                .snapshots()
-                .map { snapshot ->
+                .observeSnapshotsOnBackground { snapshot ->
                     snapshot.toObject(
                         DirectoryUser::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
                 }
+                .onEach { user ->
+                    if (cachedSessionUid == uid) {
+                        if (user != null) {
+                            cachedDirectoryByUid[targetUid] = user
+                        } else {
+                            cachedDirectoryByUid.remove(targetUid)
+                        }
+                    }
+                }
                 .catch { error ->
                     if (auth.currentUser?.uid == uid) {
                         handleFirestoreError(error, OperationType.GET, path)
                     }
-                    throw error
+                    emit(cachedDirectoryByUid[targetUid])
                 }
-        )
-    }
+                .shareIn(
+                    scope = repoCacheScope,
+                    started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 10_000L, replayExpirationMillis = 10_000L),
+                    replay = 1,
+                )
+        }
+        emitAll(shared)
+    }.distinctUntilChanged()
 
     suspend fun getDirectoryUsersByIds(uids: List<String>): Map<String, DirectoryUser> {
         val cleanIds = uids.filter { it.isNotBlank() }.distinct().take(60)
@@ -280,33 +370,44 @@ open class ChatRepository(
     }
 
     open fun observeUserChats(uid: String): Flow<List<Chat>> {
-        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
-        return db.collection("chats")
-            .whereArrayContains("participantIds", uid)
-            .snapshots(MetadataChanges.INCLUDE)
-            .map { snapshot ->
-                snapshot.documents.mapNotNull { doc ->
-                    doc.toObject(
-                        Chat::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )?.copy(pendingSync = doc.metadata.hasPendingWrites())
-                }.sortedByDescending { it.lastMessageAt ?: it.createdAt ?: Timestamp(0, 0) }
-            }
-            .catch { error ->
-                if (auth.currentUser?.uid == uid) {
-                    handleFirestoreError(error, OperationType.LIST, "chats")
+        if (uid.isBlank()) return flowOf(emptyList())
+        ensureCacheScopeForUid(uid)
+        val shared = sharedUserChatsFlows.computeIfAbsent(uid) {
+            db.collection("chats")
+                .whereArrayContains("participantIds", uid)
+                .observeSnapshotsOnBackground(MetadataChanges.INCLUDE) { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        doc.toObject(
+                            Chat::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )?.copy(pendingSync = doc.metadata.hasPendingWrites())
+                    }.sortedByDescending { it.lastMessageAt ?: it.createdAt ?: Timestamp(0, 0) }
                 }
-                throw error
-            }
+                .onEach { chats ->
+                    if (cachedSessionUid == uid) {
+                        chats.forEach { cachedChatsById[it.id] = it }
+                    }
+                }
+                .catch { error ->
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(error, OperationType.LIST, "chats")
+                    }
+                    throw error
+                }
+                .shareWhileSubscribedResult(
+                    scope = repoCacheScope,
+                    onErrorEvict = { sharedUserChatsFlows.remove(uid) },
+                )
+        }
+        return shared.unwrapResultFlow()
     }
 
     fun observePublicChannels(uid: String): Flow<List<Chat>> {
-        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        if (uid.isBlank()) return flowOf(emptyList())
         return db.collection("chats")
             .whereEqualTo("type", "CHANNEL")
             .whereEqualTo("publicChannel", true)
-            .snapshots()
-            .map { snapshot ->
+            .observeSnapshotsOnBackground { snapshot ->
                 snapshot.toObjects(
                     Chat::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -320,40 +421,55 @@ open class ChatRepository(
             }
     }
 
-    fun observeChat(chatId: String, uid: String): Flow<Chat?> {
-        if (chatId.isBlank() || uid.isBlank()) return kotlinx.coroutines.flow.flowOf(null)
-        return db.collection("chats").document(chatId)
-            .snapshots(MetadataChanges.INCLUDE)
-            .map { snapshot ->
-                snapshot.toObject(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?.copy(pendingSync = snapshot.metadata.hasPendingWrites())
-                    ?.also {
-                        if (!snapshot.metadata.hasPendingWrites() && !snapshot.metadata.isFromCache) {
-                            recordServerTime(it.updatedAt ?: it.lastMessageAt)
+    open fun observeChat(chatId: String, uid: String): Flow<Chat?> {
+        if (chatId.isBlank() || uid.isBlank()) return flowOf(null)
+        ensureCacheScopeForUid(uid)
+        val flowKey = "$uid:$chatId"
+        val shared = sharedChatFlows.getOrPut(flowKey) {
+            db.collection("chats").document(chatId)
+                .observeSnapshotsOnBackground(MetadataChanges.INCLUDE) { snapshot ->
+                    snapshot.toObject(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?.copy(pendingSync = snapshot.metadata.hasPendingWrites())
+                        ?.also {
+                            if (!snapshot.metadata.hasPendingWrites() && !snapshot.metadata.isFromCache) {
+                                recordServerTime(it.updatedAt ?: it.lastMessageAt)
+                            }
+                            if (cachedSessionUid == uid) {
+                                cachedChatsById[it.id] = it
+                            }
                         }
-                    }
-            }
-            .catch { error ->
-                if (auth.currentUser?.uid == uid) {
-                    handleFirestoreError(error, OperationType.GET, "chats/$chatId")
                 }
-                throw error
-            }
+                .catch { error ->
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(error, OperationType.GET, "chats/$chatId")
+                    }
+                    throw error
+                }
+                .shareWhileSubscribedResult(
+                    scope = repoCacheScope,
+                    onErrorEvict = { sharedChatFlows.remove(flowKey) },
+                )
+        }
+        return shared.unwrapResultFlow()
     }
 
-    suspend fun getChatById(chatId: String): Chat? {
+    open suspend fun getChatById(chatId: String): Chat? {
         if (chatId.isBlank()) return null
         return try {
-            requireUserId()
+            val uid = requireUserId()
+            ensureCacheScopeForUid(uid)
             val snap = FirestoreProvider.getDocumentWithCacheFallback(
                 db.collection("chats").document(chatId),
                 timeoutMs = 2_000L,
-            ) ?: return null
+            ) ?: return cachedChatsById[chatId]
             snap.toObject(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 ?.copy(pendingSync = snap.metadata.hasPendingWrites())
                 ?.also {
                     if (!snap.metadata.hasPendingWrites() && !snap.metadata.isFromCache) {
                         recordServerTime(it.updatedAt ?: it.lastMessageAt)
+                    }
+                    if (cachedSessionUid == uid) {
+                        cachedChatsById[it.id] = it
                     }
                 }
         } catch (e: CancellationException) {
@@ -364,13 +480,14 @@ open class ChatRepository(
         }
     }
 
-    fun observeMessages(
+    open fun observeMessages(
         chatId: String,
         uid: String,
         pageSize: Long = 50L,
         filterByParticipant: Boolean = false,
     ): Flow<List<Message>> {
         if (chatId.isBlank() || uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        ensureCacheScopeForUid(uid)
         val baseCollection = db.collection("chats").document(chatId).collection("messages")
         val query = if (filterByParticipant) {
             baseCollection.whereArrayContains("participantIds", uid)
@@ -380,8 +497,7 @@ open class ChatRepository(
         return query
             .orderBy("createdAt", Query.Direction.ASCENDING)
             .limitToLast(pageSize)
-            .snapshots(MetadataChanges.INCLUDE)
-            .map { snapshot ->
+            .observeSnapshotsOnBackground(MetadataChanges.INCLUDE) { snapshot ->
                 val nowMillis = System.currentTimeMillis()
                 snapshot.documents.mapNotNull { doc ->
                     doc.toObject(
@@ -395,6 +511,11 @@ open class ChatRepository(
                         }
                     }
                     .filter { !it.isExpired(nowMillis) }
+                    .also { filtered ->
+                        if (cachedSessionUid == uid && !filterByParticipant) {
+                            cachedMessagesByChatId[chatId] = filtered.takeLast(50)
+                        }
+                    }
             }
             .catch { error ->
                 if (auth.currentUser?.uid == uid) {
@@ -579,7 +700,7 @@ open class ChatRepository(
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
         )
-        runCatching {
+        try {
             db.runTransaction { transaction ->
                 val snap = transaction.get(docRef)
                 if (!snap.exists()) {
@@ -587,6 +708,10 @@ open class ChatRepository(
                 }
                 null
             }.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("ChatRepository", "ensureDirectChatCommittedIfNeeded failed for ${chat.id}: ${e.localizedMessage}")
         }
     }
 
@@ -879,7 +1004,7 @@ open class ChatRepository(
         }
     }
 
-    suspend fun sendMessage(
+    open suspend fun sendMessage(
         chat: Chat,
         senderName: String,
         type: MessageType,
@@ -914,6 +1039,7 @@ open class ChatRepository(
         expiresAt: Timestamp? = null,
         messageId: String? = null,
         isOnline: Boolean = true,
+        requireServerCommit: Boolean = false,
     ): Result<Unit> {
         val cleanText = text.trim().take(4000)
         if (type == MessageType.TEXT && cleanText.isEmpty()) {
@@ -1038,11 +1164,23 @@ open class ChatRepository(
             if (isOnline && chat.resolvedType() == ChatType.DIRECT && chat.pendingSync) {
                 ensureDirectChatCommittedIfNeeded(chat)
             }
-            val batch = db.batch()
-            batch.set(messageRef, messagePayload)
-            batch.update(chatRef, chatUpdates)
+            suspend fun commitMessageWrite() {
+                if (requireServerCommit) {
+                    commitIdempotentMessageTransaction(
+                        messageRef = messageRef,
+                        chatRef = chatRef,
+                        messagePayload = messagePayload,
+                        chatUpdates = chatUpdates,
+                    )
+                } else {
+                    val batch = db.batch()
+                    batch.set(messageRef, messagePayload)
+                    batch.update(chatRef, chatUpdates)
+                    awaitTaskOfflineAware(batch.commit(), isOnline = isOnline)
+                }
+            }
             try {
-                awaitTaskOfflineAware(batch.commit(), isOnline = isOnline)
+                commitMessageWrite()
             } catch (e: Exception) {
                 val fsCode = generateSequence<Throwable>(e) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
@@ -1055,10 +1193,19 @@ open class ChatRepository(
                         fsCode == FirebaseFirestoreException.Code.PERMISSION_DENIED)
                 ) {
                     ensureDirectChatCommittedIfNeeded(chat)
-                    val retryBatch = db.batch()
-                    retryBatch.set(messageRef, messagePayload)
-                    retryBatch.update(chatRef, chatUpdates)
-                    awaitTaskOfflineAware(retryBatch.commit(), isOnline = true)
+                    if (requireServerCommit) {
+                        commitIdempotentMessageTransaction(
+                            messageRef = messageRef,
+                            chatRef = chatRef,
+                            messagePayload = messagePayload,
+                            chatUpdates = chatUpdates,
+                        )
+                    } else {
+                        val retryBatch = db.batch()
+                        retryBatch.set(messageRef, messagePayload)
+                        retryBatch.update(chatRef, chatUpdates)
+                        awaitTaskOfflineAware(retryBatch.commit(), isOnline = true)
+                    }
                 } else {
                     throw e
                 }
@@ -1070,6 +1217,31 @@ open class ChatRepository(
             handleFirestoreError(e, OperationType.CREATE, "chats/$chatId/messages")
             Result.failure(e)
         }
+    }
+
+    /**
+     * Atomically writes the message document and updates chat metadata/unreadCounts only if
+     * [messageRef] does not already exist on the server, preventing double unreadCount increments
+     * on network timeouts or outbox retries.
+     */
+    internal open suspend fun commitIdempotentMessageTransaction(
+        messageRef: com.google.firebase.firestore.DocumentReference,
+        chatRef: com.google.firebase.firestore.DocumentReference,
+        messagePayload: Map<String, Any?>,
+        chatUpdates: Map<String, Any>,
+    ): Boolean {
+        val committed = withTimeoutOrNull(15_000L) {
+            db.runTransaction { transaction ->
+                if (transaction.get(messageRef).exists()) {
+                    false
+                } else {
+                    transaction.set(messageRef, messagePayload)
+                    transaction.update(chatRef, chatUpdates)
+                    true
+                }
+            }.await()
+        }
+        return committed ?: throw IOException("انتهت مهلة تأكيد الإرسال من الخادم")
     }
 
     suspend fun votePoll(
@@ -1551,6 +1723,9 @@ open class ChatRepository(
         if (chatId.isBlank()) return Result.success(Unit)
         return try {
             val uid = requireUserId()
+            if (uid !in chat.participantIds) {
+                return Result.success(Unit)
+            }
             if (chat.unreadCountFor(uid) > 0) {
                 withTimeoutOrNull(1_200L) {
                     db.collection("chats").document(chatId).update(
@@ -1600,7 +1775,11 @@ open class ChatRepository(
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
         if (chatId.isBlank()) return Result.success(Unit)
         val pending = messages.filter { msg ->
-            msg.id.isNotBlank() && !msg.deleted && msg.senderId != uid && uid !in msg.deliveredTo
+            msg.id.isNotBlank() &&
+                !msg.deleted &&
+                msg.senderId != uid &&
+                uid !in msg.deliveredTo &&
+                (msg.participantIds.isEmpty() || uid in msg.participantIds)
         }.take(25)
         if (pending.isEmpty()) return Result.success(Unit)
         return try {
@@ -1666,11 +1845,15 @@ open class ChatRepository(
 
     fun observeScheduledMessages(uid: String): Flow<List<ScheduledMessage>> = flow {
         val activeUid = auth.currentUser?.uid ?: uid
+        if (activeUid.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        ensureCacheScopeForUid(activeUid)
         val path = "users/$activeUid/scheduledMessages"
-        emitAll(
+        val shared = sharedScheduledMessagesFlows.computeIfAbsent(activeUid) {
             db.collection("users").document(activeUid).collection("scheduledMessages")
-                .snapshots()
-                .map { snapshot ->
+                .observeSnapshotsOnBackground { snapshot ->
                     snapshot.toObjects(
                         ScheduledMessage::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -1682,7 +1865,12 @@ open class ChatRepository(
                     }
                     throw error
                 }
-        )
+                .shareWhileSubscribedResult(
+                    scope = repoCacheScope,
+                    onErrorEvict = { sharedScheduledMessagesFlows.remove(activeUid) },
+                )
+        }
+        emitAll(shared.unwrapResultFlow())
     }
 
     suspend fun scheduleMessage(
@@ -1795,8 +1983,7 @@ open class ChatRepository(
         emitAll(
             db.collection("chats").document(chatId).collection("activities")
                 .whereArrayContains("participantIds", activeUid)
-                .snapshots()
-                .map { snapshot ->
+                .observeSnapshotsOnBackground { snapshot ->
                     snapshot.toObjects(
                         GroupActivity::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -1920,14 +2107,13 @@ open class ChatRepository(
 
     // --- Persistent Outbox Queue (Firestore-backed + WorkManager Retries) ---
 
-    fun observeChatOutboxMessages(chatId: String, uid: String): Flow<List<OutboxMessage>> = flow {
+    open fun observeChatOutboxMessages(chatId: String, uid: String): Flow<List<OutboxMessage>> = flow {
         val activeUid = auth.currentUser?.uid ?: uid
         val path = "users/$activeUid/outboxMessages"
         emitAll(
             db.collection("users").document(activeUid).collection("outboxMessages")
                 .whereEqualTo("chatId", chatId)
-                .snapshots(MetadataChanges.INCLUDE)
-                .map { snapshot ->
+                .observeSnapshotsOnBackground(MetadataChanges.INCLUDE) { snapshot ->
                     snapshot.toObjects(
                         OutboxMessage::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -1944,14 +2130,18 @@ open class ChatRepository(
         )
     }
 
-    fun observePendingOutboxMessages(uid: String): Flow<List<OutboxMessage>> = flow {
+    open fun observePendingOutboxMessages(uid: String): Flow<List<OutboxMessage>> = flow {
         val activeUid = auth.currentUser?.uid ?: uid
+        if (activeUid.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        ensureCacheScopeForUid(activeUid)
         val path = "users/$activeUid/outboxMessages"
-        emitAll(
+        val shared = sharedPendingOutboxFlows.computeIfAbsent(activeUid) {
             db.collection("users").document(activeUid).collection("outboxMessages")
                 .whereIn("status", listOf(OutboxStatus.QUEUED.name, OutboxStatus.SENDING.name))
-                .snapshots()
-                .map { snapshot ->
+                .observeSnapshotsOnBackground { snapshot ->
                     snapshot.toObjects(
                         OutboxMessage::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -1963,10 +2153,104 @@ open class ChatRepository(
                     }
                     throw error
                 }
-        )
+                .shareWhileSubscribedResult(
+                    scope = repoCacheScope,
+                    onErrorEvict = { sharedPendingOutboxFlows.remove(activeUid) },
+                )
+        }
+        emitAll(shared.unwrapResultFlow())
     }
 
-    suspend fun enqueueOutboxMessage(
+    private fun buildOutboxFirestorePayload(
+        chatId: String,
+        chatTitle: String,
+        type: MessageType,
+        text: String,
+        mediaBase64: String? = null,
+        mediaUrl: String? = null,
+        storagePath: String? = null,
+        localFilePath: String? = null,
+        thumbnailBase64: String? = null,
+        thumbnailUrl: String? = null,
+        thumbnailStoragePath: String? = null,
+        localThumbnailPath: String? = null,
+        width: Long? = null,
+        height: Long? = null,
+        fileName: String? = null,
+        mimeType: String? = null,
+        fileSizeBytes: Long? = null,
+        durationMs: Long? = null,
+        waveform: List<Long>? = null,
+        replyToId: String? = null,
+        replyPreview: String? = null,
+        forwardedFrom: String? = null,
+        pollQuestion: String? = null,
+        pollOptions: List<String>? = null,
+        pollAnonymous: Boolean? = null,
+        pollMultiChoice: Boolean? = null,
+        important: Boolean = false,
+        ephemeral: Boolean = false,
+        locationLat: Double? = null,
+        locationLng: Double? = null,
+        locationLabel: String? = null,
+        expiresAtMillis: Long? = null,
+        status: OutboxStatus = OutboxStatus.QUEUED,
+        retryCount: Long = 0L,
+        maxRetries: Long = OutboxMessage.DEFAULT_MAX_RETRIES,
+        lastError: String = "",
+        nextRetryAtMillis: Long = 0L,
+    ): Map<String, Any> {
+        val cleanText = text.trim().take(4000)
+        val cleanTitle = chatTitle.ifBlank { "محادثة وصال" }.take(80)
+        val cleanPollOptions = pollOptions?.map { it.trim().take(80) }?.filter { it.isNotEmpty() }?.take(10)
+        val boundedSize = fileSizeBytes?.coerceIn(0L, ChatMediaManager.MAX_CHAT_MEDIA_BYTES)
+        val boundedDurationMs = durationMs?.let {
+            if (type == MessageType.AUDIO) it.coerceIn(0L, 120_000L) else it.coerceIn(0L, 3_600_000L)
+        }
+        return mapOf(
+            "chatId" to chatId,
+            "chatTitle" to cleanTitle,
+            "type" to type.name,
+            "text" to cleanText,
+            "mediaBase64" to mediaBase64?.takeIf { it.isNotBlank() },
+            "mediaUrl" to mediaUrl?.takeIf { it.isNotBlank() },
+            "storagePath" to storagePath?.takeIf { it.isNotBlank() },
+            "localFilePath" to localFilePath?.takeIf { it.isNotBlank() },
+            "thumbnailBase64" to thumbnailBase64?.takeIf { it.isNotBlank() },
+            "thumbnailUrl" to thumbnailUrl?.takeIf { it.isNotBlank() }?.take(1000),
+            "thumbnailStoragePath" to thumbnailStoragePath?.takeIf { it.isNotBlank() }?.take(300),
+            "localThumbnailPath" to localThumbnailPath?.takeIf { it.isNotBlank() }?.take(500),
+            "width" to width?.coerceIn(0L, 20_000L),
+            "height" to height?.coerceIn(0L, 20_000L),
+            "fileName" to fileName?.take(160),
+            "mimeType" to mimeType?.take(100),
+            "fileSizeBytes" to boundedSize,
+            "durationMs" to boundedDurationMs,
+            "waveform" to waveform?.take(64),
+            "replyToId" to replyToId?.take(128),
+            "replyPreview" to replyPreview?.take(160),
+            "forwardedFrom" to forwardedFrom?.take(60),
+            "pollQuestion" to pollQuestion?.trim()?.take(240),
+            "pollOptions" to cleanPollOptions,
+            "pollAnonymous" to pollAnonymous,
+            "pollMultiChoice" to pollMultiChoice,
+            "important" to important,
+            "ephemeral" to ephemeral,
+            "locationLat" to locationLat?.coerceIn(-90.0, 90.0),
+            "locationLng" to locationLng?.coerceIn(-180.0, 180.0),
+            "locationLabel" to locationLabel?.trim()?.take(160),
+            "expiresAtMillis" to expiresAtMillis?.coerceAtLeast(0L),
+            "status" to status.name,
+            "retryCount" to retryCount.coerceIn(0L, 50L),
+            "maxRetries" to maxRetries.coerceIn(1L, 50L),
+            "lastError" to lastError.take(300),
+            "nextRetryAtMillis" to nextRetryAtMillis.coerceAtLeast(0L),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        ).filterValues { it != null }.mapValues { it.value!! }
+    }
+
+    open suspend fun enqueueOutboxMessage(
         chatId: String,
         chatTitle: String,
         type: MessageType,
@@ -2039,49 +2323,43 @@ open class ChatRepository(
             val boundedDurationMs = durationMs?.let {
                 if (type == MessageType.AUDIO) it.coerceIn(0L, 120_000L) else it.coerceIn(0L, 3_600_000L)
             }
-            val payload = mapOf(
-                "chatId" to chatId,
-                "chatTitle" to cleanTitle,
-                "type" to type.name,
-                "text" to cleanText,
-                "mediaBase64" to mediaBase64?.takeIf { it.isNotBlank() },
-                "mediaUrl" to mediaUrl?.takeIf { it.isNotBlank() },
-                "storagePath" to storagePath?.takeIf { it.isNotBlank() },
-                "localFilePath" to localFilePath?.takeIf { it.isNotBlank() },
-                "thumbnailBase64" to thumbnailBase64?.takeIf { it.isNotBlank() },
-                "thumbnailUrl" to thumbnailUrl?.takeIf { it.isNotBlank() }?.take(1000),
-                "thumbnailStoragePath" to thumbnailStoragePath?.takeIf { it.isNotBlank() }?.take(300),
-                "localThumbnailPath" to localThumbnailPath?.takeIf { it.isNotBlank() }?.take(500),
-                "width" to width?.coerceIn(0L, 20_000L),
-                "height" to height?.coerceIn(0L, 20_000L),
-                "fileName" to fileName?.take(160),
-                "mimeType" to mimeType?.take(100),
-                "fileSizeBytes" to boundedSize,
-                "durationMs" to boundedDurationMs,
-                "waveform" to waveform?.take(64),
-                "replyToId" to replyToId?.take(128),
-                "replyPreview" to replyPreview?.take(160),
-                "forwardedFrom" to forwardedFrom?.take(60),
-                "pollQuestion" to pollQuestion?.trim()?.take(240),
-                "pollOptions" to cleanPollOptions,
-                "pollAnonymous" to pollAnonymous,
-                "pollMultiChoice" to pollMultiChoice,
-                "important" to important,
-                "ephemeral" to ephemeral,
-                "locationLat" to locationLat?.coerceIn(-90.0, 90.0),
-                "locationLng" to locationLng?.coerceIn(-180.0, 180.0),
-                "locationLabel" to locationLabel?.trim()?.take(160),
-                "expiresAtMillis" to expiresAtMillis?.coerceAtLeast(0L),
-                "status" to OutboxStatus.QUEUED.name,
-                "retryCount" to 0L,
-                "maxRetries" to OutboxMessage.DEFAULT_MAX_RETRIES,
-                "lastError" to "",
-                "nextRetryAtMillis" to 0L,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-            ).filterValues { it != null }
+            val payload = buildOutboxFirestorePayload(
+                chatId = chatId,
+                chatTitle = cleanTitle,
+                type = type,
+                text = cleanText,
+                mediaBase64 = mediaBase64,
+                mediaUrl = mediaUrl,
+                storagePath = storagePath,
+                localFilePath = localFilePath,
+                thumbnailBase64 = thumbnailBase64,
+                thumbnailUrl = thumbnailUrl,
+                thumbnailStoragePath = thumbnailStoragePath,
+                localThumbnailPath = localThumbnailPath,
+                width = width,
+                height = height,
+                fileName = fileName,
+                mimeType = mimeType,
+                fileSizeBytes = boundedSize,
+                durationMs = boundedDurationMs,
+                waveform = waveform,
+                replyToId = replyToId,
+                replyPreview = replyPreview,
+                forwardedFrom = forwardedFrom,
+                pollQuestion = pollQuestion,
+                pollOptions = cleanPollOptions,
+                pollAnonymous = pollAnonymous,
+                pollMultiChoice = pollMultiChoice,
+                important = important,
+                ephemeral = ephemeral,
+                locationLat = locationLat,
+                locationLng = locationLng,
+                locationLabel = locationLabel,
+                expiresAtMillis = expiresAtMillis,
+            )
 
-            withTimeoutOrNull(900L) {
+            val hasMediaFiles = !localFilePath.isNullOrBlank() || !localThumbnailPath.isNullOrBlank()
+            withTimeoutOrNull(if (hasMediaFiles) 1_500L else 400L) {
                 docRef.set(payload).await()
             }
 
@@ -2135,7 +2413,7 @@ open class ChatRepository(
         }
     }
 
-    suspend fun retryOutboxMessageNow(outboxId: String): Result<Unit> {
+    open suspend fun retryOutboxMessageNow(outboxId: String): Result<Unit> {
         cancelledUploadIds.remove(outboxId)
         return try {
             val uid = requireUserId()
@@ -2162,7 +2440,7 @@ open class ChatRepository(
         }
     }
 
-    suspend fun cancelActiveUpload(item: OutboxMessage): Result<Unit> {
+    open suspend fun cancelActiveUpload(item: OutboxMessage): Result<Unit> {
         cancelledUploadIds.add(item.id)
         storageRepository.cancelTransfer(item.id)
         val activeJob = activeUploadJobs.remove(item.id)
@@ -2183,7 +2461,7 @@ open class ChatRepository(
         return deleteOutboxMessage(item.id)
     }
 
-    suspend fun deleteOutboxMessage(outboxId: String): Result<Unit> {
+    open suspend fun deleteOutboxMessage(outboxId: String): Result<Unit> {
         cancelledUploadIds.add(outboxId)
         storageRepository.cancelTransfer(outboxId)
         activeUploadJobs.remove(outboxId)?.cancel()
@@ -2205,7 +2483,7 @@ open class ChatRepository(
         }
     }
 
-    suspend fun dispatchSingleOutboxItem(
+    open suspend fun dispatchSingleOutboxItem(
         item: OutboxMessage,
         cachedChat: Chat?,
         senderName: String,
@@ -2213,8 +2491,42 @@ open class ChatRepository(
         if (item.id in cancelledUploadIds) {
             return Result.failure(CancellationException("تم إلغاء الإرسال من قبل المستخدم"))
         }
-        val uid = auth.currentUser?.uid
+        val uid = resolveAuthUid()
             ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً."))
+        val itemMutex = outboxDispatchMutexes.computeIfAbsent(item.id) { Mutex() }
+        return try {
+            itemMutex.withLock {
+                dispatchSingleOutboxItemLocked(item, cachedChat, senderName, uid)
+            }
+        } finally {
+            if (!itemMutex.isLocked) {
+                outboxDispatchMutexes.remove(item.id, itemMutex)
+            }
+        }
+    }
+
+    internal open suspend fun checkMessageDeliveredOnServer(
+        chatId: String,
+        messageId: String,
+    ): Result<Boolean>? = withTimeoutOrNull(2_500L) {
+        runCatching {
+            db.collection("chats").document(chatId)
+                .collection("messages").document(messageId)
+                .get(Source.SERVER)
+                .await()
+                .exists()
+        }
+    }
+
+    private suspend fun dispatchSingleOutboxItemLocked(
+        item: OutboxMessage,
+        cachedChat: Chat?,
+        senderName: String,
+        uid: String,
+    ): Result<Unit> {
+        if (item.id in cancelledUploadIds) {
+            return Result.failure(CancellationException("تم إلغاء الإرسال من قبل المستخدم"))
+        }
         val outboxRef = db.collection("users").document(uid).collection("outboxMessages").document(item.id)
 
         val targetChat = cachedChat ?: try {
@@ -2232,30 +2544,80 @@ open class ChatRepository(
             return Result.failure(e)
         } ?: return Result.failure(IllegalStateException("تعذر قراءة بيانات المحادثة"))
 
-        val alreadyDelivered = withTimeoutOrNull(1_200L) {
-            runCatching {
-                db.collection("chats").document(targetChat.id)
-                    .collection("messages").document(item.id)
-                    .get(Source.SERVER)
-                    .await()
-                    .exists()
-            }.getOrDefault(false)
-        } ?: false
-
+        val serverCheckResult = checkMessageDeliveredOnServer(targetChat.id, item.id)
+        val alreadyDelivered = serverCheckResult?.getOrNull() == true
         if (alreadyDelivered) {
             ChatMediaManager.cleanupStagedFiles(item.localFilePath, item.localThumbnailPath)
             _uploadProgressFlow.update { it - item.id }
             withTimeoutOrNull(800L) { runCatching { outboxRef.delete().await() } }
             return Result.success(Unit)
         }
+        val serverCheckError = serverCheckResult?.exceptionOrNull()
+        if (serverCheckError != null && !OutboxRetryClassifier.isRetryableFailure(serverCheckError)) {
+            recordRetryAttempt(outboxRef, item, serverCheckError)
+            return Result.failure(serverCheckError)
+        }
 
         // Ensure newly created direct chats exist on Firestore server before running message batch
         ensureDirectChatCommittedIfNeeded(targetChat)
         val localPath = item.localFilePath?.takeIf { it.isNotBlank() }
         val localThumbPath = item.localThumbnailPath?.takeIf { it.isNotBlank() }
-        if (!localPath.isNullOrBlank()) {
-            // Ensure the outbox authorization record is visible to media-gate once before signing uploads
-            withTimeoutOrNull(800L) { runCatching { db.waitForPendingWrites().await() } }
+        if (!localPath.isNullOrBlank() || !localThumbPath.isNullOrBlank()) {
+            // Ensure only this outbox authorization record exists on Firestore server before
+            // media-gate verifies it, without stalling on unrelated pending Firestore writes.
+            var outboxVisibleOnServer = withTimeoutOrNull(2_000L) {
+                runCatching { outboxRef.get(Source.SERVER).await().exists() }.getOrDefault(false)
+            } ?: false
+            if (!outboxVisibleOnServer) {
+                val outboxCreatePayload = buildOutboxFirestorePayload(
+                    chatId = item.chatId,
+                    chatTitle = item.chatTitle,
+                    type = item.resolvedType(),
+                    text = item.text,
+                    mediaBase64 = item.mediaBase64,
+                    mediaUrl = item.mediaUrl,
+                    storagePath = item.storagePath,
+                    localFilePath = item.localFilePath,
+                    thumbnailBase64 = item.thumbnailBase64,
+                    thumbnailUrl = item.thumbnailUrl,
+                    thumbnailStoragePath = item.thumbnailStoragePath,
+                    localThumbnailPath = item.localThumbnailPath,
+                    width = item.width,
+                    height = item.height,
+                    fileName = item.fileName,
+                    mimeType = item.mimeType,
+                    fileSizeBytes = item.fileSizeBytes,
+                    durationMs = item.durationMs,
+                    waveform = item.waveform,
+                    replyToId = item.replyToId,
+                    replyPreview = item.replyPreview,
+                    forwardedFrom = item.forwardedFrom,
+                    pollQuestion = item.pollQuestion,
+                    pollOptions = item.pollOptions,
+                    pollAnonymous = item.pollAnonymous,
+                    pollMultiChoice = item.pollMultiChoice,
+                    important = item.important,
+                    ephemeral = item.ephemeral,
+                    locationLat = item.locationLat,
+                    locationLng = item.locationLng,
+                    locationLabel = item.locationLabel,
+                    expiresAtMillis = item.expiresAtMillis,
+                    status = item.resolvedStatus(),
+                    retryCount = item.retryCount,
+                    maxRetries = item.maxRetries,
+                    lastError = item.lastError,
+                    nextRetryAtMillis = item.nextRetryAtMillis,
+                )
+                withTimeoutOrNull(3_000L) {
+                    runCatching { outboxRef.set(outboxCreatePayload).await() }
+                }
+                outboxVisibleOnServer = withTimeoutOrNull(2_000L) {
+                    runCatching { outboxRef.get(Source.SERVER).await().exists() }.getOrDefault(false)
+                } ?: false
+            }
+            if (!outboxVisibleOnServer) {
+                Log.w("ChatRepository", "Outbox item ${item.id} not yet confirmed on server before media-gate handshake")
+            }
         }
 
         var resolvedMediaBase64 = item.mediaBase64?.takeIf { it.isNotBlank() }
@@ -2648,6 +3010,7 @@ open class ChatRepository(
                 locationLabel = item.locationLabel,
                 expiresAt = item.expiresAtMillis?.takeIf { it > 0L }?.let { Timestamp(Date(it)) },
                 messageId = item.id,
+                requireServerCommit = true,
             )
         } catch (e: CancellationException) {
             _uploadProgressFlow.update { it - item.id }
@@ -2715,7 +3078,7 @@ open class ChatRepository(
         }
     }
 
-    suspend fun processPendingOutbox(
+    open suspend fun processPendingOutbox(
         senderName: String,
         targetOutboxId: String? = null,
     ): OutboxProcessingResult {

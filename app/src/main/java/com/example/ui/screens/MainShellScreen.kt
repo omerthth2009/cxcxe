@@ -104,6 +104,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.R
+import com.example.data.WesalAppContainer
 import com.example.data.firestore.FirestoreProvider
 import com.example.data.network.NetworkConnectivityObserver
 import com.example.data.media.VoiceNoteManager
@@ -121,6 +122,7 @@ import com.example.data.repository.StatusRepository
 import com.example.data.work.CloudBackupScheduler
 import com.example.data.work.MessageOutboxScheduler
 import com.example.data.work.ScheduledMessageScheduler
+import com.example.lifecycle.ErrorDomain
 import com.example.lifecycle.WesalCrashlytics
 import com.example.ui.components.AuroraGlassBackground
 import com.example.ui.components.DockTabItem
@@ -146,8 +148,11 @@ import com.example.ui.viewmodel.SettingsViewModel
 import com.example.ui.viewmodel.StatusViewModel
 import com.example.ui.viewmodel.UserProfileViewModel
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -224,23 +229,19 @@ fun MainAppNavHost(
     val context = LocalContext.current
     val app = context.applicationContext as Application
     val db = remember(app, currentUserId, preloadedDb) { preloadedDb ?: FirestoreProvider.getInstance(app) }
-    val authRepository = remember(currentUserId, db, preloadedAuthRepo) { preloadedAuthRepo ?: AuthRepository(db) }
-    val chatRepository = remember(currentUserId, db) { ChatRepository(db) }
-    val statusRepository = remember(currentUserId, db) { StatusRepository(db) }
-    val callRepository = remember(currentUserId, db) { CallRepository(db) }
+    val sessionRepos = remember(currentUserId, db) { WesalAppContainer.getOrCreate(db) }
+    val authRepository = remember(currentUserId, sessionRepos, preloadedAuthRepo) {
+        preloadedAuthRepo ?: sessionRepos.authRepository
+    }
+    val chatRepository = sessionRepos.chatRepository
+    val statusRepository = sessionRepos.statusRepository
+    val callRepository = sessionRepos.callRepository
     val sharedVoiceManager = remember(app) { VoiceNoteManager(app) }
     DisposableEffect(sharedVoiceManager) {
         onDispose { sharedVoiceManager.release() }
     }
 
     val navController = rememberNavController()
-    val currentBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = currentBackStackEntry?.destination?.route
-    LaunchedEffect(currentRoute) {
-        val routeLabel = currentRoute ?: return@LaunchedEffect
-        WesalCrashlytics.setCustomKey("current_route", routeLabel)
-        WesalCrashlytics.logBreadcrumb("nav -> $routeLabel")
-    }
     val sessionViewModelStoreOwner = remember(currentUserId, db) {
         object : ViewModelStoreOwner {
             override val viewModelStore: ViewModelStore = ViewModelStore()
@@ -304,168 +305,40 @@ fun MainAppNavHost(
         },
     )
 
-    val notificationsEnabled by themePreferencesRepository.notificationsEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
-    val callAlertsEnabled by themePreferencesRepository.callAlertsEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
-    val notificationTone by themePreferencesRepository.notificationToneFlow.collectAsStateWithLifecycle(initialValue = NotificationTonePreset.SYSTEM_DEFAULT)
-    val directoryMap by homeVm.directoryMap.collectAsStateWithLifecycle()
-    val allChats by homeVm.allChats.collectAsStateWithLifecycle()
-    val incomingCall by homeVm.incomingRingingCall.collectAsStateWithLifecycle()
-    val currentUserProfile by homeVm.currentUserProfile.collectAsStateWithLifecycle()
+    var requestedHomeTab by rememberSaveable(currentUserId) { mutableIntStateOf(0) }
+    var homeCreateGroupTrigger by remember { mutableIntStateOf(0) }
+    var homeOpenChannelsTrigger by remember { mutableIntStateOf(0) }
 
-    var requestedNotificationPermission by rememberSaveable(currentUserId) { mutableStateOf(false) }
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) {}
-
-    val lifecycleOwner = LocalLifecycleOwner.current
     val presenceScope = rememberCoroutineScope()
-    DisposableEffect(lifecycleOwner, currentUserId, authRepository) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> {
-                    presenceScope.launch { authRepository.updateOnlinePresence(true) }
-                }
-                Lifecycle.Event.ON_STOP -> {
-                    presenceScope.launch { authRepository.updateOnlinePresence(false) }
-                }
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            WesalNotificationHelper.ensureChannels(app)
-        }
-    }
-
-    val autoBackupEnabled by themePreferencesRepository.autoBackupEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
-    LaunchedEffect(app, currentUserId, autoBackupEnabled) {
-        withContext(Dispatchers.IO) {
-            CloudBackupScheduler.syncAutoBackupSchedule(app, autoBackupEnabled, currentUserId)
-            if (autoBackupEnabled) {
-                CloudBackupScheduler.triggerAutoBackupIfDue(app, themePreferencesRepository)
-            }
-        }
-    }
-
-    val currentSessionId by settingsVm.currentSessionId.collectAsStateWithLifecycle()
-    val signOutCredentialManagerLazy = remember(context) { lazy { CredentialManager.create(context) } }
-    LaunchedEffect(currentUserId, currentSessionId, authRepository) {
-        if (currentSessionId.isNotBlank()) {
-            authRepository.observeSessionRevoked(currentUserId, currentSessionId).collect { revoked ->
-                if (revoked) {
-                    settingsVm.signOut(signOutCredentialManagerLazy.value)
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(notificationsEnabled) {
-        if (
-            notificationsEnabled &&
-            !requestedNotificationPermission &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !WesalNotificationHelper.hasNotificationPermission(context)
-        ) {
-            delay(1400L)
-            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                requestedNotificationPermission = true
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-    }
-
-    val resolveAndOpenQrUsername: (String) -> Unit = { rawUsername ->
-        presenceScope.launch {
-            when (val res = chatRepository.findUserByUsername(rawUsername)) {
-                is UsernameLookupState.Found -> {
-                    val peer = res.user
-                    if (peer.uid == currentUserId) {
-                        homeVm.openSavedMessages { chatId ->
-                            if (chatId.isNotBlank()) {
-                                navController.navigate(Routes.chatRoute(chatId)) {
-                                    popUpTo(Routes.HOME)
+    val resolveAndOpenQrUsername: (String) -> Unit = remember(currentUserId, chatRepository, homeVm, navController) {
+        { rawUsername: String ->
+            presenceScope.launch {
+                when (val res = chatRepository.findUserByUsername(rawUsername)) {
+                    is UsernameLookupState.Found -> {
+                        val peer = res.user
+                        if (peer.uid == currentUserId) {
+                            homeVm.openSavedMessages { chatId ->
+                                if (chatId.isNotBlank()) {
+                                    navController.navigate(Routes.chatRoute(chatId)) {
+                                        popUpTo(Routes.HOME)
+                                    }
                                 }
                             }
-                        }
-                    } else if (peer.uid.isNotBlank()) {
-                        navController.navigate(Routes.contactInfoRoute(peer.uid)) {
-                            launchSingleTop = true
+                        } else if (peer.uid.isNotBlank()) {
+                            navController.navigate(Routes.contactInfoRoute(peer.uid)) {
+                                launchSingleTop = true
+                            }
                         }
                     }
-                }
-                is UsernameLookupState.NotFound -> {
-                    Toast.makeText(context, "لم يتم العثور على @$rawUsername", Toast.LENGTH_SHORT).show()
-                }
-                is UsernameLookupState.Error -> {
-                    Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
-                }
-                else -> Unit
-            }
-        }
-    }
-
-    val isOnline by remember(app) {
-        NetworkConnectivityObserver.observeOnlineStatus(app)
-    }.collectAsStateWithLifecycle()
-    var wasOffline by remember(currentUserId) { mutableStateOf(false) }
-
-    LaunchedEffect(isOnline, currentUserId, chatRepository, authRepository, app) {
-        if (!isOnline) {
-            wasOffline = true
-        } else if (wasOffline) {
-            wasOffline = false
-            val senderName = currentUserProfile?.displayName?.ifBlank { "مستخدم وصال" } ?: "مستخدم وصال"
-            launch(Dispatchers.IO) {
-                MessageOutboxScheduler.enqueueFlush(app)
-                runCatching { chatRepository.processPendingOutbox(senderName) }
-            }
-            launch(Dispatchers.IO) {
-                runCatching { authRepository.updateOnlinePresence(true) }
-            }
-            launch(Dispatchers.IO) {
-                runCatching { chatRepository.dispatchDueScheduledMessages(allChats, senderName) }
-            }
-        }
-    }
-
-    LaunchedEffect(currentUserId, chatRepository, app) {
-        chatRepository.observeScheduledMessages(currentUserId)
-            .collect { scheduledList ->
-                withContext(Dispatchers.IO) {
-                    ScheduledMessageScheduler.syncPending(app, scheduledList)
-                }
-            }
-    }
-
-    LaunchedEffect(currentUserId, chatRepository, app) {
-        chatRepository.observePendingOutboxMessages(currentUserId)
-            .collect { pendingOutbox ->
-                withContext(Dispatchers.IO) {
-                    MessageOutboxScheduler.syncPending(app, pendingOutbox)
-                }
-            }
-    }
-
-    val latestChatsState by rememberUpdatedState(allChats)
-    val latestDisplayName by rememberUpdatedState(currentUserProfile?.displayName)
-    LaunchedEffect(currentUserId) {
-        while (true) {
-            val senderName = latestDisplayName?.ifBlank { "مستخدم وصال" } ?: "مستخدم وصال"
-            val chatsSnapshot = latestChatsState
-            if (chatsSnapshot.isNotEmpty()) {
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        chatRepository.dispatchDueScheduledMessages(chatsSnapshot, senderName)
+                    is UsernameLookupState.NotFound -> {
+                        Toast.makeText(context, "لم يتم العثور على @$rawUsername", Toast.LENGTH_SHORT).show()
                     }
+                    is UsernameLookupState.Error -> {
+                        Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                    }
+                    else -> Unit
                 }
             }
-            delay(20_000L)
         }
     }
 
@@ -491,102 +364,16 @@ fun MainAppNavHost(
         }
     }
 
-    var lastNotifiedCallId by remember(currentUserId) { mutableStateOf("") }
-    LaunchedEffect(currentUserId, incomingCall?.id, notificationsEnabled, callAlertsEnabled, currentRoute) {
-        val ringing = incomingCall
-        if (ringing == null || currentRoute == Routes.CALL) {
-            if (lastNotifiedCallId.isNotBlank()) {
-                WesalNotificationHelper.cancelCallNotification(context, lastNotifiedCallId)
-                if (ringing == null) lastNotifiedCallId = ""
-            }
-            return@LaunchedEffect
-        }
-        val isOneToOneCall = !ringing.groupCall
-        val isBackgrounded = !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-        if (isOneToOneCall && isBackgrounded && ringing.id != lastNotifiedCallId && notificationsEnabled && callAlertsEnabled) {
-            lastNotifiedCallId = ringing.id
-            val callerName = directoryMap[ringing.callerId]?.displayName?.takeIf { it.isNotBlank() }
-                ?: ringing.callerName
-            WesalNotificationHelper.showIncomingCallNotification(
-                context = context,
-                callerName = callerName,
-                isVideo = ringing.resolvedCallType() == CallType.VIDEO,
-                callId = ringing.id,
-            )
-        }
-    }
-
-    var unreadSeeded by remember(currentUserId) { mutableStateOf(false) }
-    val lastNotifiedChatMillis = remember(currentUserId) { mutableStateMapOf<String, Long>() }
-    LaunchedEffect(allChats, notificationsEnabled, currentBackStackEntry) {
-        if (!unreadSeeded) {
-            if (allChats.isNotEmpty()) {
-                allChats.forEach { chat ->
-                    val ts = (chat.lastMessageAt ?: chat.updatedAt)?.toDate()?.time ?: 0L
-                    lastNotifiedChatMillis[chat.id] = ts
-                }
-                unreadSeeded = true
-            }
-            return@LaunchedEffect
-        }
-        if (!notificationsEnabled) return@LaunchedEffect
-
-        val activeChatId = currentBackStackEntry?.arguments?.getString("chatId").orEmpty()
-        val mutedIds = currentUserProfile?.mutedChatIds?.toSet() ?: emptySet()
-        val blockedIds = currentUserProfile?.blockedUserIds?.toSet() ?: emptySet()
-
-        allChats.forEach { chat ->
-            val ts = (chat.lastMessageAt ?: chat.updatedAt)?.toDate()?.time ?: 0L
-            val prevTs = lastNotifiedChatMillis[chat.id] ?: 0L
-            val unread = chat.unreadCountFor(currentUserId)
-            val peerId = chat.peerId(currentUserId)
-            if (
-                ts > prevTs &&
-                unread > 0 &&
-                chat.lastMessageSenderId.isNotBlank() &&
-                chat.lastMessageSenderId != currentUserId &&
-                chat.id != activeChatId &&
-                chat.id !in mutedIds &&
-                (peerId == null || peerId !in blockedIds)
-            ) {
-                lastNotifiedChatMillis[chat.id] = ts
-                WesalNotificationHelper.showMessageNotification(
-                    context = context,
-                    title = chat.displayTitle(currentUserId, directoryMap),
-                    body = chat.lastMessageText.ifBlank { "رسالة جديدة" },
-                    chatId = chat.id,
-                    tonePreset = notificationTone,
-                )
-            } else if (ts > prevTs) {
-                lastNotifiedChatMillis[chat.id] = ts
-            }
-        }
-    }
-
-    var requestedHomeTab by rememberSaveable(currentUserId) { mutableIntStateOf(0) }
-    var homeCreateGroupTrigger by remember { mutableIntStateOf(0) }
-    var homeOpenChannelsTrigger by remember { mutableIntStateOf(0) }
-
-    var pendingAcceptCallId by remember { mutableStateOf<String?>(null) }
-    val incomingCallMicLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        val pendingId = pendingAcceptCallId
-        pendingAcceptCallId = null
-        if (granted && !pendingId.isNullOrBlank()) {
-            homeVm.acceptIncomingCall(pendingId) { acceptedId ->
-                if (acceptedId.isNotBlank()) {
-                    navController.navigate(Routes.callRoute(acceptedId, autoAccept = true))
-                }
-            }
-        } else if (!granted) {
-            Toast.makeText(
-                context,
-                "يرجى منح صلاحية الميكروفون للرد على المكالمة الصوتية",
-                Toast.LENGTH_SHORT,
-            ).show()
-        }
-    }
+    MainShellBackgroundSideEffects(
+        app = app,
+        currentUserId = currentUserId,
+        themePreferencesRepository = themePreferencesRepository,
+        authRepository = authRepository,
+        chatRepository = chatRepository,
+        homeVm = homeVm,
+        settingsVm = settingsVm,
+        navController = navController,
+    )
 
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
@@ -892,6 +679,8 @@ fun MainAppNavHost(
                     }
                 },
             )
+            val directoryMap by homeVm.directoryMap.collectAsStateWithLifecycle()
+            val currentUserProfile by homeVm.currentUserProfile.collectAsStateWithLifecycle()
             val acceptedContacts by homeVm.acceptedContacts.collectAsStateWithLifecycle()
             val incomingRequests by homeVm.incomingContactRequests.collectAsStateWithLifecycle()
             val outgoingRequests by homeVm.outgoingContactRequests.collectAsStateWithLifecycle()
@@ -981,6 +770,7 @@ fun MainAppNavHost(
                     }
                 },
             )
+            val directoryMap by homeVm.directoryMap.collectAsStateWithLifecycle()
             NotificationsCenterScreen(
                 viewModel = bookmarksAndNotificationsVm,
                 directoryMap = directoryMap,
@@ -1042,6 +832,7 @@ fun MainAppNavHost(
         }
 
         composable(Routes.QR_IDENTITY) {
+            val currentUserProfile by homeVm.currentUserProfile.collectAsStateWithLifecycle()
             QrIdentityScreen(
                 currentUser = currentUserProfile,
                 onBack = { navController.popBackStack() },
@@ -1086,42 +877,328 @@ fun MainAppNavHost(
         }
     }
 
-        val activeIncomingCall = incomingCall?.takeIf { !it.groupCall }
-        AnimatedVisibility(
-            visible = activeIncomingCall != null && currentRoute != Routes.CALL,
+        IncomingCallOverlayHost(
+            homeVm = homeVm,
+            navController = navController,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding(),
-        ) {
-            val ringing = activeIncomingCall
-            if (ringing != null) {
-                IncomingCallGlassBanner(
-                    call = ringing,
-                    onAccept = {
-                        WesalNotificationHelper.cancelCallNotification(context, ringing.id)
-                        val hasMic = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO,
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (hasMic) {
-                            homeVm.acceptIncomingCall(ringing.id) { callId ->
-                                if (callId.isNotBlank()) {
-                                    navController.navigate(Routes.callRoute(callId, autoAccept = true))
-                                }
-                            }
-                        } else {
-                            pendingAcceptCallId = ringing.id
-                            incomingCallMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    },
-                    onDecline = {
-                        WesalNotificationHelper.cancelCallNotification(context, ringing.id)
-                        homeVm.declineIncomingCall(ringing.id)
-                    },
-                )
+        )
+    }
+    }
+}
+
+@Composable
+private fun MainShellBackgroundSideEffects(
+    app: Application,
+    currentUserId: String,
+    themePreferencesRepository: ThemePreferencesRepository,
+    authRepository: AuthRepository,
+    chatRepository: ChatRepository,
+    homeVm: HomeViewModel,
+    settingsVm: SettingsViewModel,
+    navController: androidx.navigation.NavHostController,
+) {
+    val context = LocalContext.current
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = currentBackStackEntry?.destination?.route
+    LaunchedEffect(currentRoute) {
+        val routeLabel = currentRoute ?: return@LaunchedEffect
+        WesalCrashlytics.setCustomKey("current_route", routeLabel)
+        WesalCrashlytics.logBreadcrumb("nav -> $routeLabel")
+    }
+
+    val notificationsEnabled by themePreferencesRepository.notificationsEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
+    val callAlertsEnabled by themePreferencesRepository.callAlertsEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
+    val notificationTone by themePreferencesRepository.notificationToneFlow.collectAsStateWithLifecycle(initialValue = NotificationTonePreset.SYSTEM_DEFAULT)
+    val directoryMap by homeVm.directoryMap.collectAsStateWithLifecycle()
+    val allChats by homeVm.allChats.collectAsStateWithLifecycle()
+    val incomingCall by homeVm.incomingRingingCall.collectAsStateWithLifecycle()
+    val currentUserProfile by homeVm.currentUserProfile.collectAsStateWithLifecycle()
+
+    var requestedNotificationPermission by rememberSaveable(currentUserId) { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) {}
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val presenceScope = rememberCoroutineScope()
+    DisposableEffect(lifecycleOwner, currentUserId, authRepository) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    presenceScope.launch { authRepository.updateOnlinePresence(true) }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    presenceScope.launch { authRepository.updateOnlinePresence(false) }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            WesalNotificationHelper.ensureChannels(app)
+        }
+    }
+
+    val autoBackupEnabled by themePreferencesRepository.autoBackupEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
+    LaunchedEffect(app, currentUserId, autoBackupEnabled) {
+        withContext(Dispatchers.IO) {
+            CloudBackupScheduler.syncAutoBackupSchedule(app, autoBackupEnabled, currentUserId)
+            if (autoBackupEnabled) {
+                CloudBackupScheduler.triggerAutoBackupIfDue(app, themePreferencesRepository)
             }
         }
     }
+
+    val currentSessionId by settingsVm.currentSessionId.collectAsStateWithLifecycle()
+    val signOutCredentialManagerLazy = remember(context) { lazy { CredentialManager.create(context) } }
+    LaunchedEffect(currentUserId, currentSessionId, authRepository) {
+        if (currentSessionId.isNotBlank()) {
+            authRepository.observeSessionRevoked(currentUserId, currentSessionId).collect { revoked ->
+                if (revoked) {
+                    settingsVm.signOut(signOutCredentialManagerLazy.value)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(notificationsEnabled) {
+        if (
+            notificationsEnabled &&
+            !requestedNotificationPermission &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !WesalNotificationHelper.hasNotificationPermission(context)
+        ) {
+            delay(1400L)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                requestedNotificationPermission = true
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    val isOnline by remember(app) {
+        NetworkConnectivityObserver.observeOnlineStatus(app)
+    }.collectAsStateWithLifecycle()
+    var wasOffline by remember(currentUserId) { mutableStateOf(false) }
+
+    LaunchedEffect(isOnline, currentUserId, chatRepository, authRepository, app) {
+        if (!isOnline) {
+            wasOffline = true
+        } else if (wasOffline) {
+            wasOffline = false
+            val senderName = currentUserProfile?.displayName?.ifBlank { "مستخدم وصال" } ?: "مستخدم وصال"
+            launch(Dispatchers.IO) {
+                MessageOutboxScheduler.enqueueFlush(app)
+                runCatching { chatRepository.processPendingOutbox(senderName) }
+            }
+            launch(Dispatchers.IO) {
+                runCatching { authRepository.updateOnlinePresence(true) }
+            }
+            launch(Dispatchers.IO) {
+                runCatching { chatRepository.dispatchDueScheduledMessages(allChats, senderName) }
+            }
+        }
+    }
+
+    val latestChatsState by rememberUpdatedState(allChats)
+    val latestDisplayName by rememberUpdatedState(currentUserProfile?.displayName)
+    LaunchedEffect(currentUserId, chatRepository, app) {
+        chatRepository.observeScheduledMessages(currentUserId)
+            .catch { err ->
+                if (err is CancellationException) throw err
+                WesalCrashlytics.logWarning(
+                    domain = ErrorDomain.SYSTEM,
+                    stage = "main_shell_scheduled_observer",
+                    message = "Scheduled messages listener failed",
+                    throwable = err,
+                )
+                emit(emptyList())
+            }
+            .collectLatest { scheduledList ->
+                withContext(Dispatchers.IO) {
+                    ScheduledMessageScheduler.syncPending(app, scheduledList)
+                }
+                val pending = scheduledList.filter { it.status == "PENDING" }
+                if (pending.isEmpty()) return@collectLatest
+                val earliestAt = pending.minOf { it.scheduledForMillis }
+                val waitMs = (earliestAt - System.currentTimeMillis()).coerceAtLeast(0L)
+                if (waitMs > 0L) {
+                    delay(waitMs)
+                }
+                val senderName = latestDisplayName?.ifBlank { "مستخدم وصال" } ?: "مستخدم وصال"
+                val chatsSnapshot = latestChatsState
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        chatRepository.dispatchDueScheduledMessages(chatsSnapshot, senderName)
+                    }
+                }
+            }
+    }
+
+    LaunchedEffect(currentUserId, chatRepository, app) {
+        chatRepository.observePendingOutboxMessages(currentUserId)
+            .catch { err ->
+                if (err is CancellationException) throw err
+                WesalCrashlytics.logWarning(
+                    domain = ErrorDomain.SYSTEM,
+                    stage = "main_shell_outbox_observer",
+                    message = "Pending outbox listener failed",
+                    throwable = err,
+                )
+                emit(emptyList())
+            }
+            .collect { pendingOutbox ->
+                withContext(Dispatchers.IO) {
+                    MessageOutboxScheduler.syncPending(app, pendingOutbox)
+                }
+            }
+    }
+
+    var lastNotifiedCallId by remember(currentUserId) { mutableStateOf("") }
+    LaunchedEffect(currentUserId, incomingCall?.id, notificationsEnabled, callAlertsEnabled, currentRoute) {
+        val ringing = incomingCall
+        if (ringing == null || currentRoute == Routes.CALL) {
+            if (lastNotifiedCallId.isNotBlank()) {
+                WesalNotificationHelper.cancelCallNotification(context, lastNotifiedCallId)
+                if (ringing == null) lastNotifiedCallId = ""
+            }
+            return@LaunchedEffect
+        }
+        val isOneToOneCall = !ringing.groupCall
+        val isBackgrounded = !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        if (isOneToOneCall && isBackgrounded && ringing.id != lastNotifiedCallId && notificationsEnabled && callAlertsEnabled) {
+            lastNotifiedCallId = ringing.id
+            val callerName = directoryMap[ringing.callerId]?.displayName?.takeIf { it.isNotBlank() }
+                ?: ringing.callerName
+            WesalNotificationHelper.showIncomingCallNotification(
+                context = context,
+                callerName = callerName,
+                isVideo = ringing.resolvedCallType() == CallType.VIDEO,
+                callId = ringing.id,
+            )
+        }
+    }
+
+    var unreadSeeded by remember(currentUserId) { mutableStateOf(false) }
+    val lastNotifiedChatMillis = remember(currentUserId) { mutableStateMapOf<String, Long>() }
+    LaunchedEffect(allChats, notificationsEnabled, currentBackStackEntry) {
+        if (!unreadSeeded) {
+            if (allChats.isNotEmpty()) {
+                allChats.forEach { chat ->
+                    val ts = (chat.lastMessageAt ?: chat.updatedAt)?.toDate()?.time ?: 0L
+                    lastNotifiedChatMillis[chat.id] = ts
+                }
+                unreadSeeded = true
+            }
+            return@LaunchedEffect
+        }
+        if (!notificationsEnabled) return@LaunchedEffect
+
+        val activeChatId = currentBackStackEntry?.arguments?.getString("chatId").orEmpty()
+        val mutedIds = currentUserProfile?.mutedChatIds?.toSet() ?: emptySet()
+        val blockedIds = currentUserProfile?.blockedUserIds?.toSet() ?: emptySet()
+
+        allChats.forEach { chat ->
+            val ts = (chat.lastMessageAt ?: chat.updatedAt)?.toDate()?.time ?: 0L
+            val prevTs = lastNotifiedChatMillis[chat.id] ?: 0L
+            val unread = chat.unreadCountFor(currentUserId)
+            val peerId = chat.peerId(currentUserId)
+            if (
+                ts > prevTs &&
+                unread > 0 &&
+                chat.lastMessageSenderId.isNotBlank() &&
+                chat.lastMessageSenderId != currentUserId &&
+                chat.id != activeChatId &&
+                chat.id !in mutedIds &&
+                (peerId == null || peerId !in blockedIds)
+            ) {
+                lastNotifiedChatMillis[chat.id] = ts
+                WesalNotificationHelper.showMessageNotification(
+                    context = context,
+                    title = chat.displayTitle(currentUserId, directoryMap),
+                    body = chat.lastMessageText.ifBlank { "رسالة جديدة" },
+                    chatId = chat.id,
+                    tonePreset = notificationTone,
+                )
+            } else if (ts > prevTs) {
+                lastNotifiedChatMillis[chat.id] = ts
+            }
+        }
+    }
+}
+
+@Composable
+private fun IncomingCallOverlayHost(
+    homeVm: HomeViewModel,
+    navController: androidx.navigation.NavHostController,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val incomingCall by homeVm.incomingRingingCall.collectAsStateWithLifecycle()
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = currentBackStackEntry?.destination?.route
+
+    var pendingAcceptCallId by remember { mutableStateOf<String?>(null) }
+    val incomingCallMicLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val pendingId = pendingAcceptCallId
+        pendingAcceptCallId = null
+        if (granted && !pendingId.isNullOrBlank()) {
+            homeVm.acceptIncomingCall(pendingId) { acceptedId ->
+                if (acceptedId.isNotBlank()) {
+                    navController.navigate(Routes.callRoute(acceptedId, autoAccept = true))
+                }
+            }
+        } else if (!granted) {
+            Toast.makeText(
+                context,
+                "يرجى منح صلاحية الميكروفون للرد على المكالمة الصوتية",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    val activeIncomingCall = incomingCall?.takeIf { !it.groupCall }
+    AnimatedVisibility(
+        visible = activeIncomingCall != null && currentRoute != Routes.CALL,
+        modifier = modifier,
+    ) {
+        val ringing = activeIncomingCall
+        if (ringing != null) {
+            IncomingCallGlassBanner(
+                call = ringing,
+                onAccept = {
+                    WesalNotificationHelper.cancelCallNotification(context, ringing.id)
+                    val hasMic = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasMic) {
+                        homeVm.acceptIncomingCall(ringing.id) { callId ->
+                            if (callId.isNotBlank()) {
+                                navController.navigate(Routes.callRoute(callId, autoAccept = true))
+                            }
+                        }
+                    } else {
+                        pendingAcceptCallId = ringing.id
+                        incomingCallMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                onDecline = {
+                    WesalNotificationHelper.cancelCallNotification(context, ringing.id)
+                    homeVm.declineIncomingCall(ringing.id)
+                },
+            )
+        }
     }
 }
 

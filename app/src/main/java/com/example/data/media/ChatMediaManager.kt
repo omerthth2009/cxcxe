@@ -993,6 +993,14 @@ object ChatMediaManager {
                 ext = ext,
             )
             val cacheFile = File(cacheDir, "${message.effectiveMessageId().replace(Regex("[^a-zA-Z0-9._-]"), "_")}_$safeName")
+            val localSourceFile = message.localFilePath
+                ?.takeIf { it.isNotBlank() }
+                ?.let(::File)
+                ?.takeIf { it.exists() && it.length() > 0L }
+
+            if (localSourceFile != null && (!cacheFile.exists() || cacheFile.length() <= 0L)) {
+                localSourceFile.copyTo(cacheFile, overwrite = true)
+            }
 
             if (!cacheFile.exists() || cacheFile.length() <= 0L) {
                 var resolved = false

@@ -73,6 +73,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
@@ -154,6 +156,18 @@ class ChatRoomViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
+    private val cachedChatInitial: Chat? = if (chatId.isNotBlank() && currentUserId.isNotBlank()) {
+        chatRepository.getCachedChat(chatId)
+    } else {
+        null
+    }
+
+    private val cachedMessagesInitial: List<Message> = if (chatId.isNotBlank() && currentUserId.isNotBlank()) {
+        chatRepository.getCachedMessages(chatId)
+    } else {
+        emptyList()
+    }
+
     val chatState: StateFlow<UiState<Chat?>> = if (chatId.isBlank() || currentUserId.isBlank()) {
         MutableStateFlow(UiState.Error("معرّف المحادثة غير صالح"))
     } else {
@@ -166,7 +180,11 @@ class ChatRoomViewModel(
                 if (firestoreError == null && error is CancellationException) throw error
                 emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل بيانات المحادثة")))
             }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = if (cachedChatInitial != null) UiState.Success(cachedChatInitial) else UiState.Loading,
+            )
     }
 
     private val _optimisticMessages = MutableStateFlow<List<Message>>(emptyList())
@@ -188,13 +206,36 @@ class ChatRoomViewModel(
                         pageSize = PAGE_SIZE.toLong(),
                         filterByParticipant = false,
                     )
+                        .onStart {
+                            if (cachedMessagesInitial.isNotEmpty()) {
+                                emit(cachedMessagesInitial)
+                            }
+                        }
+                        .onEach { committed ->
+                            if (committed.isNotEmpty() && _optimisticMessages.value.isNotEmpty()) {
+                                val serverCommittedIds = HashSet<String>(committed.size * 2)
+                                committed.filter { !it.pendingSync }.forEach { msg ->
+                                    if (msg.id.isNotBlank()) serverCommittedIds.add(msg.id)
+                                    msg.messageId?.takeIf { it.isNotBlank() }?.let { serverCommittedIds.add(it) }
+                                }
+                                if (serverCommittedIds.isNotEmpty()) {
+                                    _optimisticMessages.update { current ->
+                                        current.filterNot { opt ->
+                                            opt.id in serverCommittedIds || opt.effectiveMessageId() in serverCommittedIds
+                                        }
+                                    }
+                                }
+                            }
+                        }
                 }
             }
     }
     private val restoredMessagesFlow = authRepository.observeRestoredMessagesForChat(currentUserId, chatId)
+        .onStart { emit(emptyList()) }
         .catch { emit(emptyList()) }
 
     val chatOutboxMessages: StateFlow<List<OutboxMessage>> = chatRepository.observeChatOutboxMessages(chatId, currentUserId)
+        .onStart { emit(emptyList()) }
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -217,13 +258,26 @@ class ChatRoomViewModel(
                 val activeParticipants = activeChat?.participantIds ?: emptyList()
 
                 val committedKeys = HashSet<String>()
+                val serverCommittedKeys = HashSet<String>()
                 older.forEach { msg ->
-                    if (msg.id.isNotBlank()) committedKeys.add(msg.id)
-                    msg.messageId?.takeIf { it.isNotBlank() }?.let { committedKeys.add(it) }
+                    if (msg.id.isNotBlank()) {
+                        committedKeys.add(msg.id)
+                        serverCommittedKeys.add(msg.id)
+                    }
+                    msg.messageId?.takeIf { it.isNotBlank() }?.let {
+                        committedKeys.add(it)
+                        serverCommittedKeys.add(it)
+                    }
                 }
                 live.forEach { msg ->
-                    if (msg.id.isNotBlank()) committedKeys.add(msg.id)
-                    msg.messageId?.takeIf { it.isNotBlank() }?.let { committedKeys.add(it) }
+                    if (msg.id.isNotBlank()) {
+                        committedKeys.add(msg.id)
+                        if (!msg.pendingSync) serverCommittedKeys.add(msg.id)
+                    }
+                    msg.messageId?.takeIf { it.isNotBlank() }?.let {
+                        committedKeys.add(it)
+                        if (!msg.pendingSync) serverCommittedKeys.add(it)
+                    }
                 }
 
                 val merged = LinkedHashMap<String, Message>()
@@ -236,9 +290,9 @@ class ChatRoomViewModel(
                 older.forEach { if (it.id.isNotBlank()) merged[it.effectiveMessageId()] = it }
                 live.forEach { if (it.id.isNotBlank()) merged[it.effectiveMessageId()] = it }
 
-                // Outbox messages stay visible inline in the chat timeline until Firestore commits them
+                // Outbox messages stay authoritative inline until Firestore confirms server commit (!pendingSync)
                 outbox.forEach { ob ->
-                    if (ob.id.isNotBlank() && ob.id !in committedKeys) {
+                    if (ob.id.isNotBlank() && ob.id !in serverCommittedKeys) {
                         merged[ob.id] = ob.toPendingChatMessage(
                             senderId = currentUserId,
                             senderName = senderDisplay,
@@ -247,11 +301,15 @@ class ChatRoomViewModel(
                     }
                 }
 
-                // Synchronous optimistic messages bridge the gap before Firestore/outbox snapshot emits
+                // Optimistic messages bridge until outbox or server commit owns the item, and preserve explicit failures
                 optimistic.forEach { opt ->
                     val key = opt.effectiveMessageId()
-                    if (key.isNotBlank() && key !in committedKeys && opt.id !in committedKeys && !merged.containsKey(key)) {
-                        merged[key] = opt
+                    if (key.isNotBlank() && key !in serverCommittedKeys && opt.id !in serverCommittedKeys) {
+                        val existing = merged[key]
+                        val optFailed = !opt.sendFailedError.isNullOrBlank() || opt.deliveryStatus == "FAILED"
+                        if (existing == null || optFailed) {
+                            merged[key] = opt
+                        }
                     }
                 }
 
@@ -271,7 +329,11 @@ class ChatRoomViewModel(
             if (firestoreError == null && error is CancellationException) throw error
             emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل الرسائل")))
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = if (cachedChatInitial != null) UiState.Success(cachedMessagesInitial) else UiState.Loading,
+        )
 
     companion object {
         private const val PAGE_SIZE = 50
@@ -1013,12 +1075,17 @@ class ChatRoomViewModel(
             var forwardedCount = 0
             val targetTitle = targetChat.displayTitle(currentUserId, directoryMap.value)
             messagesToForward.filter { !it.deleted }.forEach { msg ->
+                val resolvedType = msg.resolvedType()
+                val safeMediaBase64 = if (resolvedType == MessageType.AUDIO) null else msg.mediaBase64
+                val safeDurationMs = msg.durationMs?.let { dur ->
+                    if (resolvedType == MessageType.AUDIO) dur.coerceIn(0L, 120_000L) else dur.coerceIn(0L, 3_600_000L)
+                }
                 val res = chatRepository.sendMessage(
                     chat = targetChat,
                     senderName = senderName,
-                    type = msg.resolvedType(),
+                    type = resolvedType,
                     text = msg.text,
-                    mediaBase64 = msg.mediaBase64,
+                    mediaBase64 = safeMediaBase64,
                     mediaUrl = msg.mediaUrl,
                     storagePath = msg.storagePath,
                     uploadStatus = msg.uploadStatus,
@@ -1032,7 +1099,7 @@ class ChatRoomViewModel(
                     mimeType = msg.mimeType,
                     fileSizeBytes = msg.fileSizeBytes?.takeIf { it > 0L }
                         ?: if (!msg.mediaUrl.isNullOrBlank()) 1L else null,
-                    durationMs = msg.durationMs,
+                    durationMs = safeDurationMs,
                     waveform = msg.waveform,
                     forwardedFrom = msg.senderName.ifBlank { "مستخدم" },
                     pollQuestion = msg.pollQuestion,
@@ -1197,6 +1264,7 @@ class ChatRoomViewModel(
     }
 
     fun markMessagesDelivered(chat: Chat, messages: List<Message>) {
+        if (currentUserId !in chat.participantIds) return
         val undelivered = messages.filter {
             it.id.isNotBlank() &&
                 !it.deleted &&
@@ -1224,6 +1292,7 @@ class ChatRoomViewModel(
     }
 
     fun markMessagesAsRead(chat: Chat, messages: List<Message>) {
+        if (currentUserId !in chat.participantIds) return
         val hasUnreadBadge = chat.unreadCountFor(currentUserId) > 0 && !clearingUnreadInFlight
         val sendReceipts = currentUserProfile.value?.readReceiptsEnabled ?: true
         val unreadMsgs = if (sendReceipts) {
@@ -1361,59 +1430,6 @@ class ChatRoomViewModel(
             null
         }
 
-        // Pure Firestore messages (TEXT, POLL, LOCATION, inline attachments without local Storage upload)
-        // write straight into Firestore's persistent write queue while optimisticMessage displays at 0ms.
-        if (!requiresStorageUpload && chat != null) {
-            val directResult = chatRepository.sendMessage(
-                chat = chat,
-                senderName = senderName,
-                type = type,
-                text = text,
-                mediaBase64 = mediaBase64,
-                mediaUrl = mediaUrl,
-                storagePath = storagePath,
-                deliveryStatus = "SENT",
-                thumbnailBase64 = thumbnailBase64,
-                thumbnailUrl = thumbnailUrl,
-                thumbnailStoragePath = thumbnailStoragePath,
-                width = width,
-                height = height,
-                fileName = fileName,
-                mimeType = mimeType,
-                fileSizeBytes = fileSizeBytes,
-                durationMs = durationMs,
-                waveform = waveform,
-                replyToId = replyToId,
-                replyPreview = replyPreview,
-                forwardedFrom = forwardedFrom,
-                pollQuestion = pollQuestion,
-                pollOptions = pollOptions,
-                pollAnonymous = pollAnonymous,
-                pollMultiChoice = pollMultiChoice,
-                ephemeral = ephemeral,
-                locationLat = locationLat,
-                locationLng = locationLng,
-                locationLabel = locationLabel,
-                expiresAt = expiresAtMillis?.takeIf { it > 0L }?.let { Timestamp(Date(it)) },
-                messageId = clientId,
-                isOnline = isOnline.value,
-            )
-            directResult.onSuccess {
-                WesalSoundPlayer.playSendCue(
-                    enabled = inAppSoundsEnabled.value,
-                    tone = notificationTone.value,
-                )
-                removeOptimisticMessage(clientId)
-                onQueued(true)
-            }.onFailure { err ->
-                val reason = err.localizedMessage ?: "تعذر إرسال الرسالة"
-                markOptimisticMessageFailed(clientId, reason)
-                _events.emit(reason)
-                onQueued(false)
-            }
-            return
-        }
-
         val chatTitle = chat?.displayTitle(currentUserId, directoryMap.value) ?: "محادثة وصال"
         val queuedResult = chatRepository.enqueueOutboxMessage(
             chatId = chatId,
@@ -1451,15 +1467,19 @@ class ChatRoomViewModel(
         )
 
         val outbox = queuedResult.getOrElse { err ->
-            val reason = err.localizedMessage ?: "تعذر حفظ الرسالة للإرسال"
+            val reason = OutboxRetryClassifier.formatArabicFailureReason(err)
             markOptimisticMessageFailed(clientId, reason)
             _events.emit(reason)
             onQueued(false)
             return
         }
 
-        // Outbox flow now owns the pending card with identical ID; drop transient optimistic duplicate.
-        removeOptimisticMessage(clientId)
+        // Hand off immediately only when offline (WorkManager/outbox snapshot owns the pending item).
+        // When online, keep the optimistic entry until dispatch settles so a server-rejected outbox
+        // write that disappears from local cache still falls back to a visible FAILED bubble.
+        if (!isOnline.value && chatOutboxMessages.value.any { it.id == outbox.id }) {
+            removeOptimisticMessage(clientId)
+        }
 
         // Schedule durable WorkManager delivery before attempting fast dispatch so process death never drops the message.
         appContext?.let { ctx -> MessageOutboxScheduler.enqueueFlush(ctx, outbox.id) }
@@ -1470,7 +1490,9 @@ class ChatRoomViewModel(
         onQueued(true)
 
         if (!isOnline.value) {
-            _events.emit("تم حفظ المرفق في قائمة الانتظار وسيُرفع تلقائياً فور عودة الاتصال")
+            if (requiresStorageUpload) {
+                _events.emit("تم حفظ المرفق في قائمة الانتظار وسيُرفع تلقائياً فور عودة الاتصال")
+            }
             return
         }
 
@@ -1479,19 +1501,39 @@ class ChatRoomViewModel(
         ) {
             180_000L
         } else {
-            7_000L
+            18_000L
         }
         val attempt = withTimeoutOrNull(dispatchTimeoutMs) {
             chatRepository.dispatchSingleOutboxItem(outbox, chat, senderName)
         }
         when {
             attempt == null -> {
+                if (chatOutboxMessages.value.any { it.id == outbox.id }) {
+                    removeOptimisticMessage(clientId)
+                }
                 _events.emit("تم حفظ الرسالة في قائمة الانتظار وستُرسل تلقائياً عند توفر الشبكة")
             }
             attempt.isFailure -> {
                 val err = attempt.exceptionOrNull()
-                if (err != null && err !is CancellationException && !OutboxRetryClassifier.isRetryableFailure(err)) {
-                    _events.emit(OutboxRetryClassifier.formatArabicFailureReason(err))
+                if (err != null && err !is CancellationException) {
+                    val permanentFailure = !OutboxRetryClassifier.isRetryableFailure(err) ||
+                        (outbox.retryCount + 1L) >= outbox.maxRetries
+                    if (permanentFailure) {
+                        val reason = OutboxRetryClassifier.formatArabicFailureReason(err)
+                        if (chatOutboxMessages.value.none { it.id == outbox.id }) {
+                            upsertOptimisticFailedMessage(optimisticMessage, reason)
+                        } else {
+                            removeOptimisticMessage(clientId)
+                        }
+                        _events.emit(reason)
+                    } else if (chatOutboxMessages.value.any { it.id == outbox.id }) {
+                        removeOptimisticMessage(clientId)
+                    }
+                }
+            }
+            attempt.isSuccess -> {
+                if (chatOutboxMessages.value.any { it.id == outbox.id }) {
+                    removeOptimisticMessage(clientId)
                 }
             }
         }
@@ -1517,6 +1559,25 @@ class ChatRoomViewModel(
                 } else {
                     msg
                 }
+            }
+        }
+    }
+
+    private fun upsertOptimisticFailedMessage(fallbackMessage: Message, reason: String) {
+        _optimisticMessages.update { existing ->
+            var matched = false
+            val updated = existing.map { msg ->
+                if (msg.id == fallbackMessage.id) {
+                    matched = true
+                    msg.copy(deliveryStatus = "FAILED", sendFailedError = reason)
+                } else {
+                    msg
+                }
+            }
+            if (matched) {
+                updated
+            } else {
+                updated + fallbackMessage.copy(deliveryStatus = "FAILED", sendFailedError = reason)
             }
         }
     }
@@ -1597,7 +1658,18 @@ class ChatRoomViewModel(
             } else if (attempt.isFailure) {
                 attempt.exceptionOrNull()?.let { err ->
                     if (err !is CancellationException) {
-                        _events.emit(OutboxRetryClassifier.formatArabicFailureReason(err))
+                        val reason = OutboxRetryClassifier.formatArabicFailureReason(err)
+                        if (!OutboxRetryClassifier.isRetryableFailure(err) &&
+                            chatOutboxMessages.value.none { it.id == item.id }
+                        ) {
+                            val fallbackMsg = item.toPendingChatMessage(
+                                senderId = currentUserId,
+                                senderName = senderName,
+                                participantIds = chat?.participantIds ?: emptyList(),
+                            )
+                            upsertOptimisticFailedMessage(fallbackMsg, reason)
+                        }
+                        _events.emit(reason)
                     }
                 }
             }
@@ -1892,14 +1964,16 @@ class ChatRoomViewModel(
                 _events.emit("تعذر العثور على ملف التسجيل الصوتي؛ يرجى إعادة التسجيل")
                 return@launch
             }
-            val stagedFile = runCatching {
-                val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
-                if (bytes.isEmpty()) return@runCatching null
-                val dir = java.io.File(ctx.cacheDir, "voice_recordings").apply { mkdirs() }
-                java.io.File(dir, "voice_staged_${System.currentTimeMillis()}.m4a").apply {
-                    writeBytes(bytes)
-                }
-            }.getOrNull()
+            val stagedFile = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+                    if (bytes.isEmpty()) return@runCatching null
+                    val dir = java.io.File(ctx.cacheDir, "voice_recordings").apply { mkdirs() }
+                    java.io.File(dir, "voice_staged_${System.currentTimeMillis()}.m4a").apply {
+                        writeBytes(bytes)
+                    }
+                }.getOrNull()
+            }
             if (stagedFile == null || !stagedFile.exists() || stagedFile.length() <= 0L) {
                 _events.emit("تعذر تجهيز ملف البصمة الصوتية للرفع السحابي")
                 return@launch
