@@ -623,7 +623,7 @@ fun ChatsTabScreen(
                                             }
                                         }
                                     )
-                                    Column(modifier = Modifier.animateItem()) {
+                                    Column {
                                         SwipeToDismissBox(
                                             state = dismissState,
                                             backgroundContent = {
@@ -1482,7 +1482,7 @@ private fun NewChatOrGroupSheetContent(
                             .fillMaxWidth()
                             .heightIn(max = 320.dp),
                     ) {
-                        items(filtered, key = { it.uid }) { peer ->
+                        items(filtered, key = { it.uid }, contentType = { "contact_picker_row" }) { peer ->
                             val checked = selectedPeers.any { it.uid == peer.uid }
                             Row(
                                 modifier = Modifier

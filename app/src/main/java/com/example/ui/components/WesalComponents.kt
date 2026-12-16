@@ -57,7 +57,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +85,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,6 +112,7 @@ import java.util.Calendar
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 fun Modifier.wesalPressScale(
@@ -526,15 +534,17 @@ fun WesalAvatar(
     val hasCustomFrame = !isSavedMessages && framePreset != AvatarFramePreset.CLASSIC
     val outerRingWidth = if (hasCustomFrame) (size.value * 0.056f).dp.coerceIn(2.dp, 4.dp) else 0.8.dp
     val innerGapWidth = if (hasCustomFrame) (size.value * 0.028f).dp.coerceIn(1.2.dp, 2.2.dp) else 0.dp
+    val avatarDecodeMaxPx = (size.value * 3f).roundToInt().coerceIn(96, 512)
     val avatarBitmap by androidx.compose.runtime.produceState(
-        initialValue = if (isSavedMessages) null else MediaCompressor.getCachedBitmap(photoBase64),
+        initialValue = if (isSavedMessages) null else MediaCompressor.getCachedBitmap(photoBase64, avatarDecodeMaxPx),
         key1 = photoBase64,
         key2 = isSavedMessages,
+        key3 = avatarDecodeMaxPx,
     ) {
         value = if (isSavedMessages || photoBase64.isNullOrBlank()) {
             null
         } else {
-            MediaCompressor.decodeBase64ToBitmapAsync(photoBase64)
+            MediaCompressor.decodeBase64ToBitmapAsync(photoBase64, avatarDecodeMaxPx)
         }
     }
 
@@ -650,22 +660,24 @@ fun WesalAvatar(
             } else {
                 fallbackContent()
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawWithCache {
-                        val canvasSize = this@drawWithCache.size
-                        val sheen = Brush.radialGradient(
-                            colors = listOf(tokens.rimHighlight, Color.Transparent),
-                            center = Offset(canvasSize.width * 0.28f, canvasSize.height * 0.22f),
-                            radius = canvasSize.maxDimension * 0.65f,
-                        )
-                        onDrawWithContent {
-                            drawContent()
-                            drawRect(sheen)
+            if (hasCustomFrame || size > 46.dp) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val canvasSize = this@drawWithCache.size
+                            val sheen = Brush.radialGradient(
+                                colors = listOf(tokens.rimHighlight, Color.Transparent),
+                                center = Offset(canvasSize.width * 0.28f, canvasSize.height * 0.22f),
+                                radius = canvasSize.maxDimension * 0.65f,
+                            )
+                            onDrawWithContent {
+                                drawContent()
+                                drawRect(sheen)
+                            }
                         }
-                    }
-            )
+                )
+            }
         }
         if (online && !isSavedMessages) {
             val dotSize = (size.value * 0.25f).dp.coerceIn(10.dp, 14.dp)
@@ -829,87 +841,168 @@ fun WaveformBars(
     inactiveColor: Color,
     modifier: Modifier = Modifier,
     isPlaying: Boolean = false,
-    height: Dp = 20.dp,
-    maxBarHeightDp: Float = 18f,
+    height: Dp = 24.dp,
+    maxBarHeightDp: Float = 20f,
+    showThumb: Boolean = false,
+    thumbColor: Color = activeColor,
+    thumbRimColor: Color = Color.Transparent,
     onSeek: ((Float) -> Unit)? = null,
+    onScrubStart: (() -> Unit)? = null,
+    onScrubEnd: ((Float) -> Unit)? = null,
 ) {
     val bars = remember(amplitudes) {
-        if (amplitudes.isEmpty()) List(26) { 18L } else amplitudes
+        val targetCount = 30
+        when {
+            amplitudes.isEmpty() -> List(targetCount) { idx ->
+                listOf(18L, 34L, 62L, 48L, 80L, 54L, 28L, 70L, 88L, 44L)[idx % 10]
+            }
+            amplitudes.size == targetCount -> amplitudes.map { it.coerceIn(10L, 100L) }
+            amplitudes.size == 1 -> List(targetCount) { amplitudes.first().coerceIn(10L, 100L) }
+            else -> List(targetCount) { idx ->
+                val scaled = idx.toFloat() * amplitudes.lastIndex.toFloat() / (targetCount - 1).toFloat()
+                val pos = kotlin.math.round(scaled).toInt().coerceIn(0, amplitudes.lastIndex)
+                amplitudes[pos].coerceIn(10L, 100L)
+            }
+        }
     }
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val eqPhase = if (isPlaying) {
-        val transition = rememberInfiniteTransition(label = "waveformEq")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 820, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "waveformEqPhase",
-        ).value
-    } else {
-        0f
-    }
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(progress.coerceIn(0f, 1f)) }
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    val animatedPlayhead by animateFloatAsState(
+        targetValue = if (isDragging) dragFraction else clampedProgress,
+        animationSpec = tween(durationMillis = if (isDragging) 0 else 55, easing = LinearEasing),
+        label = "waveformPlayhead",
+    )
+    val effectiveProgress = if (isDragging) dragFraction else animatedPlayhead
+    val thumbScale by animateFloatAsState(
+        targetValue = if (isDragging) 1.32f else 1f,
+        animationSpec = WesalMotion.tactileSpring(),
+        label = "waveformThumbScale",
+    )
 
+    val latestOnSeek by rememberUpdatedState(onSeek)
+    val latestOnScrubStart by rememberUpdatedState(onScrubStart)
+    val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
+
+    val interactiveHeight = if (onSeek != null && height < 30.dp) 30.dp else height
     val seekModifier = if (onSeek != null) {
         Modifier
-            .pointerInput(onSeek, isRtl) {
+            .semantics(mergeDescendants = true) {
+                contentDescription = "مؤشر البصمة الصوتية"
+                progressBarRangeInfo = ProgressBarRangeInfo(effectiveProgress, 0f..1f)
+            }
+            .pointerInput(isRtl) {
                 detectTapGestures { offset ->
                     val w = size.width.toFloat().coerceAtLeast(1f)
                     val raw = (offset.x / w).coerceIn(0f, 1f)
-                    onSeek(if (isRtl) 1f - raw else raw)
+                    val target = if (isRtl) 1f - raw else raw
+                    dragFraction = target
+                    latestOnScrubStart?.invoke()
+                    latestOnSeek?.invoke(target)
+                    latestOnScrubEnd?.invoke(target)
                 }
             }
-            .pointerInput(onSeek, isRtl) {
-                detectHorizontalDragGestures { change, _ ->
-                    change.consume()
-                    val w = size.width.toFloat().coerceAtLeast(1f)
-                    val raw = (change.position.x / w).coerceIn(0f, 1f)
-                    onSeek(if (isRtl) 1f - raw else raw)
-                }
+            .pointerInput(isRtl) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        isDragging = true
+                        latestOnScrubStart?.invoke()
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        val raw = (offset.x / w).coerceIn(0f, 1f)
+                        val target = if (isRtl) 1f - raw else raw
+                        dragFraction = target
+                        latestOnSeek?.invoke(target)
+                    },
+                    onDragEnd = {
+                        val finalTarget = dragFraction
+                        isDragging = false
+                        latestOnScrubEnd?.invoke(finalTarget)
+                    },
+                    onDragCancel = {
+                        val finalTarget = dragFraction
+                        isDragging = false
+                        latestOnScrubEnd?.invoke(finalTarget)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        val raw = (change.position.x / w).coerceIn(0f, 1f)
+                        val target = if (isRtl) 1f - raw else raw
+                        dragFraction = target
+                        latestOnSeek?.invoke(target)
+                    },
+                )
             }
     } else {
         Modifier
     }
 
-    Canvas(
+    Box(
         modifier = modifier
-            .height(height)
+            .defaultMinSize(minWidth = 84.dp)
+            .height(interactiveHeight)
             .then(seekModifier),
+        contentAlignment = Alignment.Center,
     ) {
-        val count = bars.size.coerceAtLeast(1)
-        val gapPx = 2.dp.toPx()
-        val totalGap = gapPx * (count - 1).coerceAtLeast(0)
-        val barWidthPx = ((size.width - totalGap) / count.toFloat()).coerceAtLeast(1.5.dp.toPx())
-        val radiusPx = (barWidthPx * 0.5f).coerceAtMost(2.dp.toPx())
-        val span = (maxBarHeightDp - 3.5f).coerceAtLeast(4f)
-        val maxPx = maxBarHeightDp.dp.toPx().coerceAtMost(size.height)
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(height),
+        ) {
+            val count = bars.size.coerceAtLeast(1)
+            val thumbPadPx = if (showThumb) 5.5.dp.toPx() else 0f
+            val trackWidth = (size.width - thumbPadPx * 2f).coerceAtLeast(1f)
+            val gapPx = if (trackWidth < 110.dp.toPx()) 1.5.dp.toPx() else 2.dp.toPx()
+            val totalGap = gapPx * (count - 1).coerceAtLeast(0)
+            val barWidthPx = ((trackWidth - totalGap) / count.toFloat()).coerceIn(1.5.dp.toPx(), 2.8.dp.toPx())
+            val actualStepPx = if (count > 1) ((trackWidth - barWidthPx) / (count - 1).toFloat()).coerceAtLeast(barWidthPx) else 0f
+            val radiusPx = barWidthPx * 0.5f
+            val maxPx = maxBarHeightDp.dp.toPx().coerceAtMost(size.height - 2.dp.toPx())
+            val minBarPx = 3.2.dp.toPx()
+            val spanPx = (maxPx - minBarPx).coerceAtLeast(2f)
 
-        for (index in 0 until count) {
-            val amp = bars[index]
-            val fraction = (index + 1).toFloat() / count.toFloat()
-            val isActive = fraction <= progress
-            val isPlayhead = isPlaying && abs(fraction - progress) < (1.6f / count.toFloat())
-            val baseHeightPx = (3.5f + (amp.coerceIn(8L, 100L) / 100f) * span)
-                .coerceIn(3.5f, maxBarHeightDp).dp.toPx()
-            val animatedScaleY = if (isPlaying) {
-                val wave = sin(eqPhase + index * 0.72f)
-                val boost = if (isPlayhead) 0.22f else if (isActive) 0.13f else 0.05f
-                (1f + wave * boost).coerceIn(0.74f, 1.24f)
-            } else {
-                1f
+            for (index in 0 until count) {
+                val amp = bars[index]
+                val fraction = if (count == 1) 1f else index.toFloat() / (count - 1).toFloat()
+                val isActive = effectiveProgress > 0.004f && fraction <= effectiveProgress
+                val barH = (minBarPx + ((amp - 8L).coerceIn(0L, 92L) / 92f) * spanPx).coerceIn(minBarPx, maxPx)
+                val visualIndex = if (isRtl) (count - 1 - index) else index
+                val x = thumbPadPx + visualIndex * actualStepPx
+                val y = (size.height - barH) * 0.5f
+                drawRoundRect(
+                    color = if (isActive) activeColor else inactiveColor,
+                    topLeft = Offset(x, y),
+                    size = Size(barWidthPx, barH),
+                    cornerRadius = CornerRadius(radiusPx, radiusPx),
+                )
             }
-            val barH = (baseHeightPx * animatedScaleY).coerceIn(3.dp.toPx(), maxPx)
-            val visualIndex = if (isRtl) (count - 1 - index) else index
-            val x = visualIndex * (barWidthPx + gapPx)
-            val y = (size.height - barH) * 0.5f
-            drawRoundRect(
-                color = if (isActive) activeColor else inactiveColor,
-                topLeft = Offset(x, y),
-                size = Size(barWidthPx, barH),
-                cornerRadius = CornerRadius(radiusPx, radiusPx),
-            )
+
+            if (showThumb) {
+                val thumbVisualFraction = if (isRtl) 1f - effectiveProgress else effectiveProgress
+                val thumbX = thumbPadPx + thumbVisualFraction * trackWidth
+                val thumbY = size.height * 0.5f
+                val baseThumbRadius = 4.7.dp.toPx() * thumbScale
+                if (isDragging || isPlaying) {
+                    drawCircle(
+                        color = thumbColor.copy(alpha = if (isDragging) 0.28f else 0.16f),
+                        radius = baseThumbRadius * 1.9f,
+                        center = Offset(thumbX, thumbY),
+                    )
+                }
+                if (thumbRimColor.alpha > 0.01f) {
+                    drawCircle(
+                        color = thumbRimColor,
+                        radius = baseThumbRadius + 1.2.dp.toPx(),
+                        center = Offset(thumbX, thumbY),
+                    )
+                }
+                drawCircle(
+                    color = thumbColor,
+                    radius = baseThumbRadius,
+                    center = Offset(thumbX, thumbY),
+                )
+            }
         }
     }
 }

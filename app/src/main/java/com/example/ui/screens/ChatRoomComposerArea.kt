@@ -248,6 +248,7 @@ internal fun ChatRoomComposerArea(
             isPlaying = isPreviewPlaying,
             progress = previewProgress,
             onTogglePlay = { voiceManager.togglePreviewPlayback(scope) },
+            onSeek = { frac -> voiceManager.seekPreview(frac) },
             onDiscard = { voiceManager.discardPreview() },
             onSend = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)

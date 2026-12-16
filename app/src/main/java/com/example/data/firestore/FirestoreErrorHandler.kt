@@ -1,6 +1,7 @@
 package com.example.data.firestore
 
 import android.util.Log
+import com.example.BuildConfig
 import com.example.lifecycle.ErrorDomain
 import com.example.lifecycle.WesalCrashlytics
 import com.google.firebase.Firebase
@@ -29,13 +30,11 @@ fun handleFirestoreError(exception: Throwable, operationType: OperationType, pat
     val providerInfoList = currentUser?.providerData?.map { provider ->
         JSONObject().apply {
             put("providerId", provider.providerId)
-            put("email", provider.email)
         }
     } ?: emptyList()
 
     val authInfoJson = JSONObject().apply {
         put("userId", currentUser?.uid)
-        put("email", currentUser?.email)
         put("emailVerified", currentUser?.isEmailVerified)
         put("tenantId", currentUser?.tenantId)
         put("providerInfo", JSONArray(providerInfoList))
@@ -49,7 +48,9 @@ fun handleFirestoreError(exception: Throwable, operationType: OperationType, pat
     }
 
     val jsonString = errorInfoJson.toString()
-    Log.e("FirestoreError", "Firestore Error: $jsonString")
+    if (BuildConfig.DEBUG) {
+        Log.e("FirestoreError", "Firestore Error: $jsonString")
+    }
     if (rootError !is CancellationException) {
         val sanitizedPath = path?.substringBefore('?')?.take(120) ?: "unknown"
         WesalCrashlytics.reportError(

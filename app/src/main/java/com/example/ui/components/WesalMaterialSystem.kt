@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -175,9 +176,13 @@ private fun AuroraLobeOverlay(
     alphaScale: Float,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val isLifecycleActive = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
-    val phase by if (isLifecycleActive) {
+    val reduceMotion = remember(context) {
+        com.example.performance.WesalMemoryProfile.shouldReduceContinuousAnimations(context)
+    }
+    val animateDrift = lifecycleState.isAtLeast(Lifecycle.State.STARTED) && !reduceMotion
+    val phase by if (animateDrift) {
         val transition = rememberInfiniteTransition(label = "wesal_aurora_drift")
         transition.animateFloat(
             initialValue = 0f,

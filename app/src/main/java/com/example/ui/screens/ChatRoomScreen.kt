@@ -83,6 +83,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1172,6 +1173,23 @@ fun ChatRoomScreen(
                                         .map { it.playingMessageId }
                                         .distinctUntilChanged()
                                 }.collectAsStateWithLifecycle(initialValue = null)
+                                LaunchedEffect(listState, hasOlderMessages, showInChatSearch) {
+                                    if (!hasOlderMessages || showInChatSearch) return@LaunchedEffect
+                                    snapshotFlow {
+                                        val firstVisible = listState.firstVisibleItemIndex
+                                        lastTailId != null &&
+                                            !isLoadingOlder &&
+                                            listState.isScrollInProgress &&
+                                            firstVisible <= 1 &&
+                                            listState.layoutInfo.totalItemsCount > 6
+                                    }
+                                        .distinctUntilChanged()
+                                        .collect { nearTop ->
+                                            if (nearTop) {
+                                                viewModel.expandVisibleWindowOrLoadOlder()
+                                            }
+                                        }
+                                }
                                 LazyColumn(
                                     state = listState,
                                     modifier = Modifier.fillMaxSize(),
@@ -1190,7 +1208,7 @@ fun ChatRoomScreen(
                                                     shape = RoundedCornerShape(18.dp),
                                                     containerColor = glass.glassHigh,
                                                     elevation = 3.dp,
-                                                    onClick = { if (!isLoadingOlder) viewModel.loadOlderMessages() },
+                                                    onClick = { if (!isLoadingOlder) viewModel.expandVisibleWindowOrLoadOlder() },
                                                 ) {
                                                     if (isLoadingOlder) {
                                                         Row(
@@ -1234,16 +1252,7 @@ fun ChatRoomScreen(
                                             prev.senderId != message.senderId || prev.resolvedType() == MessageType.SYSTEM
                                         val isLastInCluster = next == null || nextStartsNewDay || nextHasUnreadDivider ||
                                             next.senderId != message.senderId || next.resolvedType() == MessageType.SYSTEM
-                                        Column(
-                                            modifier = Modifier.animateItem(
-                                                fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                                placementSpec = spring(
-                                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                                    stiffness = Spring.StiffnessMediumLow,
-                                                ),
-                                                fadeOutSpec = tween(140),
-                                            ),
-                                        ) {
+                                        Column {
                                             if (showDateHeader) {
                                                 GlassDateSeparator(label = formatDateSeparator(message.createdAt))
                                             }
@@ -1271,6 +1280,11 @@ fun ChatRoomScreen(
                                             isAdminUser = isAdminUser,
                                             isFirstInCluster = isFirstInCluster,
                                             isLastInCluster = isLastInCluster,
+                                            senderPhotoBase64 = if (message.senderId == viewModel.currentUserId) {
+                                                profile?.photoBase64
+                                            } else {
+                                                directoryMap[message.senderId]?.visiblePhotoBase64()
+                                            },
                                             onToggleAudio = {
                                                 val b64 = message.mediaBase64.orEmpty()
                                                 if (!message.mediaUrl.isNullOrBlank() ||
@@ -1332,7 +1346,9 @@ fun ChatRoomScreen(
                                             replyCount = threadCountsByMessageId[message.id] ?: 0,
                                             onOpenThread = { threadRootMessageState.value = message },
                                             onViewEditHistory = { editHistoryMessageState.value = message },
-                                            onSeekAudio = { frac -> voiceManager.seekToFraction(message.effectiveMessageId(), frac) },
+                                            onSeekAudio = { frac -> voiceManager.seekToFraction(message.effectiveMessageId(), frac, commit = false) },
+                                            onScrubAudioStart = { voiceManager.beginScrubbing(message.effectiveMessageId()) },
+                                            onScrubAudioEnd = { frac -> voiceManager.endScrubbing(message.effectiveMessageId(), frac) },
                                             onCycleAudioSpeed = { voiceManager.cyclePlaybackSpeed() },
                                             onDownloadAudio = {
                                                 val b64 = message.mediaBase64

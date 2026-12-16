@@ -43,6 +43,9 @@ object FirestoreProvider {
     private val executorLock = Any()
 
     @Volatile
+    private var recommendedCacheSizeBytes: Long = PERSISTENT_CACHE_SIZE_BYTES
+
+    @Volatile
     private var managedSnapshotExecutor: ExecutorService = createBoundedSnapshotExecutor()
 
     @Volatile
@@ -50,6 +53,10 @@ object FirestoreProvider {
 
     val snapshotExecutor: Executor
         get() = testSnapshotExecutorOverride ?: ensureActiveSnapshotExecutor()
+
+    fun configureRecommendedCacheSize(bytes: Long) {
+        recommendedCacheSizeBytes = bytes.coerceIn(32L * 1024L * 1024L, PERSISTENT_CACHE_SIZE_BYTES)
+    }
 
     private fun createBoundedSnapshotExecutor(): ExecutorService {
         val threadFactory = ThreadFactory { runnable ->
@@ -94,10 +101,12 @@ object FirestoreProvider {
         testSnapshotExecutorOverride = executor
     }
 
-    fun buildPersistentSettings(): FirebaseFirestoreSettings = firestoreSettings {
+    fun buildPersistentSettings(
+        cacheSizeBytes: Long = PERSISTENT_CACHE_SIZE_BYTES,
+    ): FirebaseFirestoreSettings = firestoreSettings {
         setLocalCacheSettings(
             persistentCacheSettings {
-                setSizeBytes(PERSISTENT_CACHE_SIZE_BYTES)
+                setSizeBytes(cacheSizeBytes.coerceIn(32L * 1024L * 1024L, PERSISTENT_CACHE_SIZE_BYTES))
             }
         )
     }
@@ -120,7 +129,7 @@ object FirestoreProvider {
 
     fun configurePersistence(db: FirebaseFirestore): Boolean {
         return try {
-            db.firestoreSettings = buildPersistentSettings()
+            db.firestoreSettings = buildPersistentSettings(recommendedCacheSizeBytes)
             true
         } catch (_: IllegalStateException) {
             // Firestore was already started in this process; settings are immutable after first use.

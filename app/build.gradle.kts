@@ -164,6 +164,10 @@ android {
   }
 }
 
+composeCompiler {
+  stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_stability.conf"))
+}
+
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
 // to match the convention used in Web projects.
 secrets {
@@ -552,6 +556,7 @@ dependencies {
   implementation(libs.androidx.media3.common)
   implementation(libs.okhttp)
   implementation(libs.play.services.location)
+  implementation(libs.androidx.profileinstaller)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

@@ -28,6 +28,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -35,6 +36,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
@@ -44,6 +48,8 @@ import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.media.PlaybackState
+import com.example.data.media.SupabaseStorageRepository
+import com.example.data.media.VoiceNoteManager
 import com.example.data.model.AvatarFramePreset
 import com.example.data.model.Chat
 import com.example.data.model.ChatType
@@ -594,5 +600,150 @@ class WesalRedesignLayoutRobolectricTest {
         composeRule.onNodeWithTag("accent_palette_soft_dark_glass").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("التصميم الجديد واضح ومريح للعين.").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    fun `whatsapp voice bubble supports finger scrubbing idle and active, swaps avatar to speed pill, and file bubble stays compact`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val voiceManager = VoiceNoteManager(
+            context = context,
+            storageRepository = SupabaseStorageRepository(
+                firebaseTokenProvider = { "" },
+                currentUidProvider = { "u_me" },
+            ),
+        )
+        val now = Timestamp.now()
+        val audioMsg = Message(
+            id = "aud_wa_1",
+            chatId = "c_wa",
+            senderId = "u_me",
+            senderName = "أنا",
+            type = MessageType.AUDIO.name,
+            mediaBase64 = "ZmFrZV9hdWRpbw==",
+            durationMs = 20_000L,
+            waveform = listOf(18, 45, 72, 90, 35, 66, 52, 84, 30, 62),
+            createdAt = now,
+        )
+        val fileMsg = Message(
+            id = "file_compact_1",
+            chatId = "c_wa",
+            senderId = "u_peer",
+            senderName = "سارة",
+            type = MessageType.FILE.name,
+            fileName = "عقد.pdf",
+            fileSizeBytes = 24_576L,
+            createdAt = now,
+        )
+        var playbackState by mutableStateOf(PlaybackState())
+        var lastSeekFraction = -1f
+        var speedCycledCount = 0
+
+        composeRule.setContent {
+            WesalTheme(accentPalette = AppAccentPalette.EMERALD_PEARL, fontScale = 1f) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        GlassMessageBubble(
+                            message = audioMsg,
+                            isMine = true,
+                            isGroupChat = false,
+                            currentUserId = "u_me",
+                            selectionMode = false,
+                            isSelected = false,
+                            isHighlighted = false,
+                            playbackState = playbackState,
+                            onToggleAudio = {
+                                playbackState = PlaybackState(
+                                    playingMessageId = audioMsg.id,
+                                    isPlaying = true,
+                                    progress = lastSeekFraction.coerceAtLeast(0f),
+                                    positionMs = ((lastSeekFraction.coerceAtLeast(0f)) * 20_000f).toLong(),
+                                    durationMs = 20_000L,
+                                    speed = 1f,
+                                )
+                            },
+                            onSeekAudio = { frac ->
+                                lastSeekFraction = frac
+                                voiceManager.seekToFraction(audioMsg.id, frac)
+                            },
+                            onCycleAudioSpeed = {
+                                speedCycledCount++
+                                playbackState = playbackState.copy(speed = 1.5f)
+                            },
+                            onOpenFile = {},
+                            onReplySwipe = {},
+                            onReplyPreviewClick = {},
+                            onReactionClick = {},
+                            onLongClick = {},
+                            onSelectToggle = {},
+                            modifier = Modifier.testTag("bubble_wa_audio"),
+                        )
+                        GlassMessageBubble(
+                            message = fileMsg,
+                            isMine = false,
+                            isGroupChat = false,
+                            currentUserId = "u_me",
+                            selectionMode = false,
+                            isSelected = false,
+                            isHighlighted = false,
+                            playbackState = PlaybackState(),
+                            onToggleAudio = {},
+                            onOpenFile = {},
+                            onReplySwipe = {},
+                            onReplyPreviewClick = {},
+                            onReactionClick = {},
+                            onLongClick = {},
+                            onSelectToggle = {},
+                            modifier = Modifier.testTag("bubble_compact_file"),
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Voice bubble surface stays compact width & height on 411dp screen (no wide stretch)
+        val audioBounds = composeRule.onNodeWithTag("message_bubble_surface_${audioMsg.id}").assertIsDisplayed().getBoundsInRoot()
+        assertTrue("Voice bubble width ${audioBounds.width} should be <= 272.dp", audioBounds.width <= 272.dp)
+        assertTrue("Voice bubble height ${audioBounds.height} should be <= 68.dp", audioBounds.height <= 68.dp)
+
+        // 2. Short file bubble surface does NOT stretch to full bubbleMaxWidth (320dp+)
+        val fileBounds = composeRule.onNodeWithTag("message_bubble_surface_${fileMsg.id}").assertIsDisplayed().getBoundsInRoot()
+        assertTrue("Short file bubble width ${fileBounds.width} should stay compact <= 265.dp", fileBounds.width <= 265.dp)
+
+        // 3. Idle state hides speed pill (shows sender avatar + mic badge instead)
+        composeRule.onNodeWithTag("audio_speed_button_${audioMsg.id}").assertDoesNotExist()
+
+        // 4. Finger tap/drag scrubbing on waveform works even while idle (RTL: right=start(0), left=end(1))
+        val waveformNode = composeRule.onNodeWithTag("audio_waveform_${audioMsg.id}")
+        waveformNode.assertIsDisplayed()
+        waveformNode.performTouchInput { click(centerRight) }
+        composeRule.waitForIdle()
+        assertTrue("Expected RTL right tap to seek near start (<= 0.25f), got $lastSeekFraction", lastSeekFraction in 0f..0.25f)
+        val afterTap = lastSeekFraction
+        waveformNode.performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        assertTrue(
+            "Expected horizontal swipeLeft on RTL waveform to advance fraction (> 0.7f), tap=$afterTap, drag=$lastSeekFraction",
+            lastSeekFraction > 0.7f && lastSeekFraction <= 1f,
+        )
+        waveformNode.performTouchInput { swipeRight() }
+        composeRule.waitForIdle()
+        assertTrue(
+            "Expected horizontal swipeRight on RTL waveform to scrub back (< 0.3f), drag=$lastSeekFraction",
+            lastSeekFraction in 0f..0.3f,
+        )
+
+        // 5. Pressing play transitions to active playback and reveals speed pill
+        composeRule.onNodeWithTag("audio_play_button_${audioMsg.id}").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("audio_speed_button_${audioMsg.id}").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue("Expected speed cycle callback", speedCycledCount == 1)
+
+        voiceManager.release()
     }
 }

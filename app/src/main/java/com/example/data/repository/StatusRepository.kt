@@ -43,7 +43,7 @@ import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
-class StatusRepository(
+open class StatusRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
     private val storageRepository: SupabaseStorageRepository = SupabaseStorageRepository.getInstance(),
@@ -79,7 +79,7 @@ class StatusRepository(
     private var estimatedServerClockOffsetMs: Long = 0L
     private val clockLock = Any()
 
-    fun estimatedServerNowMillis(): Long = estimatedServerNowMs()
+    open fun estimatedServerNowMillis(): Long = estimatedServerNowMs()
 
     private fun estimatedServerNowMs(): Long {
         val deviceNow = System.currentTimeMillis()
@@ -113,7 +113,7 @@ class StatusRepository(
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
 
-    fun observeActiveStatuses(uid: String): Flow<List<StatusItem>> {
+    open fun observeActiveStatuses(uid: String): Flow<List<StatusItem>> {
         if (uid.isBlank()) return flowOf(emptyList())
         ensureCacheScopeForUid(uid)
         val shared = sharedActiveStatusesFlows.computeIfAbsent(uid) {
@@ -201,7 +201,7 @@ class StatusRepository(
         return shared.unwrapResultFlow()
     }
 
-    fun observeMyStoryArchive(uid: String): Flow<List<StatusItem>> {
+    open fun observeMyStoryArchive(uid: String): Flow<List<StatusItem>> {
         if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
         return db.collection("statuses")
             .whereEqualTo("authorId", uid)
@@ -520,7 +520,7 @@ class StatusRepository(
         }
     }
 
-    suspend fun syncActiveStoriesAudience(
+    open suspend fun syncActiveStoriesAudience(
         contactIds: Set<String>,
         blockedIds: Set<String> = emptySet(),
     ) {

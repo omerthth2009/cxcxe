@@ -105,6 +105,7 @@ class HomeViewModel(
 
     val customFolders: StateFlow<List<CustomFolder>> = currentUserProfile
         .map { profile -> profile?.decodedFolders() ?: emptyList() }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     private val rawChatsState: StateFlow<UiState<List<Chat>>> = chatRepository.observeUserChats(currentUserId)
@@ -171,7 +172,9 @@ class HomeViewModel(
                 }
             }
         }
-    }.distinctUntilChanged()
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
 
     private val scopedDirectoryMap: StateFlow<Map<String, DirectoryUser>> =
         chatRepository.observeDirectoryUsersByIds(knownPeerUidsFlow, currentUserId)
@@ -205,7 +208,9 @@ class HomeViewModel(
                     )
                 }
             }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val directoryUsers: StateFlow<UiState<List<DirectoryUser>>> = savedContacts
         .map<List<DirectoryUser>, UiState<List<DirectoryUser>>> { UiState.Success(it) }
@@ -223,6 +228,7 @@ class HomeViewModel(
                 .groupingBy { it.chatId }
                 .eachCount()
         }
+        .flowOn(Dispatchers.Default)
         .catch { emit(emptyMap()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
 

@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -129,6 +130,14 @@ class VoiceNoteManager(
     private var previewPlayer: MediaPlayer? = null
     private var previewJob: Job? = null
     private var currentPreviewTempFile: File? = null
+    private var pendingPreviewSeekFraction: Float = 0f
+    private val pendingSeekFractions = java.util.concurrent.ConcurrentHashMap<String, Float>()
+    @Volatile
+    private var activeScrubMessageId: String? = null
+    @Volatile
+    private var lastSeekDispatchElapsedMs: Long = 0L
+    @Volatile
+    private var seekSettlingUntilElapsedMs: Long = 0L
     private val _playbackState = MutableStateFlow(PlaybackState())
     val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
 
@@ -327,6 +336,22 @@ class VoiceNoteManager(
         }
     }
 
+    fun seekPreview(fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        val active = previewPlayer
+        if (active == null) {
+            pendingPreviewSeekFraction = clamped
+            _previewProgress.value = clamped
+            return
+        }
+        val total = active.duration.coerceAtLeast(1)
+        val targetMs = (total * clamped).toInt().coerceIn(0, (total - 150).coerceAtLeast(0))
+        runCatching {
+            seekPlayerPrecisely(active, targetMs)
+            _previewProgress.value = clamped
+        }
+    }
+
     fun togglePreviewPlayback(scope: CoroutineScope) {
         val rec = _previewRecording.value ?: return
         val active = previewPlayer
@@ -341,6 +366,8 @@ class VoiceNoteManager(
             return
         }
 
+        val initialFraction = pendingPreviewSeekFraction.coerceIn(0f, 1f)
+        pendingPreviewSeekFraction = 0f
         stopPreviewPlayer()
         previewJob = scope.launch(Dispatchers.IO) {
             runCatching {
@@ -355,6 +382,12 @@ class VoiceNoteManager(
                 val mp = MediaPlayer().apply {
                     setDataSource(fileToPlay.absolutePath)
                     prepare()
+                    if (initialFraction > 0f) {
+                        val total = duration.coerceAtLeast(0)
+                        if (total > 0) {
+                            seekPlayerPrecisely(this, (total * initialFraction).toInt().coerceIn(0, (total - 150).coerceAtLeast(0)))
+                        }
+                    }
                     setOnCompletionListener {
                         stopPreviewPlayer()
                         _previewProgress.value = 0f
@@ -364,12 +397,18 @@ class VoiceNoteManager(
                 withContext(Dispatchers.Main) {
                     previewPlayer = mp
                     _isPreviewPlaying.value = true
+                    _previewProgress.value = initialFraction
                     while (previewPlayer === mp) {
-                        val total = mp.duration.coerceAtLeast(1)
-                        val pos = mp.currentPosition.coerceAtLeast(0)
-                        _isPreviewPlaying.value = mp.isPlaying
-                        _previewProgress.value = (pos.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                        delay(80L)
+                        if (mp.isPlaying) {
+                            val total = mp.duration.coerceAtLeast(1)
+                            val pos = mp.currentPosition.coerceAtLeast(0)
+                            _isPreviewPlaying.value = true
+                            _previewProgress.value = (pos.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                            delay(55L)
+                        } else {
+                            if (_isPreviewPlaying.value) _isPreviewPlaying.value = false
+                            delay(140L)
+                        }
                     }
                 }
             }.onFailure {
@@ -386,6 +425,7 @@ class VoiceNoteManager(
         prev?.localFilePath?.let { path ->
             runCatching { File(path).delete() }
         }
+        pendingPreviewSeekFraction = 0f
         _previewRecording.value = null
         _previewProgress.value = 0f
     }
@@ -393,6 +433,7 @@ class VoiceNoteManager(
     fun consumePreviewForSend(): RecordedVoiceNote? {
         val rec = _previewRecording.value ?: return null
         stopPreviewPlayer()
+        pendingPreviewSeekFraction = 0f
         _previewRecording.value = null
         _previewProgress.value = 0f
         return rec
@@ -452,11 +493,13 @@ class VoiceNoteManager(
         val effectiveMediaUrl = mediaUrl?.takeIf { it.isNotBlank() } ?: if (isRetryOrReplay) current.mediaUrl else null
         val effectiveStoragePath = storagePath?.takeIf { it.isNotBlank() } ?: if (isRetryOrReplay) current.storagePath else null
         val effectiveLocalFilePath = localFilePath?.takeIf { it.isNotBlank() } ?: if (isRetryOrReplay) current.localFilePath else null
+        val initialPendingFraction = pendingSeekFractions[messageId]?.coerceIn(0f, 1f) ?: 0f
         registerActionReceiver()
         stopPlayback()
         _playbackState.value = PlaybackState(
             playingMessageId = messageId,
             isPlaying = false,
+            progress = initialPendingFraction,
             isLoading = true,
             speed = preservedSpeed,
             title = title,
@@ -480,6 +523,7 @@ class VoiceNoteManager(
                 if (audioFile == null || !audioFile.exists() || audioFile.length() <= 0L) {
                     _playbackState.value = PlaybackState(
                         playingMessageId = messageId,
+                        progress = initialPendingFraction,
                         speed = preservedSpeed,
                         title = title,
                         chatId = effectiveChatId,
@@ -492,10 +536,20 @@ class VoiceNoteManager(
                     return@launch
                 }
 
+                val pendingFraction = (pendingSeekFractions.remove(messageId) ?: initialPendingFraction)
+                    .coerceIn(0f, 1f)
                 val mp = withContext(Dispatchers.IO) {
                     MediaPlayer().apply {
                         setDataSource(audioFile.absolutePath)
                         prepare()
+                        if (pendingFraction > 0f) {
+                            val totalMs = duration.coerceAtLeast(0)
+                            if (totalMs > 0) {
+                                val targetMs = (totalMs * pendingFraction).toInt()
+                                    .coerceIn(0, (totalMs - 200).coerceAtLeast(0))
+                                seekPlayerPrecisely(this, targetMs)
+                            }
+                        }
                         if (preservedSpeed != 1.0f) {
                             runCatching {
                                 playbackParams = PlaybackParams().setSpeed(preservedSpeed)
@@ -503,6 +557,9 @@ class VoiceNoteManager(
                         }
                     }
                 }.apply {
+                    setOnSeekCompleteListener {
+                        seekSettlingUntilElapsedMs = 0L
+                    }
                     setOnErrorListener { _, _, _ ->
                         stopPlayback()
                         _playbackState.value = PlaybackState(
@@ -524,12 +581,21 @@ class VoiceNoteManager(
                     start()
                 }
                 player = mp
+                val initialDuration = mp.duration.coerceAtLeast(0).toLong()
+                val initialPosition = if (pendingFraction > 0f && initialDuration > 0L) {
+                    (initialDuration * pendingFraction).toLong().coerceIn(0L, initialDuration)
+                } else {
+                    0L
+                }
+                if (pendingFraction > 0f) {
+                    seekSettlingUntilElapsedMs = SystemClock.elapsedRealtime() + 280L
+                }
                 val nextState = PlaybackState(
                     playingMessageId = messageId,
                     isPlaying = true,
-                    progress = 0f,
-                    positionMs = 0L,
-                    durationMs = mp.duration.coerceAtLeast(0).toLong(),
+                    progress = pendingFraction,
+                    positionMs = initialPosition,
+                    durationMs = initialDuration,
                     speed = preservedSpeed,
                     title = title,
                     chatId = effectiveChatId,
@@ -543,18 +609,30 @@ class VoiceNoteManager(
                 updatePlaybackNotification(nextState)
 
                 playbackJob = scope.launch(Dispatchers.Main) {
-                    while (player != null) {
-                        val activePlayer = player ?: break
-                        val total = activePlayer.duration.coerceAtLeast(1)
-                        val pos = activePlayer.currentPosition.coerceAtLeast(0)
-                        _playbackState.value = _playbackState.value.copy(
-                            isPlaying = activePlayer.isPlaying,
-                            progress = (pos.toFloat() / total.toFloat()).coerceIn(0f, 1f),
-                            positionMs = pos.toLong(),
-                            durationMs = total.toLong(),
-                            isLoading = false,
-                        )
-                        delay(100L)
+                    while (player === mp) {
+                        val nowElapsed = SystemClock.elapsedRealtime()
+                        val scrubbingThis = activeScrubMessageId == messageId
+                        val settlingSeek = nowElapsed < seekSettlingUntilElapsedMs
+                        if (!scrubbingThis && !settlingSeek) {
+                            if (mp.isPlaying) {
+                                val total = mp.duration.coerceAtLeast(1)
+                                val pos = mp.currentPosition.coerceAtLeast(0)
+                                val frac = (pos.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                _playbackState.value = _playbackState.value.copy(
+                                    isPlaying = true,
+                                    progress = frac,
+                                    positionMs = pos.toLong(),
+                                    durationMs = total.toLong(),
+                                    isLoading = false,
+                                )
+                            } else if (_playbackState.value.isPlaying || _playbackState.value.isLoading) {
+                                _playbackState.value = _playbackState.value.copy(
+                                    isPlaying = false,
+                                    isLoading = false,
+                                )
+                            }
+                        }
+                        delay(if (mp.isPlaying) 50L else 140L)
                     }
                 }
             } catch (e: CancellationException) {
@@ -718,20 +796,56 @@ class VoiceNoteManager(
         }
     }
 
-    fun seekToFraction(messageId: String, fraction: Float) {
-        val activePlayer = player ?: return
-        val current = _playbackState.value
-        if (current.playingMessageId != messageId) return
+    fun beginScrubbing(messageId: String) {
+        activeScrubMessageId = messageId
+    }
+
+    fun endScrubbing(messageId: String, finalFraction: Float) {
+        if (activeScrubMessageId == messageId) {
+            activeScrubMessageId = null
+        }
+        seekToFraction(messageId = messageId, fraction = finalFraction, commit = true)
+    }
+
+    fun seekToFraction(messageId: String, fraction: Float, commit: Boolean = true) {
         val clamped = fraction.coerceIn(0f, 1f)
+        val activePlayer = player
+        val current = _playbackState.value
+        if (activePlayer == null || current.playingMessageId != messageId) {
+            pendingSeekFractions[messageId] = clamped
+            if (current.playingMessageId == messageId && current.isLoading) {
+                _playbackState.value = current.copy(progress = clamped)
+            }
+            return
+        }
         val total = activePlayer.duration.coerceAtLeast(1)
-        val targetMs = (total * clamped).toInt().coerceIn(0, total)
-        runCatching {
-            activePlayer.seekTo(targetMs)
-            _playbackState.value = current.copy(
-                progress = clamped,
-                positionMs = targetMs.toLong(),
-                durationMs = total.toLong(),
-            )
+        val maxSeekMs = (total - 180).coerceAtLeast(0)
+        val targetMs = (total * clamped).toInt().coerceIn(0, maxSeekMs)
+        _playbackState.value = current.copy(
+            progress = clamped,
+            positionMs = (total * clamped).toLong().coerceIn(0L, total.toLong()),
+            durationMs = total.toLong(),
+        )
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (commit || (nowElapsed - lastSeekDispatchElapsedMs >= 65L)) {
+            lastSeekDispatchElapsedMs = nowElapsed
+            seekSettlingUntilElapsedMs = nowElapsed + 300L
+            runCatching {
+                seekPlayerPrecisely(activePlayer, targetMs)
+            }
+        }
+    }
+
+    private fun seekPlayerPrecisely(mp: MediaPlayer, targetMs: Int) {
+        val clampedMs = targetMs.coerceAtLeast(0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                mp.seekTo(clampedMs.toLong(), MediaPlayer.SEEK_CLOSEST)
+            }.onFailure {
+                mp.seekTo(clampedMs)
+            }
+        } else {
+            mp.seekTo(clampedMs)
         }
     }
 
@@ -885,6 +999,8 @@ class VoiceNoteManager(
     }
 
     fun stopPlayback() {
+        activeScrubMessageId = null
+        seekSettlingUntilElapsedMs = 0L
         downloadJob?.cancel()
         downloadJob = null
         playbackJob?.cancel()

@@ -131,16 +131,39 @@ class StatusViewModel(
         .catch { emit(emptyMap()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
 
+    private var lastSyncedAudienceSignature: Pair<List<String>, List<String>>? = null
+
     init {
         viewModelScope.launch {
-            combine(acceptedContacts, currentUserProfile) { accepted, profile ->
-                val contacts = accepted.map { it.uid }.toSet() + (profile?.savedContactIds ?: emptyList())
-                val blocked = profile?.blockedUserIds?.toSet() ?: emptySet()
-                contacts to blocked
+            combine(
+                activeStatusesFlow,
+                acceptedContacts,
+                currentUserProfile,
+            ) { statuses, accepted, profile ->
+                val hasOwnActiveStories = statuses.any {
+                    it.authorId == currentUserId && it.active && !it.archived
+                }
+                if (!hasOwnActiveStories || profile == null) {
+                    null
+                } else {
+                    val contacts = (accepted.map { it.uid } + profile.savedContactIds)
+                        .filter { it.isNotBlank() }
+                        .toSet()
+                    val blocked = profile.blockedUserIds
+                        .filter { it.isNotBlank() }
+                        .toSet()
+                    contacts to blocked
+                }
             }
                 .distinctUntilChanged()
-                .collect { (contacts, blocked) ->
-                    statusRepository.syncActiveStoriesAudience(contacts, blocked)
+                .collect { payload ->
+                    if (payload == null) return@collect
+                    val (contacts, blocked) = payload
+                    val signature = contacts.sorted() to blocked.sorted()
+                    if (signature != lastSyncedAudienceSignature) {
+                        statusRepository.syncActiveStoriesAudience(contacts, blocked)
+                        lastSyncedAudienceSignature = signature
+                    }
                 }
         }
     }

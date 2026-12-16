@@ -1103,6 +1103,16 @@ object MediaCompressor {
             (value.allocationByteCount / 1024).coerceAtLeast(1)
     }
 
+    @Volatile
+    private var preferCompactBitmapConfig: Boolean = false
+
+    fun configureBitmapCacheForTier(maxKb: Int, preferRgb565: Boolean) {
+        preferCompactBitmapConfig = preferRgb565
+        runCatching { bitmapCache.resize(maxKb.coerceIn(2 * 1024, 32 * 1024)) }
+    }
+
+    fun bitmapCacheMaxSizeKb(): Int = bitmapCache.maxSize()
+
     fun clearBitmapCache() {
         runCatching { bitmapCache.evictAll() }
     }
@@ -1111,21 +1121,40 @@ object MediaCompressor {
         runCatching { bitmapCache.trimToSize(bitmapCache.maxSize() / 2) }
     }
 
-    private fun cacheKeyFor(base64: String): String =
-        "${base64.length}:${base64.hashCode()}"
+    private fun cacheKeyFor(base64: String, maxDimensionPx: Int = 0): String =
+        if (maxDimensionPx > 0) {
+            "${base64.length}:${base64.hashCode()}:$maxDimensionPx"
+        } else {
+            "${base64.length}:${base64.hashCode()}"
+        }
 
-    fun getCachedBitmap(base64: String?): Bitmap? {
+    fun getCachedBitmap(base64: String?, maxDimensionPx: Int = 0): Bitmap? {
         if (base64.isNullOrBlank()) return null
-        return bitmapCache.get(cacheKeyFor(base64))
+        return bitmapCache.get(cacheKeyFor(base64, maxDimensionPx))
+            ?: if (maxDimensionPx > 0) bitmapCache.get(cacheKeyFor(base64, 0)) else null
     }
 
-    fun decodeBase64ToBitmap(base64: String?): Bitmap? {
+    fun decodeBase64ToBitmap(base64: String?, maxDimensionPx: Int = 0): Bitmap? {
         if (base64.isNullOrBlank()) return null
-        val key = cacheKeyFor(base64)
-        bitmapCache.get(key)?.let { return it }
+        getCachedBitmap(base64, maxDimensionPx)?.let { return it }
+        val key = cacheKeyFor(base64, maxDimensionPx)
         return try {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { bmp ->
+            val decoded = if (maxDimensionPx > 0) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                val sample = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDimensionPx)
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    if (preferCompactBitmapConfig) {
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            } else {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
+            decoded?.also { bmp ->
                 bitmapCache.put(key, bmp)
             }
         } catch (_: Exception) {
@@ -1133,11 +1162,11 @@ object MediaCompressor {
         }
     }
 
-    suspend fun decodeBase64ToBitmapAsync(base64: String?): Bitmap? {
+    suspend fun decodeBase64ToBitmapAsync(base64: String?, maxDimensionPx: Int = 0): Bitmap? {
         if (base64.isNullOrBlank()) return null
-        getCachedBitmap(base64)?.let { return it }
+        getCachedBitmap(base64, maxDimensionPx)?.let { return it }
         return withContext(Dispatchers.Default) {
-            decodeBase64ToBitmap(base64)
+            decodeBase64ToBitmap(base64, maxDimensionPx)
         }
     }
 
@@ -1211,6 +1240,19 @@ object MediaCompressor {
         before
     }
 
+    internal fun calculateInSampleSize(
+        rawWidth: Int,
+        rawHeight: Int,
+        maxDimension: Int = MAX_IMAGE_DIMENSION,
+    ): Int {
+        if (rawWidth <= 0 || rawHeight <= 0 || maxDimension <= 0) return 1
+        var inSampleSize = 1
+        while (max(rawWidth / inSampleSize, rawHeight / inSampleSize) > maxDimension * 2) {
+            inSampleSize *= 2
+        }
+        return inSampleSize.coerceAtLeast(1)
+    }
+
     private fun decodeScaledBitmap(context: Context, uri: Uri): Bitmap? {
         val rawBitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val source = ImageDecoder.createSource(context.contentResolver, uri)
@@ -1228,9 +1270,30 @@ object MediaCompressor {
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             }
         } else {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream)
+                BitmapFactory.decodeStream(stream, null, bounds)
             }
+            val inSample = calculateInSampleSize(bounds.outWidth, bounds.outHeight, MAX_IMAGE_DIMENSION)
+            val orientation = context.contentResolver.openInputStream(uri)?.use { exifStream ->
+                runCatching {
+                    ExifInterface(exifStream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL,
+                    )
+                }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+            } ?: ExifInterface.ORIENTATION_NORMAL
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = inSample }
+            val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return null
+
+            val rotated = rotateAndFlipBitmap(decoded, orientation)
+            if (rotated !== decoded && !decoded.isRecycled) {
+                decoded.recycle()
+            }
+            rotated
         } ?: return null
 
         val maxSide = max(rawBitmap.width, rawBitmap.height)

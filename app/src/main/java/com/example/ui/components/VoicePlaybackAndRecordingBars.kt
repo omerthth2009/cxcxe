@@ -235,6 +235,7 @@ fun GlassVoicePreviewBar(
     isPlaying: Boolean,
     progress: Float,
     onTogglePlay: () -> Unit,
+    onSeek: ((Float) -> Unit)? = null,
     onDiscard: () -> Unit,
     onSend: () -> Unit,
 ) {
@@ -289,6 +290,9 @@ fun GlassVoicePreviewBar(
                     isPlaying = isPlaying,
                     height = 22.dp,
                     maxBarHeightDp = 20f,
+                    showThumb = true,
+                    thumbRimColor = tokens.surfaceBase,
+                    onSeek = onSeek,
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

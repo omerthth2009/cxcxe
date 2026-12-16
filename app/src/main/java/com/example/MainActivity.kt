@@ -223,14 +223,11 @@ class MainActivity : ComponentActivity() {
     private fun extractLaunchTarget(intent: Intent?, nonce: Int): LaunchNotificationTarget? {
         if (intent == null) return null
         return try {
-            val chatId = intent.getStringExtra(WesalNotificationHelper.EXTRA_CHAT_ID).orEmpty()
-            val messageId = intent.getStringExtra(WesalNotificationHelper.EXTRA_MESSAGE_ID).orEmpty()
-            val callId = intent.getStringExtra(WesalNotificationHelper.EXTRA_CALL_ID).orEmpty()
+            val chatId = sanitizeLaunchId(intent.getStringExtra(WesalNotificationHelper.EXTRA_CHAT_ID))
+            val messageId = sanitizeLaunchId(intent.getStringExtra(WesalNotificationHelper.EXTRA_MESSAGE_ID))
+            val callId = sanitizeLaunchId(intent.getStringExtra(WesalNotificationHelper.EXTRA_CALL_ID))
             val autoAccept = intent.getBooleanExtra(WesalNotificationHelper.EXTRA_AUTO_ACCEPT, false)
-            val dataUri = intent.data?.toString().orEmpty()
-            val qrUsername = if (dataUri.startsWith("wesal://u/", ignoreCase = true)) {
-                UsernamePolicy.normalizeKey(dataUri.substringAfter("wesal://u/").substringBefore("?"))
-            } else ""
+            val qrUsername = extractValidQrUsername(intent.data?.toString())
             if (chatId.isBlank() && callId.isBlank() && qrUsername.isBlank()) null
             else LaunchNotificationTarget(
                 chatId = chatId,
@@ -244,6 +241,28 @@ class MainActivity : ComponentActivity() {
             Log.e(TAG, "Malformed launch intent ignored safely", t)
             WesalActivityLifecycleLogger.logCompositionError("extract_launch_target", t)
             null
+        }
+    }
+
+    internal companion object {
+        private val VALID_LAUNCH_ID_REGEX = Regex("^[A-Za-z0-9_\\-]{1,128}$")
+
+        internal fun sanitizeLaunchId(raw: String?): String {
+            val candidate = raw?.trim().orEmpty()
+            return if (VALID_LAUNCH_ID_REGEX.matches(candidate)) candidate else ""
+        }
+
+        internal fun extractValidQrUsername(dataUri: String?): String {
+            val uri = dataUri?.trim().orEmpty()
+            if (!uri.startsWith("wesal://u/", ignoreCase = true)) return ""
+            val rawSegment = uri.substringAfter("wesal://u/")
+                .substringBefore("?")
+                .substringBefore("#")
+                .substringBefore("/")
+            return when (val result = UsernamePolicy.validate(rawSegment)) {
+                is UsernameValidationResult.Valid -> result.normalizedUsername
+                is UsernameValidationResult.Invalid -> ""
+            }
         }
     }
 }

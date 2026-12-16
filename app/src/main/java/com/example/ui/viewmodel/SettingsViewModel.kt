@@ -37,6 +37,7 @@ import com.example.ui.theme.WallpaperPreset
 import com.google.firebase.firestore.FirebaseFirestoreException
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -49,6 +50,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -88,25 +91,62 @@ class SettingsViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    val backupsState: StateFlow<UiState<List<BackupRecord>>> = authRepository.observeBackups(currentUserId)
-        .map<List<BackupRecord>, UiState<List<BackupRecord>>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل النسخ الاحتياطية")))
+    private val _backupsRequested = MutableStateFlow(false)
+    private val _sessionsRequested = MutableStateFlow(false)
+    private val _storyArchiveRequested = MutableStateFlow(false)
+    private val _restoredCountRequested = MutableStateFlow(false)
+
+    fun ensureBackupsLoaded() {
+        _backupsRequested.value = true
+    }
+
+    fun ensureSessionsLoaded() {
+        _sessionsRequested.value = true
+    }
+
+    fun ensureStoryArchiveLoaded() {
+        _storyArchiveRequested.value = true
+    }
+
+    fun ensureRestoredMessagesCountLoaded() {
+        _restoredCountRequested.value = true
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val backupsState: StateFlow<UiState<List<BackupRecord>>> = _backupsRequested
+        .flatMapLatest { enabled ->
+            if (!enabled) {
+                flowOf<UiState<List<BackupRecord>>>(UiState.Loading)
+            } else {
+                authRepository.observeBackups(currentUserId)
+                    .map<List<BackupRecord>, UiState<List<BackupRecord>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل النسخ الاحتياطية")))
+                    }
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    val sessionsState: StateFlow<UiState<List<SessionRecord>>> = authRepository.observeSessions(currentUserId)
-        .map<List<SessionRecord>, UiState<List<SessionRecord>>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل الجلسات")))
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val sessionsState: StateFlow<UiState<List<SessionRecord>>> = _sessionsRequested
+        .flatMapLatest { enabled ->
+            if (!enabled) {
+                flowOf<UiState<List<SessionRecord>>>(UiState.Loading)
+            } else {
+                authRepository.observeSessions(currentUserId)
+                    .map<List<SessionRecord>, UiState<List<SessionRecord>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(UiState.Error(extractRootFirestoreMessage(error, "تعذر تحميل الجلسات")))
+                    }
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -128,8 +168,12 @@ class SettingsViewModel(
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val userStories: StateFlow<List<StatusItem>> = statusRepository.observeMyStoryArchive(currentUserId)
-        .catch { emit(emptyList()) }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userStories: StateFlow<List<StatusItem>> = _storyArchiveRequested
+        .flatMapLatest { enabled ->
+            if (!enabled) flowOf(emptyList())
+            else statusRepository.observeMyStoryArchive(currentUserId).catch { emit(emptyList()) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val wallpaperPreset: StateFlow<WallpaperPreset> = themePreferencesRepository.wallpaperPresetFlow
@@ -165,9 +209,12 @@ class SettingsViewModel(
     val lastBackupMeta: StateFlow<LastBackupMeta> = themePreferencesRepository.lastBackupMetaFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), LastBackupMeta())
 
-    val restoredMessagesCount: StateFlow<Int> = authRepository.observeRestoredMessages(currentUserId)
-        .map { it.size }
-        .catch { emit(0) }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val restoredMessagesCount: StateFlow<Int> = _restoredCountRequested
+        .flatMapLatest { enabled ->
+            if (!enabled) flowOf(0)
+            else authRepository.observeRestoredMessages(currentUserId).map { it.size }.catch { emit(0) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
 
     init {
@@ -412,6 +459,7 @@ class SettingsViewModel(
 
     fun createCloudBackup() {
         if (_isBackingUp.value || _backupProgressState.value is BackupProgressState.Restoring) return
+        ensureStoryArchiveLoaded()
         val profile = (profileState.value as? UiState.Success)?.data
         val chats = userChats.value
         val stories = userStories.value

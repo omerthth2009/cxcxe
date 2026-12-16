@@ -142,6 +142,12 @@ fun AccountAndBackupScreen(
     var showEditEmailDialog by remember { mutableStateOf(false) }
     var backupPendingRestore by remember { mutableStateOf<BackupRecord?>(null) }
 
+    LaunchedEffect(viewModel) {
+        viewModel.ensureBackupsLoaded()
+        viewModel.ensureRestoredMessagesCountLoaded()
+        viewModel.ensureStoryArchiveLoaded()
+    }
+
     LaunchedEffect(Unit) {
         viewModel.events.collect { msg ->
             onShowMessage(msg)
@@ -748,6 +754,10 @@ fun PrivacySecurityScreen(
     val blockedIds = user?.blockedUserIds ?: emptyList()
 
     var showBlockedDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(viewModel) {
+        viewModel.ensureSessionsLoaded()
+    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { msg ->

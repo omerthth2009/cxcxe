@@ -5,20 +5,24 @@ import android.content.Context
 import android.content.Intent
 import com.example.MainActivity
 import com.example.data.firestore.FirestoreProvider
-import com.example.data.repository.CallRepository
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+private const val DECLINE_CALL_TIMEOUT_MS = 8_000L
+private val VALID_CALL_ID_REGEX = Regex("^[A-Za-z0-9_\\-]{1,128}$")
 
 class CallNotificationActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        val callId = intent.getStringExtra(WesalNotificationHelper.EXTRA_CALL_ID).orEmpty()
-        if (callId.isBlank()) return
+        val callId = sanitizeCallId(intent.getStringExtra(WesalNotificationHelper.EXTRA_CALL_ID))
+        if (callId.isEmpty()) return
         val appContext = context.applicationContext
 
         when (intent.action) {
@@ -41,15 +45,28 @@ class CallNotificationActionReceiver : BroadcastReceiver() {
                 val pendingResult = goAsync()
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                     try {
-                        val db = FirestoreProvider.getReadyInstance(appContext)
-                        com.example.data.WesalAppContainer.getOrCreate(db, Firebase.auth)
-                            .callRepository
-                            .rejectCall(callId)
+                        withTimeoutOrNull(DECLINE_CALL_TIMEOUT_MS) {
+                            runCatching {
+                                val db = FirestoreProvider.getReadyInstance(appContext)
+                                com.example.data.WesalAppContainer.getOrCreate(db, Firebase.auth)
+                                    .callRepository
+                                    .rejectCall(callId)
+                            }.onFailure { err ->
+                                if (err is CancellationException) throw err
+                            }
+                        }
                     } finally {
                         pendingResult.finish()
                     }
                 }
             }
+        }
+    }
+
+    internal companion object {
+        fun sanitizeCallId(raw: String?): String {
+            val trimmed = raw?.trim().orEmpty()
+            return if (VALID_CALL_ID_REGEX.matches(trimmed)) trimmed else ""
         }
     }
 }
